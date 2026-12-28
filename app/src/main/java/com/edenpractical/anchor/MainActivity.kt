@@ -24,8 +24,18 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         store = PrivateStore(this)
-        try { data = store.read(); ready = true; Reminders.channel(this); render() }
+        try {
+            data = store.read(); ready = true; Reminders.channel(this)
+            tab = requestedTab(intent) ?: if(data.optBoolean("guideSeen")) "Today" else "Help"
+            render()
+        }
         catch (_: Exception) { setContentView(TextView(this).apply { text = "Your records could not be opened. No data was reset. Please seek help before reinstalling."; setPadding(24,48,24,24) }) }
+    }
+    private fun requestedTab(intent: Intent): String? =
+        intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","Plan") }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent); setIntent(intent)
+        if(ready) { requestedTab(intent)?.let { tab=it }; render() }
     }
     override fun onResume() {
         super.onResume()
@@ -49,7 +59,17 @@ class MainActivity : Activity() {
     }
     private fun render() {
         val root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(16),dp(16),dp(8)); setBackgroundColor(Color.rgb(243,246,243)) }
-        root.addView(text("Eden Anchor",28f))
+        root.setOnApplyWindowInsetsListener { view,insets ->
+            if(Build.VERSION.SDK_INT >= 30) {
+                val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                view.setPadding(dp(16)+bars.left,dp(16)+bars.top,dp(16)+bars.right,dp(8)+bars.bottom)
+            }
+            insets
+        }
+        val heading=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+        heading.addView(text("Eden Anchor",28f),LinearLayout.LayoutParams(0,-2,1f))
+        heading.addView(button("Help") { tab="Help";render() })
+        root.addView(heading)
         val nav = LinearLayout(this)
         listOf("Today","Check-in","Plan","History").forEach { label ->
             nav.addView(button(label) { tab=label; render() }, LinearLayout.LayoutParams(0,-2,1f))
@@ -58,10 +78,11 @@ class MainActivity : Activity() {
         content = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply { addView(content) }
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f)); setContentView(root)
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); else -> history() }
+        root.requestApplyInsets()
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); else -> history() }
     }
     private fun today() {
-        content.addView(text(LocalDate.now().toString(),22f))
+        content.addView(text(LocalDate.now().format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.FULL)),22f))
         content.addView(text("Your schedule. One step at a time."))
         val allowed = getSystemService(NotificationManager::class.java).areNotificationsEnabled() &&
             getSystemService(NotificationManager::class.java).getNotificationChannel(Reminders.CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
@@ -78,14 +99,19 @@ class MainActivity : Activity() {
             })
         }
         content.addView(button("Add a daily task or medication reminder") { taskDialog() })
+        content.addView(button("Choose a routine example") { examples() })
         val tasks = PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
         if (tasks.isEmpty()) content.addView(text("Add the schedule you want to follow. Use the medication schedule provided by your care team."))
         val day = LocalDate.now()
+        val completed=tasks.count { t -> data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") in listOf("COMPLETE","TAKEN") }
+        content.addView(text("$completed of ${tasks.size} daily tasks marked complete or taken"))
         tasks.forEach { t ->
             val status = data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
-            content.addView(text("%02d:%02d  %s".format(t.hour,t.minute,t.title),20f))
+            content.addView(text(LocalTime.of(t.hour,t.minute).format(java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT))+"  "+t.title,20f))
             val due = t.occurrence(day,ZoneId.systemDefault())
-            val display = if(status=="UNCONFIRMED" && !due.isAfter(ZonedDateTime.now())) "due — unconfirmed" else status.replace('_',' ').lowercase()
+            val display = if(status=="UNCONFIRMED") {
+                if(due.isAfter(ZonedDateTime.now())) "upcoming" else "due — unconfirmed"
+            } else status.replace('_',' ').lowercase()
             content.addView(text((if(t.kind==TaskKind.MEDICATION) "Medication • " else "Routine • ") + display))
             if(t.followUps)content.addView(text("Follow-up check-ins: 15 and 30 minutes after due time."))
             content.addView(button("Record or correct response") { respond(t,day) })
@@ -98,11 +124,11 @@ class MainActivity : Activity() {
             content.addView(row)
         }
     }
-    private fun taskDialog(existing: DailyTask? = null) {
+    private fun taskDialog(existing: DailyTask? = null, suggested: String = "", suggestedHour: Int = 8) {
         val layout = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),0,dp(20),0) }
-        val name = edit("Task name",existing?.title ?: "")
+        val name = edit("Task name",existing?.title ?: suggested)
         val med = CheckBox(this).apply { text="Medication reminder"; isChecked=existing?.kind==TaskKind.MEDICATION; isEnabled=existing==null }
-        val clock=TimePicker(this).apply { setIs24HourView(true); hour=existing?.hour?:8; minute=existing?.minute?:0 }
+        val clock=TimePicker(this).apply { setIs24HourView(true); hour=existing?.hour?:suggestedHour; minute=existing?.minute?:0 }
         val follow=CheckBox(this).apply { text="Repeat unconfirmed reminder after 15 and 30 minutes"; isChecked=existing?.followUps?:false }
         layout.addView(name);layout.addView(med);layout.addView(clock);layout.addView(follow)
         val dialog=AlertDialog.Builder(this).setTitle(if(existing==null)"Daily schedule" else "Edit schedule").setView(layout)
@@ -116,6 +142,34 @@ class MainActivity : Activity() {
                 dialog.dismiss();render()
             }
         } };dialog.show()
+    }
+    private fun examples() {
+        val suggestions=listOf("Morning check-in" to 8,"Drink water" to 9,"Lunch" to 12,"Afternoon check-in" to 15,"Evening reflection" to 20,"Prepare for tomorrow" to 21)
+        AlertDialog.Builder(this).setTitle("Choose an example")
+            .setItems(suggestions.map{it.first}.toTypedArray()){_,index->
+                val example=suggestions[index];taskDialog(suggested=example.first,suggestedHour=example.second)
+            }.setNegativeButton("Cancel",null).show()
+    }
+    private fun guide() {
+        content.addView(text("Start with one small step",24f))
+        content.addView(text("Anchor is your private place to organize your day. You can change or remove tasks any time. Nothing is automatically sent to anyone."))
+        content.addView(button("Go to my schedule") {
+            if(persist{it.put("guideSeen",true)}) {tab="Today";render()}
+        })
+        content.addView(text("1. Set up your schedule",20f))
+        content.addView(text("On Today, add a daily task or select a routine example. Choose a time that works for you. Use your care team's instructions for medication reminders."))
+        content.addView(text("2. Turn on reminders",20f))
+        content.addView(text("Today shows notification and precise-alarm settings. If a permission is off, follow its button. Test a routine reminder before relying on it. Phone settings can delay or silence alarms."))
+        content.addView(text("3. Record and reflect",20f))
+        content.addView(text("Tap Record or correct response. Medication responses include taken, not taken, unsure and skipped. Don't guess if you're unsure. Check-in and History let you record and review your day."))
+        content.addView(text("4. Create your support plan",20f))
+        content.addView(text("Plan saves your own warning signs and agreed actions. Add an optional trusted phone number to open a text draft when you want a check-in. You choose whether to send it."))
+        content.addView(text("5. Add the home screen shortcut",20f))
+        content.addView(text("Touch and hold an empty area of your Android home screen, open Widgets, find Eden Anchor, then add it. The widget opens Today, Check-in or Plan without showing private records. Steps may vary by launcher."))
+        content.addView(button("Go to my schedule") {
+            if(persist{it.put("guideSeen",true)}) {tab="Today";render()}
+        })
+        content.addView(text("You can reopen these instructions from Help. Anchor is not an emergency monitoring service."))
     }
     private fun respond(t:DailyTask,day:LocalDate) {
         val options = Response.entries.filter(t::allows)
