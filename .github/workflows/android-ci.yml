@@ -1,7 +1,7 @@
 name: Anchor Android CI
 on:
   push:
-    branches: [main, 'feat/anchor-foundation']
+    branches: [main]
   pull_request:
     branches: [main]
 permissions:
