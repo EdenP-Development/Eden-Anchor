@@ -20,6 +20,7 @@ class MainActivity : Activity() {
     private var tab = "Today"
     private val ink = Color.rgb(34,55,49)
     private var ready = false
+    private var lastExact: Boolean? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -40,7 +41,15 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (ready) {
-            try { data = store.read(); Reminders.rebuild(this); render() }
+            try {
+                data = store.read()
+                val exact=Reminders.exactAvailable(this)
+                if(lastExact != exact) {
+                    Reminders.rebuild(this)
+                    lastExact=exact
+                }
+                render()
+            }
             catch (_: Exception) { ready = false; setContentView(TextView(this).apply { text = "Records unavailable. No data was reset." }) }
         }
     }
@@ -84,8 +93,7 @@ class MainActivity : Activity() {
     private fun today() {
         content.addView(text(LocalDate.now().format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.FULL)),22f))
         content.addView(text("Your schedule. One step at a time."))
-        val allowed = getSystemService(NotificationManager::class.java).areNotificationsEnabled() &&
-            getSystemService(NotificationManager::class.java).getNotificationChannel(Reminders.CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+        val allowed = Reminders.notificationsAvailable(this)
         content.addView(text(if (allowed) "Notifications enabled (delivery not guaranteed)." else "Notifications off — reminders may not appear."))
         if (!allowed) content.addView(button("Enable notifications") {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
@@ -98,6 +106,15 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:$packageName")))
             })
         }
+        content.addView(button("Test a reminder") {
+            try {
+                if(Reminders.scheduleTest(this)) {
+                    AlertDialog.Builder(this).setTitle("Test reminder scheduled")
+                        .setMessage("Lock your phone or leave Anchor. A test notification is scheduled in about 15 seconds, but Android may delay it. No task or medication is changed. Check sound and vibration too.")
+                        .setPositiveButton("OK",null).show()
+                } else Toast.makeText(this,"Enable notifications first.",Toast.LENGTH_LONG).show()
+            } catch (_: Exception) { Toast.makeText(this,"Couldn't schedule the test. Check your phone settings.",Toast.LENGTH_LONG).show() }
+        })
         content.addView(button("Add a daily task or medication reminder") { taskDialog() })
         content.addView(button("Choose a routine example") { examples() })
         val tasks = PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
@@ -159,7 +176,7 @@ class MainActivity : Activity() {
         content.addView(text("1. Set up your schedule",20f))
         content.addView(text("On Today, add a daily task or select a routine example. Choose a time that works for you. Use your care team's instructions for medication reminders."))
         content.addView(text("2. Turn on reminders",20f))
-        content.addView(text("Today shows notification and precise-alarm settings. If a permission is off, follow its button. Test a routine reminder before relying on it. Phone settings can delay or silence alarms."))
+        content.addView(text("Today shows notification and precise-alarm settings. If a permission is off, follow its button. Tap Test a reminder and lock your screen to check it before relying on it. Phone settings can delay or silence alarms."))
         content.addView(text("3. Record and reflect",20f))
         content.addView(text("Tap Record or correct response. Medication responses include taken, not taken, unsure and skipped. Don't guess if you're unsure. Check-in and History let you record and review your day."))
         content.addView(text("4. Create your support plan",20f))

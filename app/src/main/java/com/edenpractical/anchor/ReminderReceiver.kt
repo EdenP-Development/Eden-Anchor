@@ -10,6 +10,8 @@ import java.time.*
 
 object Reminders {
     private const val ACTION = "com.edenpractical.anchor.REMINDER"
+    const val TEST_ACTION = "com.edenpractical.anchor.TEST_REMINDER"
+    const val TEST_TAG = "anchor-reminder-test"
     const val CHANNEL = "routine_reminders"
     fun channel(context: Context) {
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -39,7 +41,40 @@ object Reminders {
         } catch (_: SecurityException) { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,millis,p) }
     }
     fun rebuild(context: Context) { PrivateStore.tasks(PrivateStore(context).read()).forEach { schedule(context,it) } }
+    fun notificationsAvailable(context: Context): Boolean {
+        channel(context)
+        val manager=context.getSystemService(NotificationManager::class.java)
+        return manager.areNotificationsEnabled() &&
+            manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE &&
+            (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+    }
+    fun scheduleTest(context: Context): Boolean {
+        if (!notificationsAvailable(context)) return false
+        val intent=Intent(context,ReminderReceiver::class.java).setAction(TEST_ACTION)
+        val pending=PendingIntent.getBroadcast(context,109,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val alarms=context.getSystemService(AlarmManager::class.java)
+        val due=System.currentTimeMillis()+15_000
+        if(exactAvailable(context)) {
+            try { alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pending) }
+            catch (_: SecurityException) { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pending) }
+        } else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pending)
+        return true
+    }
+    private fun show(context: Context, tag: String, message: String) {
+        if(!notificationsAvailable(context)) return
+        val open=PendingIntent.getActivity(context,0,Intent(context,MainActivity::class.java).putExtra("anchor_tab","Today"),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification=Notification.Builder(context,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Eden Anchor").setContentText(message)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build()
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        context.getSystemService(NotificationManager::class.java).notify(tag,1,notification)
+    }
     fun receive(context: Context, intent: Intent) {
+        if(intent.action == TEST_ACTION) {
+            show(context,TEST_TAG,"This is your reminder test. No routine or medication record was changed.")
+            return
+        }
         if (intent.action != ACTION) { rebuild(context); return }
         val data = PrivateStore(context).read()
         val task = PrivateStore.tasks(data).find { it.id == intent.data?.lastPathSegment } ?: return
@@ -51,13 +86,7 @@ object Reminders {
         schedule(context,task,now)
         if (day != now.toLocalDate() || data.optJSONObject("responses")?.has(task.key(day)) == true) return
         if (now.toInstant().toEpochMilli() - millis > 60 * 60 * 1000L) return
-        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        channel(context)
-        val open = PendingIntent.getActivity(context,0,Intent(context,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
-        val notification = Notification.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Eden Anchor").setContentText("A scheduled check-in is unconfirmed. Open your routine to review.")
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build()
-        context.getSystemService(NotificationManager::class.java).notify(task.id,1,notification)
+        show(context,task.id,"A scheduled check-in is unconfirmed. Open your routine to review.")
     }
 }
 class ReminderReceiver : BroadcastReceiver() {
