@@ -1,0 +1,94 @@
+name: EA-INTERNAL-01 signed test candidate
+on:
+  workflow_dispatch:
+    inputs:
+      owner_recovery_verified:
+        description: Both independent encrypted signing-key backups recovered and verified; internal test artifact authorized
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'EdenP-Development/Eden-Anchor' && github.ref == 'refs/heads/main' && inputs.owner_recovery_verified
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build unsigned reviewed source
+        run: |
+          set -euo pipefail
+          sdk=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)
+          "$sdk" 'platforms;android-36' 'build-tools;35.0.0'
+          gradle --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
+          test -f app/build/outputs/apk/release/app-release-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anchor-unsigned-input
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 1
+          if-no-files-found: error
+  sign:
+    needs: build
+    if: github.repository == 'EdenP-Development/Eden-Anchor' && github.ref == 'refs/heads/main' && inputs.owner_recovery_verified
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: anchor-unsigned-input
+          path: input
+      - name: Install signing tools
+        run: |
+          set -euo pipefail
+          sdk=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)
+          "$sdk" 'build-tools;35.0.0'
+      - name: Sign and verify exact identity
+        shell: bash
+        env:
+          SIGN_KEY: ${{ secrets.EDEN_ANCHOR_INTERNAL_KEYSTORE_BASE64 }}
+          SIGN_PASSWORD: ${{ secrets.EDEN_ANCHOR_INTERNAL_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$SIGN_KEY" && test -n "$SIGN_PASSWORD" || { echo 'Signing inputs missing'; exit 1; }
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          printf '%s' "$SIGN_KEY" | base64 --decode > "$tmp/key.p12"
+          unset SIGN_KEY
+          expected='f06aafa0c98eabab51627562b0aad9f82fe412a96c7a7beef66200b9905aa4a9'
+          keytool -exportcert -alias eden-anchor-internal -keystore "$tmp/key.p12" -storetype PKCS12 -storepass:env SIGN_PASSWORD -file "$tmp/cert.der" >/dev/null
+          test "$(sha256sum "$tmp/cert.der" | cut -d ' ' -f 1)" = "$expected"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p output
+          "$bt/zipalign" -p -f 4 input/app-release-unsigned.apk "$tmp/aligned.apk"
+          "$bt/apksigner" sign --ks "$tmp/key.p12" --ks-type PKCS12 --ks-key-alias eden-anchor-internal --ks-pass env:SIGN_PASSWORD --key-pass env:SIGN_PASSWORD --out output/Eden-Anchor-Internal-1.apk "$tmp/aligned.apk"
+          unset SIGN_PASSWORD
+          apk=output/Eden-Anchor-Internal-1.apk
+          "$bt/apksigner" verify --verbose --print-certs "$apk" > "$tmp/signature.txt"
+          test "$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$tmp/signature.txt")" = "$expected"
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' "$tmp/signature.txt")" -eq 1
+          "$bt/zipalign" -c -p 4 "$apk"
+          "$bt/aapt" dump badging "$apk" > "$tmp/badging.txt"
+          grep -F "package: name='com.edenpractical.anchor' versionCode='1' versionName='0.1'" "$tmp/badging.txt"
+          {
+            printf 'channel=internal\npackage=com.edenpractical.anchor\nversionCode=1\nversionName=0.1\ncertificate_sha256=%s\nsource=%s\nrun=%s\n' "$expected" "$GITHUB_SHA" "$GITHUB_RUN_ID"
+            sha256sum "$apk"
+          } > output/receipt.txt
+          rm -f output/*.idsig
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Eden-Anchor-Internal-1
+          path: output/
+          retention-days: 7
+          if-no-files-found: error
