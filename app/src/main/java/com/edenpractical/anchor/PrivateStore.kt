@@ -47,12 +47,12 @@ class PrivateStore(context: Context) {
             val array = data.optJSONArray("tasks") ?: JSONArray()
             return (0 until array.length()).map { i ->
                 val o = array.getJSONObject(i)
-                DailyTask(o.getString("id"), o.getString("title"), o.getInt("hour"), o.getInt("minute"), TaskKind.valueOf(o.getString("kind")))
+                DailyTask(o.getString("id"), o.getString("title"), o.getInt("hour"), o.getInt("minute"), TaskKind.valueOf(o.getString("kind")), o.optBoolean("followUps",false))
             }
         }
         fun putTasks(data: JSONObject, tasks: List<DailyTask>) {
             data.put("tasks", JSONArray().apply { tasks.forEach { t ->
-                put(JSONObject().put("id",t.id).put("title",t.title).put("hour",t.hour).put("minute",t.minute).put("kind",t.kind.name))
+                put(JSONObject().put("id",t.id).put("title",t.title).put("hour",t.hour).put("minute",t.minute).put("kind",t.kind.name).put("followUps",t.followUps))
             } })
         }
     }

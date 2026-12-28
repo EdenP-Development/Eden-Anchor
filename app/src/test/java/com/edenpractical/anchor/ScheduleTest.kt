@@ -13,4 +13,9 @@ class ScheduleTest {
     @Test fun routineCannotRecordDose(){assertFalse(task.copy(kind=TaskKind.ROUTINE).allows(Response.TAKEN))}
     @Test fun distinctOccurrences(){assertNotEquals(task.key(LocalDate.of(2026,12,28)),task.key(LocalDate.of(2026,12,29)))}
     @Test(expected=IllegalArgumentException::class) fun invalidClock(){task.copy(hour=24)}
+    @Test fun boundedFollowUps(){val t=task.copy(followUps=true);val d=LocalDate.of(2026,12,28);assertEquals(listOf(0,15,30),t.reminderSlots(d,zone).map{it.minute})}
+    @Test fun responseStopsToday(){val t=task.copy(followUps=true);val now=LocalDateTime.of(2026,12,28,8,1).atZone(zone);assertEquals(now.toLocalDate().plusDays(1),t.nextReminder(now){it==now.toLocalDate()}?.toLocalDate())}
+    @Test fun unconfirmedGetsNextFollowUp(){val now=LocalDateTime.of(2026,12,28,8,1).atZone(zone);assertEquals(15,task.copy(followUps=true).nextReminder(now){false}?.minute ?: -1)}
+    @Test fun noDayRollover(){val t=task.copy(hour=23,minute=50,followUps=true);assertEquals(1,t.reminderSlots(LocalDate.of(2026,12,28),zone).size)}
+    @Test fun followUpsOptIn(){assertEquals(1,task.reminderSlots(LocalDate.of(2026,12,28),zone).size)}
 }

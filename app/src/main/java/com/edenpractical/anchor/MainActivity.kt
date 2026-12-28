@@ -84,7 +84,10 @@ class MainActivity : Activity() {
         tasks.forEach { t ->
             val status = data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
             content.addView(text("%02d:%02d  %s".format(t.hour,t.minute,t.title),20f))
-            content.addView(text((if(t.kind==TaskKind.MEDICATION) "Medication • " else "Routine • ") + status.replace('_',' ').lowercase()))
+            val due = t.occurrence(day,ZoneId.systemDefault())
+            val display = if(status=="UNCONFIRMED" && !due.isAfter(ZonedDateTime.now())) "due — unconfirmed" else status.replace('_',' ').lowercase()
+            content.addView(text((if(t.kind==TaskKind.MEDICATION) "Medication • " else "Routine • ") + display))
+            if(t.followUps)content.addView(text("Follow-up check-ins: 15 and 30 minutes after due time."))
             content.addView(button("Record or correct response") { respond(t,day) })
             val row = LinearLayout(this)
             row.addView(button("Edit") { taskDialog(t) },LinearLayout.LayoutParams(0,-2,1f))
@@ -100,13 +103,14 @@ class MainActivity : Activity() {
         val name = edit("Task name",existing?.title ?: "")
         val med = CheckBox(this).apply { text="Medication reminder"; isChecked=existing?.kind==TaskKind.MEDICATION; isEnabled=existing==null }
         val clock=TimePicker(this).apply { setIs24HourView(true); hour=existing?.hour?:8; minute=existing?.minute?:0 }
-        layout.addView(name);layout.addView(med);layout.addView(clock)
+        val follow=CheckBox(this).apply { text="Repeat unconfirmed reminder after 15 and 30 minutes"; isChecked=existing?.followUps?:false }
+        layout.addView(name);layout.addView(med);layout.addView(clock);layout.addView(follow)
         val dialog=AlertDialog.Builder(this).setTitle(if(existing==null)"Daily schedule" else "Edit schedule").setView(layout)
             .setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val title=name.text.toString().trim()
             if(title.isBlank() || title.length>120) { name.error="Enter a name (1–120 characters)"; return@setOnClickListener }
-            val t=DailyTask(existing?.id?:UUID.randomUUID().toString(),title,clock.hour,clock.minute,if(med.isChecked)TaskKind.MEDICATION else TaskKind.ROUTINE)
+            val t=DailyTask(existing?.id?:UUID.randomUUID().toString(),title,clock.hour,clock.minute,if(med.isChecked)TaskKind.MEDICATION else TaskKind.ROUTINE,follow.isChecked)
             if(persist { PrivateStore.putTasks(it,PrivateStore.tasks(it).filterNot{x->x.id==t.id}+t) }) {
                 try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Saved, but reminder setup failed. Reopen Anchor to retry.",Toast.LENGTH_LONG).show() }
                 dialog.dismiss();render()
@@ -124,7 +128,11 @@ class MainActivity : Activity() {
                     val log=copy.optJSONArray("responseLog")?:JSONArray().also{copy.put("responseLog",it)}
                     log.put(JSONObject(event.toString()).put("occurrence",t.key(day)))
                     all.put(t.key(day),event)
-                }) render()
+                }) {
+                    getSystemService(NotificationManager::class.java).cancel(t.id,1)
+                    try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Response saved; reminder rescheduling failed.",Toast.LENGTH_LONG).show() }
+                    render()
+                }
             }.setNegativeButton("Cancel",null).show()
     }
     private fun checkIn() {
@@ -148,11 +156,23 @@ class MainActivity : Activity() {
     private fun plan() {
         content.addView(text("My personal support plan",24f))
         content.addView(text("Use the plan agreed with your care team. Keep urgent contacts accessible outside this app too."))
-        val fields=listOf("warning" to "My warning signs","actions" to "What helps me","contacts" to "Who I can reach out to")
+        val fields=listOf("warning" to "My warning signs","actions" to "What helps me","contacts" to "Who I can reach out to","supportPhone" to "Optional trusted contact phone number")
         val previous=data.optJSONObject("plan")?:JSONObject()
         val inputs=fields.map{(key,label)->content.addView(text(label)); edit(label,previous.optString(key,"")).also{content.addView(it)}}
         content.addView(button("Save my plan") { if(persist{copy->copy.put("plan",JSONObject().apply{fields.forEachIndexed{i,pair->put(pair.first,inputs[i].text.toString())}})}) Toast.makeText(this,"Plan saved",Toast.LENGTH_SHORT).show() })
-        content.addView(text("This app does not monitor emergencies or contact anyone automatically."))
+        content.addView(button("Ask my support person to check in") {
+            val number=data.optJSONObject("plan")?.optString("supportPhone","")?.trim().orEmpty()
+            if(number.isBlank() || !number.matches(Regex("[+0-9 ()-]{3,32}"))) {
+                Toast.makeText(this,"Save a valid support phone number first.",Toast.LENGTH_LONG).show()
+            } else {
+                val message=Intent(Intent.ACTION_SENDTO,android.net.Uri.fromParts("smsto",number,null))
+                    .putExtra("sms_body","Could you check in with me when you have a moment?")
+                try { startActivity(message) } catch (_: android.content.ActivityNotFoundException) {
+                    Toast.makeText(this,"No text messaging app available.",Toast.LENGTH_LONG).show()
+                }
+            }
+        })
+        content.addView(text("This opens a draft for you to review and send. Anchor does not monitor emergencies or contact anyone automatically."))
     }
     private fun history() {
         content.addView(text("Private history",24f))
