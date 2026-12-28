@@ -1,0 +1,9 @@
+# Current Eden Anchor handoff
+
+Updated 2026-12-28. EA-01 initial project definition. Active branch: feat/anchor-foundation; base main 3c8c0ab5ddb63459ae860f82ffeca3a1b7d44213 (README-only). Current exact head: resolve branch and PR live. No existing PR at initialization; no application, CI execution, artifacts or release yet. Public repository; no personal health details permitted.
+
+ESIP: Hub reviewed at main 2bd885f5ab9cfbbb9fffa3bbf367102857d7a5ea; consulted SESSION_INITIALIZATION, README, NEW_PROJECT_STARTER, PROJECT_HANDOFF, branch/workflow lifecycle, privacy, relevant consolidation/priorities/toolkit/lessons and Android starter receipt. Reuse starter as reference, not existing non-sensitive storage; LL-039 SDK discovery and dependency rate-limit guidance apply when relevant. New product registry synchronization pending; no automatic publication or license selection.
+
+Intent: dependable, adult-controlled offline wellness and accountability with optional support contact, NFC/QR/photo, action plans and widgets. See docs. Proposed package com.edenpractical.anchor; disposable debug suffix .qa; persistent internal and production signing decisions separate. Reserve dedicated internal secret names EDEN_ANCHOR_INTERNAL_KEYSTORE_BASE64 / EDEN_ANCHOR_INTERNAL_KEYSTORE_PASSWORD only as proposed identifiers; no keys created, no secrets accessed, no persistent APK until exact identity, selected-repo scope and independent recovery verified. No distribution or production authorization. Public license decision pending.
+
+Next action EA-02: inspect pinned starter source/toolchain and latest wrapper guidance, implement original minimal native scaffold and pure domain tests, configure least-privilege CI using only synthetic fixtures. Physical NFC, alarm and partner delivery acceptance deferred until hardware/connection available. No unsupported lockout, no remote control, no medical recommendation. Review current head/PR and Hub before continuation.
