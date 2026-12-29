@@ -80,3 +80,25 @@ jobs:
             adb -s "$ANDROID_SERIAL" shell am force-stop com.edenpractical.anchor.qa
             adb -s "$ANDROID_SERIAL" shell am start -W -n com.edenpractical.anchor.qa/com.edenpractical.anchor.MainActivity
             adb -s "$ANDROID_SERIAL" shell pidof com.edenpractical.anchor.qa
+      - name: Verify exact emulator-tested disposable APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p qa-output
+          apk=qa-output/Eden-Anchor-QA.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" > qa-output/signature.txt
+          "$bt/aapt" dump badging "$apk" > qa-output/badging.txt
+          grep -F "package: name='com.edenpractical.anchor.qa' versionCode='1' versionName='0.1-qa'" qa-output/badging.txt
+          grep -F "application-label:'Eden Anchor QA'" qa-output/badging.txt
+          {
+            printf 'DISPOSABLE QA ONLY - synthetic data only; no update or migration promise.\nsource=%s\nrun=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID"
+            sha256sum "$apk"
+          } > qa-output/receipt.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Eden-Anchor-QA-disposable
+          path: qa-output/
+          retention-days: 7
+          if-no-files-found: error
