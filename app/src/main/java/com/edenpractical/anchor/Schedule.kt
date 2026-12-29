@@ -2,7 +2,7 @@ package com.edenpractical.anchor
 
 import java.time.*
 
-enum class TaskKind { ROUTINE, MEDICATION }
+enum class TaskKind { ROUTINE, MEDICATION, CHECK_IN }
 enum class Response { COMPLETE, TAKEN, NOT_TAKEN, UNSURE, SKIPPED }
 data class DailyTask(val id: String, val title: String, val hour: Int, val minute: Int, val kind: TaskKind, val followUps: Boolean = false) {
     init { require(id.isNotBlank() && title.isNotBlank()); require(hour in 0..23 && minute in 0..59) }
