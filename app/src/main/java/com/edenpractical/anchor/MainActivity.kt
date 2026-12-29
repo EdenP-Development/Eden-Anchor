@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.content.res.ColorStateList
 import android.text.InputType
 import java.time.format.DateTimeFormatter
@@ -72,16 +73,17 @@ class MainActivity : Activity() {
         border?.let { setStroke(dp(1),it) }
     }
     private fun text(value: String, size: Float = 16f, color: Int = ink, bold: Boolean = false): TextView = TextView(this).apply {
-        text=value; textSize=size; setTextColor(color); setPadding(0,dp(3),0,dp(3))
+        text=value; textSize=size; setTextColor(color); setPadding(0,dp(2),0,dp(2))
         if(bold) setTypeface(typeface,Typeface.BOLD)
     }
     private fun button(label: String, primary: Boolean = true, action: () -> Unit) = Button(this).apply {
         text=label; isAllCaps=false; textSize=15f; minHeight=dp(48)
         setTextColor(if(primary) Color.WHITE else accent)
-        background=surface(if(primary) accent else Color.rgb(229,240,234),12)
-        setPadding(dp(14),dp(9),dp(14),dp(9))
+        stateListAnimator=null; elevation=0f
+        background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,38,100,86)),surface(if(primary) accent else Color.rgb(229,240,234),12),null)
+        setPadding(dp(12),dp(6),dp(12),dp(6))
         setOnClickListener { action() }
-        layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(8) }
+        layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(6) }
     }
     private fun edit(hint: String, initial: String = "", multiline: Boolean = false) = EditText(this).apply {
         this.hint=hint; setText(initial); setTextColor(ink); setHintTextColor(muted); textSize=16f
@@ -94,13 +96,13 @@ class MainActivity : Activity() {
     private fun card(parent: LinearLayout = content, fill: Int = paper): LinearLayout {
         val view=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL; background=surface(fill,18)
-            setPadding(dp(16),dp(14),dp(16),dp(14))
+            setPadding(dp(14),dp(12),dp(14),dp(12))
         }
-        parent.addView(view,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(12) })
+        parent.addView(view,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
         return view
     }
     private fun section(title:String, subtitle:String?=null) {
-        content.addView(text(title,24f,ink,true))
+        content.addView(text(title,23f,ink,true))
         if(subtitle!=null) content.addView(text(subtitle,15f,muted))
     }
     private fun openTab(next:String) { tab=next; render() }
@@ -126,26 +128,25 @@ class MainActivity : Activity() {
             }
             insets
         }
-        val heading=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(18),dp(10),dp(16),dp(8)) }
-        val brand=text("Eden Anchor",24f,ink,true)
-        heading.addView(brand,LinearLayout.LayoutParams(0,-2,1f))
-        val help=button("Help",false) { openTab("Help") }
+        val heading=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(16),dp(3),dp(12),dp(3)) }
+        val brandGroup=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        brandGroup.addView(text("Eden Anchor",21f,ink,true))
+        if(packageName.endsWith(".qa")) brandGroup.addView(text("QA • test data only",11f,muted))
+        heading.addView(brandGroup,LinearLayout.LayoutParams(0,-2,1f))
+        val help=button("Help",false) { openTab("Help") }.apply { background=surface(Color.TRANSPARENT,12); textSize=14f }
         heading.addView(help,LinearLayout.LayoutParams(-2,-2))
         root.addView(heading)
-        if(packageName.endsWith(".qa")) root.addView(text("QA preview • screenshots enabled • test data only",12f,muted).apply {
-            setPadding(dp(18),0,dp(18),dp(6))
-        })
-        content = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(8),dp(16),dp(12)) }
+        content = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(14),dp(6),dp(14),dp(12)) }
         val scroll = ScrollView(this).apply { isFillViewport=true; addView(content) }
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val nav = LinearLayout(this).apply {
-            setPadding(dp(6),dp(8),dp(6),dp(8)); setBackgroundColor(paper)
+            setPadding(dp(8),dp(5),dp(8),dp(5)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
             val selected=tab==label
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=13f; setPadding(dp(2),dp(8),dp(2),dp(8))
-                if(!selected) background=surface(paper,12)
+                background=RippleDrawable(ColorStateList.valueOf(Color.argb(42,38,100,86)),surface(if(selected) accent else paper,12),null)
                 isSelected=selected
                 contentDescription=if(selected) "$label, selected" else label
             }
@@ -163,17 +164,21 @@ class MainActivity : Activity() {
         val completed=tasks.count { status(it) in listOf("COMPLETE","TAKEN") }
         val recorded=tasks.count { status(it)!="UNCONFIRMED" }
         val progress=card(fill=Color.rgb(223,239,231))
-        progress.addView(text("Your progress",15f,accent,true))
-        progress.addView(text(if(tasks.isEmpty()) "One step at a time" else "$completed of ${tasks.size} completed",26f,ink,true))
+        val summary=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+        val stats=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        stats.addView(text("Your progress",14f,accent,true))
+        stats.addView(text(if(tasks.isEmpty()) "One step at a time" else "$completed of ${tasks.size} completed",22f,ink,true))
+        summary.addView(stats,LinearLayout.LayoutParams(0,-2,1f))
+        val quick=button("Quick check-in",false) { openTab("Check-in") }.apply { textSize=13f; background=surface(paper,12) }
+        summary.addView(quick,LinearLayout.LayoutParams(-2,-2))
+        progress.addView(summary)
         if(tasks.isNotEmpty()) {
             progress.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {
                 max=tasks.size; this.progress=completed; progressTintList=ColorStateList.valueOf(accent)
-                layoutParams=LinearLayout.LayoutParams(-1,dp(10)).apply { topMargin=dp(8);bottomMargin=dp(6) }
+                layoutParams=LinearLayout.LayoutParams(-1,dp(8)).apply { topMargin=dp(6);bottomMargin=dp(3) }
             })
-            progress.addView(text("$recorded recorded • ${tasks.size-recorded} unconfirmed",14f,muted))
-        } else progress.addView(text("Start with one routine that matters to you.",15f,muted))
-        val quick=button("Quick check-in",false) { openTab("Check-in") }
-        progress.addView(quick)
+            progress.addView(text("$recorded recorded • ${tasks.size-recorded} unconfirmed",13f,muted))
+        }
         val allowed=Reminders.notificationsAvailable(this)
         val exact=Reminders.exactAvailable(this)
         fun reminderRow() {
@@ -204,7 +209,7 @@ class MainActivity : Activity() {
         fun taskCard(t:DailyTask,highlight:Boolean=false) {
             val state=status(t); val due=t.occurrence(day,now.zone)
             val tile=card(fill=if(highlight) Color.rgb(234,244,239) else paper)
-            if(highlight) tile.addView(text(if(due.isAfter(now)) "NEXT UP" else "NEEDS REVIEW",13f,accent,true))
+            if(highlight) tile.addView(text(if(due.isAfter(now)) "Next up" else "Needs review",13f,accent,true))
             val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
             val labels=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
             labels.addView(text(localTime(t.hour,t.minute)+" • "+(if(t.kind==TaskKind.MEDICATION) "Medication" else "Routine"),14f,muted))
@@ -213,7 +218,7 @@ class MainActivity : Activity() {
             row.addView(button("Manage",false) { manageTask(t) },LinearLayout.LayoutParams(-2,-2))
             tile.addView(row)
             val display=if(state=="UNCONFIRMED") { if(due.isAfter(now)) "Upcoming" else "Due • unconfirmed" } else statusLabel(state)
-            tile.addView(text(display,15f,if(state in listOf("COMPLETE","TAKEN")) accent else muted,true))
+            if(!highlight || state!="UNCONFIRMED") tile.addView(text(display,15f,if(state in listOf("COMPLETE","TAKEN")) accent else muted,true))
             if(t.followUps) tile.addView(text("Follow-ups at 15 and 30 min",13f,muted))
             tile.addView(button(if(state=="UNCONFIRMED") "Record status" else "Correct status",highlight) { respond(t,day) })
         }
@@ -341,15 +346,27 @@ class MainActivity : Activity() {
         val panel=card()
         panel.addView(text("How are you feeling right now?",20f,ink,true))
         var mood:Int?=null
-        val options=RadioGroup(this).apply { orientation=RadioGroup.VERTICAL }
-        listOf("Very low","Low","Okay","Good","Very good").forEachIndexed { i,label ->
-            options.addView(RadioButton(this).apply {
-                id=View.generateViewId();text=label; textSize=16f; minHeight=dp(48); setTextColor(ink)
-                buttonTintList=ColorStateList.valueOf(accent)
-                setOnClickListener { mood=i+1 }
-            })
+        val moods=listOf("Very low","Low","Okay","Good","Very good")
+        val moodButtons=mutableListOf<Button>()
+        fun chooseMood(index:Int) {
+            mood=index+1
+            moodButtons.forEachIndexed { i,item ->
+                val selected=i==index
+                item.isSelected=selected
+                item.setTextColor(if(selected) Color.WHITE else ink)
+                item.background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,38,100,86)),surface(if(selected) accent else Color.rgb(229,240,234),12),null)
+                item.contentDescription=if(selected) "${moods[i]}, selected" else moods[i]
+            }
         }
-        panel.addView(options)
+        listOf(0..2,3..4).forEach { indices ->
+            val row=LinearLayout(this)
+            indices.forEach { i ->
+                val item=button(moods[i],false) { chooseMood(i) }.apply { setTextColor(ink); textSize=15f; minHeight=dp(52) }
+                moodButtons.add(item)
+                row.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd=dp(3); marginStart=dp(3); bottomMargin=dp(6) })
+            }
+            panel.addView(row)
+        }
         panel.addView(text("Notes (optional)",15f,ink,true))
         val note=edit("Anything you want to remember?",multiline=true);panel.addView(note)
         panel.addView(button("Save check-in") {
@@ -363,36 +380,54 @@ class MainActivity : Activity() {
         content.addView(button("View past check-ins",false) { openTab("History") })
     }
     private fun plan() {
-        section("My support plan","Your own warning signs, steps and trusted people.")
+        section("My support plan","Review your own signs, steps and trusted people.")
         val previous=data.optJSONObject("plan")?:JSONObject()
         val fields=listOf("warning" to "My warning signs","actions" to "What helps me","contacts" to "Who I can reach out to","supportPhone" to "Trusted contact phone")
         val prompts=listOf("What changes tell me I may need support?","What steps have I agreed to take?","Names or ways to reach people","Optional phone number")
-        val inputs=fields.mapIndexed { i,(key,label) ->
-            val panel=card()
-            panel.addView(text(label,18f,ink,true))
-            edit(prompts[i],previous.optString(key,""),multiline=i!=3).also {
-                if(i==3) it.inputType=InputType.TYPE_CLASS_PHONE
-                panel.addView(it)
-            }
-        }
-        content.addView(button("Save my plan") {
-            if(persist{copy->copy.put("plan",JSONObject().apply{fields.forEachIndexed{i,pair->put(pair.first,inputs[i].text.toString())}})}) Toast.makeText(this,"Plan saved",Toast.LENGTH_SHORT).show()
-        })
-        val support=card()
-        support.addView(text("Reach out",20f,ink,true))
-        support.addView(text("Open a message to your saved contact. You decide whether to send it.",15f,muted))
-        support.addView(button("Ask for a check-in",false) {
-            val number=data.optJSONObject("plan")?.optString("supportPhone","")?.trim().orEmpty()
-            if(number.isBlank() || !number.matches(Regex("[+0-9 ()-]{3,32}"))) {
-                Toast.makeText(this,"Save a valid support phone number first.",Toast.LENGTH_LONG).show()
-            } else {
-                val message=Intent(Intent.ACTION_SENDTO,android.net.Uri.fromParts("smsto",number,null))
-                    .putExtra("sms_body","Could you check in with me when you have a moment?")
-                try { startActivity(message) } catch (_: android.content.ActivityNotFoundException) {
-                    Toast.makeText(this,"No text messaging app available.",Toast.LENGTH_LONG).show()
+        val labels=listOf("Edit warning signs","Edit helpful steps","Edit support people","Edit phone number")
+        fun editField(i:Int) {
+            val (key,label)=fields[i]
+            val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(12),dp(20),0) }
+            val input=edit(prompts[i],data.optJSONObject("plan")?.optString(key,"").orEmpty(),multiline=i!=3)
+            if(i==3) input.inputType=InputType.TYPE_CLASS_PHONE
+            wrap.addView(input)
+            val dialog=AlertDialog.Builder(this).setTitle(label).setView(wrap)
+                .setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
+            dialog.setOnShowListener {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val value=input.text.toString().trim()
+                    if(i==3 && value.isNotBlank() && !value.matches(Regex("[+0-9 ()-]{3,32}"))) {
+                        input.error="Enter a valid phone number";return@setOnClickListener
+                    }
+                    if(persist { copy ->
+                        val saved=copy.optJSONObject("plan") ?: JSONObject()
+                        saved.put(key,value);copy.put("plan",saved)
+                    }) { dialog.dismiss();render() }
                 }
             }
-        })
+            dialog.show()
+        }
+        val support=card(fill=Color.rgb(223,239,231))
+        support.addView(text("Reach out",20f,ink,true))
+        val number=previous.optString("supportPhone","").trim()
+        val valid=number.matches(Regex("[+0-9 ()-]{3,32}"))
+        support.addView(text(if(valid) "Ask your saved contact to check in. You decide whether to send the message." else "Add a trusted contact to make reaching out easier.",15f,muted))
+        if(valid) support.addView(button("Ask for a check-in") {
+            val message=Intent(Intent.ACTION_SENDTO,android.net.Uri.fromParts("smsto",number,null))
+                .putExtra("sms_body","Could you check in with me when you have a moment?")
+            try { startActivity(message) } catch (_: android.content.ActivityNotFoundException) {
+                Toast.makeText(this,"No text messaging app available.",Toast.LENGTH_LONG).show()
+            }
+        }) else support.addView(button("Add trusted contact") { editField(3) })
+        fields.forEachIndexed { i,(key,label) ->
+            val panel=card()
+            val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+            row.addView(text(label,18f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
+            row.addView(button("Edit",false) { editField(i) }.apply { contentDescription=labels[i]; textSize=14f },LinearLayout.LayoutParams(-2,-2))
+            panel.addView(row)
+            val value=previous.optString(key,"").trim()
+            panel.addView(text(if(value.isEmpty()) "Not added yet" else value,15f,if(value.isEmpty()) muted else ink))
+        }
         content.addView(text("Anchor does not monitor emergencies. Keep your care plan and urgent contacts accessible outside the app.",14f,muted))
     }
     private fun history() {
