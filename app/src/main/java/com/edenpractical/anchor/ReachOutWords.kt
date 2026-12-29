@@ -2,6 +2,22 @@ package com.edenpractical.anchor
 
 /** User chooses a need; profiles only filter by explicitly selected situations. */
 enum class ReachNeed(val label:String,val situations:Set<SupportSituation>,val phrases:List<String>) {
+    CHAT("I just want to talk",emptySet(),listOf(
+        "Hey! What are you up to?",
+        "Got a minute to catch up?",
+        "I feel like talking. Are you free?")),
+    QUESTION("I have a random question",emptySet(),listOf(
+        "Hey, I've got a random question for you.",
+        "Can I ask you something?",
+        "I've been wondering about something. Got a minute?")),
+    SHARE("I saw something I want to share",emptySet(),listOf(
+        "Hey, I saw something I thought you'd like!",
+        "I have something I want to show you.",
+        "Something reminded me of you today.")),
+    GOOD("Something made me happy",emptySet(),listOf(
+        "Something good happened today. Can I tell you about it?",
+        "Hey, this made me smile and I wanted to share it.",
+        "I've got a little bit of good news!")),
     LISTEN("I just need someone to listen",setOf(SupportSituation.LISTENING),listOf(
         "Can I talk to you for a bit? I think I just need someone to listen.",
         "I've got some things on my mind. Could I tell you about them?",

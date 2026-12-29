@@ -13,7 +13,7 @@ object AnchorLayout {
         "Settings","Reminders","Focus","Add task","My Balance" -> "Today"
         "Help","About","Personal preferences","Balance settings" -> "Settings"
         "Support people","My Anchors" -> "Plan"
-        "Mood history","Consistency" -> "History"
+        "Mood history","Consistency","My notebooks" -> "History"
         "Check-in" -> if(scheduled) "Today" else null
         else -> null
     }
