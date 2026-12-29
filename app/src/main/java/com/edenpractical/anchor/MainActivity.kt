@@ -56,7 +56,7 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About","Settings","Personal preferences") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About","Settings","Personal preferences","My Balance","Balance settings") } ?: requestedTab(intent) ?: "Today"
             settingsReturn=savedInstanceState?.getString("settings_return")?.takeIf { it in notebookTabs } ?: "Today"
             remindersReturn=savedInstanceState?.getString("reminders_return")?.takeIf { it in listOf("Today","Settings","Help") } ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
@@ -95,7 +95,7 @@ class MainActivity : Activity() {
                     Reminders.rebuild(this)
                     lastExact=exact
                 }
-                if (tab in listOf("Today","Reminders","Focus","Help","Settings","Personal preferences")) render()
+                if (tab in listOf("Today","Reminders","Focus","Help","Settings","Personal preferences","My Balance","Balance settings")) render()
             }
             catch (_: Exception) { ready = false; setContentView(TextView(this).apply { text = "Records unavailable. No data was reset." }) }
         }
@@ -148,7 +148,7 @@ class MainActivity : Activity() {
         return view
     }
     private fun section(title:String, subtitle:String?=null) {
-        val notebook=tab !in listOf("Settings","Help","About","Reminders","Personal preferences")
+        val notebook=tab !in listOf("Settings","Help","About","Reminders","Personal preferences","Balance settings")
         content.addView(text(title,if(notebook) 25f else 23f,ink,true).apply {
             if(notebook) typeface=Typeface.create("serif",Typeface.BOLD)
             if(Build.VERSION.SDK_INT>=28) isAccessibilityHeading=true
@@ -159,6 +159,7 @@ class MainActivity : Activity() {
     }
     private fun openTab(next:String) {
         if(next=="Settings" && tab in notebookTabs) settingsReturn=tab
+        if(next=="Balance settings" && tab=="My Balance") settingsReturn="Today"
         if(next=="Reminders" && tab!="Reminders") remindersReturn=if(tab in listOf("Settings","Help")) tab else "Today"
         scheduledCheckIn=null; tab=next; render()
     }
@@ -217,7 +218,7 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(4),dp(8),dp(4)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
-            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab in listOf("Support people","My Anchors") && label=="Plan") || (tab in listOf("Focus","Add task") && label=="Today") || (tab in listOf("Settings","Help","About","Personal preferences") && label==settingsReturn) || (tab=="Reminders" && label==(if(remindersReturn=="Today") "Today" else settingsReturn))
+            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab in listOf("Support people","My Anchors") && label=="Plan") || (tab in listOf("Focus","Add task","My Balance") && label=="Today") || (tab in listOf("Settings","Help","About","Personal preferences","Balance settings") && label==settingsReturn) || (tab=="Reminders" && label==(if(remindersReturn=="Today") "Today" else settingsReturn))
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=12f; minHeight=dp(56); setPadding(dp(2),dp(4),dp(2),dp(4))
                 val icon=AnchorIcon(label,if(selected) accent else muted,dp(23)); icon.setBounds(0,0,dp(23),dp(23))
@@ -231,7 +232,7 @@ class MainActivity : Activity() {
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) })
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Settings" -> settingsMenu(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "About" -> aboutUpdates(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Settings" -> settingsMenu(); "Balance settings" -> balanceSettings(); "My Balance" -> myBalance(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "About" -> aboutUpdates(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
@@ -348,6 +349,7 @@ class MainActivity : Activity() {
             val label=if(streak.current==0) "See my progress" else "${streak.current} day check-in streak"
             content.addView(button(label,false) { openTab("Consistency") })
         }
+        if(BalancePreferences.selection(data).isNotEmpty()) content.addView(button("My Balance",false) { openTab("My Balance") })
         PersonalAnchors.preview(data,day)?.let { note ->
             val panel=card(fill=soft)
             panel.addView(text(note.kind.label,13f,accent,true))
@@ -640,9 +642,117 @@ class MainActivity : Activity() {
         val menu=card()
         menu.addView(button("Reminder settings",false) { openTab("Reminders") })
         menu.addView(button("Personal preferences",false) { openTab("Personal preferences") })
+        menu.addView(button("Phone time & balance",false) { openTab("Balance settings") })
         menu.addView(button("Help & setup",false) { openTab("Help") })
         menu.addView(button("About & updates",false) { openTab("About") })
         content.addView(button("Back to my notebook",false) { openTab(settingsReturn) })
+    }
+    private fun balanceSettings() {
+        section("Phone time & balance","Choose whether you want to see where your phone time goes.")
+        var selected=BalancePreferences.selection(data)
+        val access=PhoneTime.hasAccess(this)
+        val panel=card()
+        panel.addView(text("Your choice",19f,ink,true))
+        panel.addView(text("Anchor can show an estimate of time spent in apps you choose. It won't read messages, videos or websites. Usage stays on this phone, and nothing is collected in the background.",15f,ink))
+        panel.addView(text(if(access) "Phone access allowed" else "Phone access off",14f,if(access) accent else muted,true))
+        panel.addView(button("Manage phone access",false) {
+            try { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+            catch (_:Exception) { Toast.makeText(this,"Open Usage access in your phone settings.",Toast.LENGTH_LONG).show() }
+        })
+        if(!access && selected.isNotEmpty()) {
+            if(persist { BalancePreferences.clear(it) }) {
+                selected=emptyMap()
+                panel.addView(text("Your choices were cleared because access was turned off. Choose your apps again if you want to restart.",14f,muted))
+            }
+        }
+        if(access) {
+            panel.addView(button("Choose apps") { chooseBalanceApps() })
+            if(selected.isNotEmpty()) panel.addView(text("${selected.size} apps chosen",14f,muted))
+        }
+        if(selected.isNotEmpty()) panel.addView(button("Turn off and clear my choices",false) {
+            AlertDialog.Builder(this).setTitle("Turn off My Balance?")
+                .setMessage("This clears your selected apps. No routine or journal records will change. You can turn off phone access separately.")
+                .setNegativeButton("Keep it",null)
+                .setPositiveButton("Turn off") { _,_ -> if(persist { BalancePreferences.clear(it) }) render() }.show()
+        })
+        panel.addView(text("This first version reads today's completed foreground sessions only when you open My Balance. It does not keep a usage history or send alerts.",14f,muted))
+        content.addView(button("Back to settings",false) { openTab("Settings") })
+    }
+    private fun chooseBalanceApps() {
+        if(!PhoneTime.hasAccess(this)) { render();return }
+        val apps=PhoneTime.apps(this)
+        if(apps.isEmpty()) { Toast.makeText(this,"No apps are available to choose.",Toast.LENGTH_LONG).show();return }
+        val prior=BalancePreferences.selection(data)
+        val chosen=apps.map { prior.containsKey(it.id) }.toBooleanArray()
+        val labels=apps.map { app ->
+            if(apps.count { it.label==app.label }>1) "${app.label} (${app.id})" else app.label
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Which apps do you want to see?")
+            .setMultiChoiceItems(labels,chosen) { dialog,index,value ->
+                if(value && (chosen.indices.count { it!=index && chosen[it] }>=BalancePreferences.MAX_APPS)) {
+                    chosen[index]=false
+                    (dialog as AlertDialog).listView.setItemChecked(index,false)
+                    Toast.makeText(this,"Choose up to ${BalancePreferences.MAX_APPS} apps.",Toast.LENGTH_SHORT).show()
+                } else chosen[index]=value
+            }.setNegativeButton("Cancel",null)
+            .setPositiveButton("Save choices") { _,_ ->
+                if(PhoneTime.hasAccess(this) && persist { BalancePreferences.setSelection(it,
+                    apps.filterIndexed { index,_ -> chosen[index] }.map { it.id }.toSet(),System.currentTimeMillis()) }) render()
+            }.show()
+    }
+    private fun myBalance() {
+        section("My Balance","Let's see where your time went today.")
+        val selected=BalancePreferences.selection(data)
+        if(!PhoneTime.hasAccess(this) || selected.isEmpty()) {
+            if(selected.isNotEmpty()) persist { BalancePreferences.clear(it) }
+            content.addView(text("Phone time is not turned on. You can choose whether to set it up.",15f,muted))
+            content.addView(button("Phone time settings",false) { openTab("Balance settings") })
+            return
+        }
+        val now=ZonedDateTime.now()
+        val panel=card()
+        panel.addView(text("Time in my chosen apps",19f,ink,true))
+        val results=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        results.addView(text("Looking at today's phone time…",15f,muted))
+        panel.addView(results)
+        Thread {
+            val summary=PhoneTime.today(applicationContext,selected,now)
+            val names=if(summary==null) emptyMap() else PhoneTime.apps(applicationContext).associate { it.id to it.label }
+            runOnUiThread {
+                if(isDestroyed || tab!="My Balance" || !results.isAttachedToWindow ||
+                    BalancePreferences.selection(data)!=selected || !PhoneTime.hasAccess(this)) return@runOnUiThread
+                results.removeAllViews()
+                if(summary==null) results.addView(text("Phone time isn't available right now. Try again later.",15f,muted))
+                else {
+                    summary.entries.sortedByDescending { it.value.millis }.forEach { (app,estimate) ->
+                        val minutes=estimate.millis/60000
+                        val duration=when {
+                            estimate.completed==0 -> "No complete sessions found"
+                            minutes==0L -> "Under a minute"
+                            minutes<60 -> "$minutes min"
+                            else -> "${minutes/60}h ${minutes%60}m"
+                        }
+                        val row=flexibleRow()
+                        row.addView(text(names[app]?:app,15f,ink,true),flexibleSlot())
+                        row.addView(text(duration,15f,accent,true),flexibleSlot(false,true))
+                        results.addView(row)
+                    }
+                }
+            }
+        }.start()
+        panel.addView(text("These are estimates since your choices were saved, limited to today. Open or incomplete sessions can be missing, and app times can overlap.",13f,muted))
+        val routine=card(fill=soft)
+        val tasks=PrivateStore.tasks(data)
+        val day=now.toLocalDate()
+        val responses=data.optJSONObject("responses")
+        val answered=tasks.count { responses?.has(it.key(day))==true }
+        routine.addView(text("My routine today",19f,ink,true))
+        routine.addView(text("$answered of ${tasks.size} answers recorded",17f,ink))
+        if(tasks.size>answered) {
+            routine.addView(text("You still have some things to check in on. Want to take a look?",15f,muted))
+        } else routine.addView(text("Take a moment to think about how today went.",15f,muted))
+        routine.addView(button("Open my routine",false) { openTab("Today") })
+        content.addView(button("Phone time settings",false) { openTab("Balance settings") })
     }
     private fun guide() {
         section("Help & setup","You don't have to set everything up today. One small step is enough.")
