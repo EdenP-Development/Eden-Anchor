@@ -26,7 +26,8 @@ object CheckInRecords {
         val key=if(task!=null && day!=null) task.key(day) else null
         val event=JSONObject().put("mood",mood).put("note",note).put("time",now.toString())
         if(key==null) { entries.put(event);return }
-        event.put("occurrence",key).put("title",task!!.title)
+        val linkedTask=requireNotNull(task)
+        event.put("occurrence",key).put("title",linkedTask.title)
         val updated=JSONArray()
         for(i in 0 until entries.length()) {
             val prior=entries.getJSONObject(i)
@@ -35,7 +36,7 @@ object CheckInRecords {
         updated.put(event);data.put("checkIns",updated)
         val responses=data.optJSONObject("responses") ?: JSONObject().also { data.put("responses",it) }
         val previous=responses.optJSONObject(key)?.optString("status")
-        val response=JSONObject().put("status",Response.COMPLETE.name).put("time",now.toString()).put("title",task.title)
+        val response=JSONObject().put("status",Response.COMPLETE.name).put("time",now.toString()).put("title",linkedTask.title)
         responses.put(key,response)
         if(previous!=Response.COMPLETE.name) {
             val log=data.optJSONArray("responseLog") ?: JSONArray().also { data.put("responseLog",it) }
