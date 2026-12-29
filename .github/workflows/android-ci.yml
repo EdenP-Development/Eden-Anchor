@@ -75,7 +75,7 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
           script: |
             gradle --no-daemon :app:connectedDebugAndroidTest
-            python -c "import glob,xml.etree.ElementTree as E; roots=[E.parse(p).getroot() for p in glob.glob('app/build/outputs/androidTest-results/connected/debug/**/TEST-*.xml',recursive=True)]; assert sum(int(r.attrib['tests']) for r in roots)>=11; assert all(int(r.attrib.get(k,'0'))==0 for r in roots for k in ('failures','errors','skipped'))"
+            python -c "import glob,xml.etree.ElementTree as E; roots=[E.parse(p).getroot() for p in glob.glob('app/build/outputs/androidTest-results/connected/debug/**/TEST-*.xml',recursive=True)]; assert sum(int(r.attrib['tests']) for r in roots)>=14; assert all(int(r.attrib.get(k,'0'))==0 for r in roots for k in ('failures','errors','skipped'))"
             adb -s "$ANDROID_SERIAL" install -r app/build/outputs/apk/debug/app-debug.apk
             adb -s "$ANDROID_SERIAL" shell am force-stop com.edenpractical.anchor.qa
             adb -s "$ANDROID_SERIAL" shell am start -W -n com.edenpractical.anchor.qa/com.edenpractical.anchor.MainActivity
@@ -84,6 +84,7 @@ jobs:
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-populated-today.png qa-output/screens/Today-populated.png
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-recorded-today.png qa-output/screens/Today-recorded.png
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-mood-history.png qa-output/screens/Mood-history.png
+            adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-support-people.png qa-output/screens/Support-people.png
             for tab in Today Check-in History Plan Reminders; do adb -s "$ANDROID_SERIAL" shell am force-stop com.edenpractical.anchor.qa; adb -s "$ANDROID_SERIAL" shell am start -W -n com.edenpractical.anchor.qa/com.edenpractical.anchor.MainActivity --es anchor_tab "$tab"; sleep 1; adb -s "$ANDROID_SERIAL" exec-out screencap -p > "qa-output/screens/$tab.png"; test -s "qa-output/screens/$tab.png"; done
       - name: Verify exact emulator-tested disposable APK
         shell: bash
