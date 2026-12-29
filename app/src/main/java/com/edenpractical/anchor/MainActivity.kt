@@ -28,12 +28,12 @@ class MainActivity : Activity() {
     private lateinit var data: JSONObject
     private lateinit var content: LinearLayout
     private var tab = "Today"
-    private val ink = Color.rgb(34,55,49)
-    private val accent = Color.rgb(38,100,86)
-    private val muted = Color.rgb(82,103,96)
+    private val ink = Color.rgb(24,43,47)
+    private val accent = Color.rgb(18,109,112)
+    private val muted = Color.rgb(71,96,99)
     private val paper = Color.rgb(255,255,255)
-    private val canvas = Color.rgb(246,248,245)
-    private val soft = Color.rgb(225,239,232)
+    private val canvas = Color.rgb(245,250,249)
+    private val soft = Color.rgb(223,240,238)
     private val warningInk = Color.rgb(111,66,18)
     private val warningFill = Color.rgb(255,242,219)
     private var ready = false
@@ -119,14 +119,14 @@ class MainActivity : Activity() {
         text=label; isAllCaps=false; textSize=15f; minHeight=dp(48);minWidth=0;minimumWidth=0
         setTextColor(if(primary) Color.WHITE else accent)
         stateListAnimator=null; elevation=0f
-        background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,38,100,86)),surface(if(primary) accent else Color.rgb(229,240,234),12),null)
+        background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,18,109,112)),surface(if(primary) accent else Color.rgb(230,243,241),12),null)
         setPadding(dp(12),dp(6),dp(12),dp(6))
         setOnClickListener { action() }
         layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(6) }
     }
     private fun edit(hint: String, initial: String = "", multiline: Boolean = false) = EditText(this).apply {
         this.hint=hint; setText(initial); setTextColor(ink); setHintTextColor(muted); textSize=16f
-        background=surface(Color.rgb(248,250,249),12,Color.rgb(210,223,216))
+        background=surface(Color.rgb(248,251,250),12,Color.rgb(199,220,217))
         setPadding(dp(12),dp(12),dp(12),dp(12))
         inputType=InputType.TYPE_CLASS_TEXT or (if(multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
         if(multiline) { minLines=3; gravity=Gravity.TOP or Gravity.START } else setSingleLine(true)
@@ -175,6 +175,12 @@ class MainActivity : Activity() {
         val brandGroup=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         brandGroup.addView(text("Eden Anchor",19f,ink,true))
         if(packageName.endsWith(".qa")) brandGroup.addView(text("QA • test data only",11f,muted))
+        if(!stackRows()) heading.addView(ImageView(this).apply {
+            setImageResource(R.drawable.anchor_mark)
+            scaleType=ImageView.ScaleType.FIT_CENTER
+            background=surface(accent,8);clipToOutline=true
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        },LinearLayout.LayoutParams(dp(32),dp(32)).apply { marginEnd=dp(8) })
         heading.addView(brandGroup,LinearLayout.LayoutParams(0,-2,1f))
         val parentTab=AnchorLayout.parent(tab,scheduledCheckIn!=null)
         val help=button(if(parentTab==null) "Help" else "Back",false) { openTab(parentTab ?: "Help") }.apply {
@@ -197,7 +203,7 @@ class MainActivity : Activity() {
                 setCompoundDrawables(null,icon,null,null);compoundDrawablePadding=dp(3)
                 setTextColor(if(selected) accent else muted)
                 if(selected) setTypeface(typeface,Typeface.BOLD)
-                background=RippleDrawable(ColorStateList.valueOf(Color.argb(42,38,100,86)),surface(if(selected) soft else paper,14),null)
+                background=RippleDrawable(ColorStateList.valueOf(Color.argb(42,18,109,112)),surface(if(selected) soft else paper,14),null)
                 isSelected=selected
                 contentDescription=if(selected) "$label, selected" else label
             }
@@ -254,8 +260,19 @@ class MainActivity : Activity() {
         content.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
         if(tasks.isEmpty()) {
             val empty=card()
-            empty.addView(text("Start with one task",20f,ink,true))
-            empty.addView(text("Add a medication reminder, self-care task, or a mood check-in.",15f,muted))
+            val introduction=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+            introduction.addView(text("Start with one task",20f,ink,true))
+            introduction.addView(text("Add a medication reminder, self-care task, or a mood check-in.",15f,muted))
+            if(stackRows()) empty.addView(introduction) else {
+                val introRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+                introRow.addView(introduction,LinearLayout.LayoutParams(0,-2,1f))
+                introRow.addView(ImageView(this).apply {
+                    setImageResource(R.drawable.anchor_calm)
+                    scaleType=ImageView.ScaleType.FIT_CENTER
+                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },LinearLayout.LayoutParams(dp(56),dp(56)).apply { marginStart=dp(6) })
+                empty.addView(introRow)
+            }
             empty.addView(button("+ Add your first task") { addTask() })
             empty.addView(button("Choose an example",false) { examples() })
         }
@@ -803,7 +820,7 @@ class MainActivity : Activity() {
                 val selected=i==index
                 item.isSelected=selected
                 item.setTextColor(if(selected) Color.WHITE else ink)
-                item.background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,38,100,86)),surface(if(selected) accent else Color.rgb(229,240,234),12),null)
+                item.background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,18,109,112)),surface(if(selected) accent else Color.rgb(230,243,241),12),null)
                 item.contentDescription=if(selected) "${moods[i]}, selected" else moods[i]
                 val icon=AnchorIcon("mood",if(selected) Color.WHITE else accent,dp(28),i+1);icon.setBounds(0,0,dp(28),dp(28));item.setCompoundDrawables(null,icon,null,null)
             }
@@ -881,7 +898,7 @@ class MainActivity : Activity() {
             dialog.show()
         }
         val people=SupportPeople.read(data)
-        val support=card(fill=Color.rgb(223,239,231))
+        val support=card(fill=soft)
         support.addView(text("Reach out",20f,ink,true))
         support.addView(text("Choose someone who fits what you need right now.",15f,muted))
         support.addView(button("Who I can reach out to") { supportSituation=null;openTab("Support people") })
