@@ -23,10 +23,11 @@ class AnchorWidget : AppWidgetProvider() {
         const val PROGRESS_KEY="widgetShowProgress"
         const val PRIVATE_TEXT="Quick access to your day"
         fun summary(data:JSONObject?,day:LocalDate):String {
-            if(data?.optBoolean(PROGRESS_KEY,false)!=true)return PRIVATE_TEXT
+            val records=data ?: return PRIVATE_TEXT
+            if(!records.optBoolean(PROGRESS_KEY,false))return PRIVATE_TEXT
             return runCatching {
-                val tasks=PrivateStore.tasks(data)
-                val responses=data.optJSONObject("responses")
+                val tasks=PrivateStore.tasks(records)
+                val responses=records.optJSONObject("responses")
                 val recorded=tasks.count { task -> Response.entries.any { response ->
                     response.name==responses?.optJSONObject(task.key(day))?.optString("status")
                 } }
