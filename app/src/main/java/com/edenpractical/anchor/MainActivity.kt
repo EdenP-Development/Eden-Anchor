@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private var ready = false
     private var lastExact: Boolean? = null
     private var showRecorded = false
+    private var moodDays = 7
     private var scheduledCheckIn: Pair<String,LocalDate>? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,7 +43,7 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history") } ?: requestedTab(intent) ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
             val date=savedInstanceState?.getString("scheduled_day")
             if(tab=="Check-in" && taskId!=null && date!=null) scheduledCheckIn=taskId to LocalDate.parse(date)
@@ -154,7 +155,7 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(5),dp(8),dp(5)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
-            val selected=tab==label
+            val selected=tab==label || (tab=="Mood history" && label=="History")
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=13f; setPadding(dp(2),dp(8),dp(2),dp(8))
                 background=RippleDrawable(ColorStateList.valueOf(Color.argb(42,38,100,86)),surface(if(selected) accent else paper,12),null)
@@ -164,7 +165,7 @@ class MainActivity : Activity() {
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) })
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
@@ -424,7 +425,7 @@ class MainActivity : Activity() {
                 }.show()
         })
         if(task!=null) content.addView(button("Back to Today",false){openTab("Today")})
-        else content.addView(button("View past check-ins",false) { openTab("History") })
+        else content.addView(button("View past check-ins",false) { openTab("Mood history") })
     }
     private fun plan() {
         section("My support plan","Review your own signs, steps and trusted people.")
@@ -477,8 +478,62 @@ class MainActivity : Activity() {
         }
         content.addView(text("Anchor does not monitor emergencies. Keep your care plan and urgent contacts accessible outside the app.",14f,muted))
     }
+    private fun moodHistory() {
+        section("Mood over time","Your recorded feelings, not a diagnosis.")
+        val controls=LinearLayout(this)
+        listOf(7,30).forEach { days ->
+            val item=button("$days days",moodDays==days) { moodDays=days;render() }
+            item.isSelected=moodDays==days
+            controls.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(3);marginEnd=dp(3) })
+        }
+        content.addView(controls)
+        val checks=data.optJSONArray("checkIns")?:JSONArray()
+        val samples=(0 until checks.length()).mapNotNull { i ->
+            val entry=checks.optJSONObject(i) ?: return@mapNotNull null
+            try { MoodSample(Instant.parse(entry.optString("time")),entry.optInt("mood")) }
+            catch (_:java.time.format.DateTimeParseException) { null }
+        }
+        val zone=ZoneId.systemDefault()
+        val days=MoodHistory.summarize(samples,LocalDate.now(zone),zone,moodDays)
+        val summary=card()
+        summary.addView(text("${days.sumOf { it.total }} check-ins",22f,ink,true))
+        summary.addView(text("${days.count { it.total>0 }} of $moodDays days with records",15f,muted))
+        if(days.none { it.total>0 }) {
+            summary.addView(text("No check-ins in this period. Start whenever you're ready.",15f,muted))
+            summary.addView(button("Start a check-in",false){openTab("Check-in")})
+        }
+        val panel=card()
+        panel.addView(text("Daily feelings",19f,ink,true))
+        panel.addView(text("Left to right: Very low · Low · Okay · Good · Very good",13f,muted))
+        panel.addView(text("Numbers count check-ins. Blank days mean no record.",14f,muted))
+        val labels=MoodHistory.labels
+        days.asReversed().forEach { day ->
+            val date=day.date.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
+            val row=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(0,dp(10),0,dp(8)) }
+            row.addView(text(date,16f,ink,true))
+            if(day.total==0) row.addView(text("No check-ins",14f,muted))
+            else {
+                val range=if(day.lowest==day.highest) labels[day.lowest!!-1] else labels[day.lowest!!-1]+" to "+labels[day.highest!!-1]
+                row.addView(text("$range • ${day.total} recorded",14f,muted))
+                val buckets=LinearLayout(this)
+                day.counts.forEachIndexed { i,count ->
+                    val cell=text(if(count==0) "·" else count.toString(),15f,if(count==0) muted else Color.WHITE,true).apply {
+                        gravity=Gravity.CENTER
+                        background=surface(if(count==0) canvas else accent,8)
+                        minHeight=dp(32)
+                        contentDescription="${labels[i]}: $count check-ins"
+                    }
+                    buckets.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2);marginEnd=dp(2) })
+                }
+                row.addView(buckets)
+            }
+            panel.addView(row)
+        }
+        content.addView(button("Back to History",false){openTab("History")})
+    }
     private fun history() {
         section("History","Your private record, newest first.")
+        content.addView(button("Mood over time",false) { openTab("Mood history") })
         val log=data.optJSONArray("responseLog")?:JSONArray()
         val checks=data.optJSONArray("checkIns")?:JSONArray()
         val all=mutableListOf<Pair<Boolean,JSONObject>>()
