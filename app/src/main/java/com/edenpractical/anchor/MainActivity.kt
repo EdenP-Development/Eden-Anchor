@@ -50,7 +50,7 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus") } ?: requestedTab(intent) ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
             val date=savedInstanceState?.getString("scheduled_day")
             if(tab=="Check-in" && taskId!=null && date!=null) scheduledCheckIn=taskId to LocalDate.parse(date)
@@ -68,7 +68,7 @@ class MainActivity : Activity() {
         pendingPhoto?.let { outState.putString("photo_task",it.first);outState.putString("photo_day",it.second.toString()) }
     }
     private fun requestedTab(intent: Intent): String? =
-        intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders") }
+        intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Focus") }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); nfcScanner.cancel(); pendingPhoto=null; setIntent(intent)
         if(ready) { requestedTab(intent)?.let { openTab(it) } ?: render() }
@@ -85,7 +85,7 @@ class MainActivity : Activity() {
                     Reminders.rebuild(this)
                     lastExact=exact
                 }
-                if (tab == "Today" || tab == "Reminders") render()
+                if (tab in listOf("Today","Reminders","Focus")) render()
             }
             catch (_: Exception) { ready = false; setContentView(TextView(this).apply { text = "Records unavailable. No data was reset." }) }
         }
@@ -174,7 +174,7 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(5),dp(8),dp(5)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
-            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab=="Support people" && label=="Plan")
+            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab=="Support people" && label=="Plan") || (tab=="Focus" && label=="Today")
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=13f; setPadding(dp(2),dp(8),dp(2),dp(8))
                 background=RippleDrawable(ColorStateList.valueOf(Color.argb(42,38,100,86)),surface(if(selected) accent else paper,12),null)
@@ -184,7 +184,7 @@ class MainActivity : Activity() {
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) })
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
@@ -215,6 +215,9 @@ class MainActivity : Activity() {
             val label=if(streak.current==0) "Start a fresh streak" else "${streak.current} day recording streak"
             progress.addView(button(label,false) { openTab("Consistency") }.apply { textSize=14f })
         }
+        val focusDue=FocusMode.due(data,now).size
+        val focusLabel=when { !FocusMode.enabled(data) -> "Focus mode"; FocusMode.paused(data,now) -> "Focus paused"; focusDue>0 -> "Focus • $focusDue to review"; else -> "Focus active" }
+        progress.addView(button(focusLabel,false) { openTab("Focus") }.apply { textSize=14f })
         val allowed=Reminders.notificationsAvailable(this)
         val exact=Reminders.exactAvailable(this)
         fun reminderRow() {
@@ -288,6 +291,53 @@ class MainActivity : Activity() {
         }
         if(allowed && exact) reminderRow()
     }
+    private fun focus() {
+        val now=ZonedDateTime.now()
+        val enabled=FocusMode.enabled(data)
+        val paused=FocusMode.paused(data,now)
+        val due=FocusMode.due(data,now)
+        section("Focus mode","A voluntary reminder to review your chosen tasks before distractions.")
+        val status=card()
+        status.addView(text(if(!enabled) "Off" else if(paused) "Paused" else if(due.isEmpty()) "No chosen tasks due" else "${due.size} to review",20f,ink,true))
+        status.addView(text("Focus changes the wording of your existing routine reminders. It never locks the phone, watches other apps, or sends messages.",14f,muted))
+        if(enabled && !paused && due.isNotEmpty()) {
+            val first=due.first()
+            status.addView(text(first.title,18f,ink,true))
+            status.addView(text(localTime(first.hour,first.minute)+" • Unconfirmed",14f,muted))
+            status.addView(button("Review next task") {
+                val freshNow=ZonedDateTime.now()
+                val current=FocusMode.due(data,freshNow).firstOrNull()
+                if(current!=null) respond(current,freshNow.toLocalDate()) else render()
+            })
+        }
+        if(enabled) {
+            status.addView(button(if(paused) "Resume focus" else "Pause for 30 minutes",false) {
+                if(persist { if(paused) FocusMode.resume(it) else FocusMode.pause(it,ZonedDateTime.now()) }) render()
+            })
+        }
+        status.addView(button(if(enabled) "Turn off focus" else "Turn on focus",!enabled) {
+            if(persist { FocusMode.setEnabled(it,!enabled) }) render()
+        })
+        val choices=card()
+        choices.addView(text("Which tasks matter to you?",18f,ink,true))
+        choices.addView(text("Select any tasks. An honest status, including skipped or unsure, is enough to clear a focus nudge. Normal reminders are unchanged when you pause focus.",14f,muted))
+        val tasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
+        if(tasks.isEmpty()) {
+            choices.addView(text("Add a task to your schedule first.",15f,muted))
+            choices.addView(button("Go to today",false) { openTab("Today") })
+        }
+        for(task in tasks) {
+            val checkbox=CheckBox(this).apply {
+                text=task.title+" • "+localTime(task.hour,task.minute)
+                isChecked=FocusMode.selected(data,task.id); minHeight=dp(48);setTextColor(ink)
+            }
+            checkbox.setOnCheckedChangeListener { _,checked ->
+                persist { FocusMode.select(it,task.id,checked) }; render()
+            }
+            choices.addView(checkbox)
+        }
+        content.addView(button("Back to today",false) { openTab("Today") })
+    }
     private fun addTask() {
         AlertDialog.Builder(this).setTitle("Add to your day").setItems(arrayOf("Daily routine","Medication reminder","Mood check-in","Choose an example")) { _,which ->
             when(which) { 0 -> taskDialog(); 1 -> taskDialog(suggestedKind=TaskKind.MEDICATION); 2 -> taskDialog(suggested="Mood check-in",suggestedKind=TaskKind.CHECK_IN); else -> examples() }
@@ -304,7 +354,7 @@ class MainActivity : Activity() {
                 "NFC tag" -> nfcSettings(t)
                 else -> AlertDialog.Builder(this).setMessage("Remove future reminders? History stays on this device.")
                     .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
-                        if(persist { copy -> PrivateStore.putTasks(copy,PrivateStore.tasks(copy).filterNot { x -> x.id==t.id });Accountability.write(copy,t.id,null);NfcBindings.remove(copy,t.id) }) { Reminders.cancel(this,t); render() }
+                        if(persist { copy -> PrivateStore.putTasks(copy,PrivateStore.tasks(copy).filterNot { x -> x.id==t.id });Accountability.write(copy,t.id,null);NfcBindings.remove(copy,t.id);FocusMode.select(copy,t.id,false) }) { Reminders.cancel(this,t); render() }
                     }.show()
             }
         }.setNegativeButton("Cancel",null).show()
@@ -481,6 +531,9 @@ class MainActivity : Activity() {
         content.addView(text("For a routine or medication task, open Manage > NFC tag, pair a tag and use Scan NFC tag from Today. Scanning opens the response choices. You can always record manually; a tag does not prove completion."))
         content.addView(text("7. Optional photo attachments",20f))
         content.addView(text("On a routine or medication task, tap Record status, then Add photo. Review the thumbnail, choose Use photo, then record your status. View, remove or deliberately share the photo in History. Sharing opens your phone’s share menu so you choose an app and recipient. Nothing is sent automatically."))
+        content.addView(text("8. Optional focus mode",20f))
+        content.addView(text("From Today, open Focus mode, select your tasks and turn it on. Open a focus reminder to review the next unconfirmed task. Pause or turn it off at any time. Calls and other apps remain available."))
+        content.addView(button("Open focus mode",false) { openTab("Focus") })
         content.addView(text("You can reopen these instructions from Help. Anchor is not an emergency monitoring service."))
     }
     private fun recordResponse(t:DailyTask,day:LocalDate,response:Response,nfcFingerprint:String?=null,photo:ByteArray?=null):Boolean {
