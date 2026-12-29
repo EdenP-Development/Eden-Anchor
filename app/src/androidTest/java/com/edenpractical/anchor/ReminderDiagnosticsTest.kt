@@ -60,7 +60,7 @@ class ReminderDiagnosticsTest {
                     }
                     val lines=labels(activity.window.decorView)
                     assertTrue(lines.contains("Test alert requested"))
-                    assertTrue(lines.any { it.contains("actually saw, heard or felt it") })
+                    assertTrue(lines.any { it.contains("actually see, hear or feel it") })
                     assertEquals(before,PrivateStore(context).read().toString())
                     fun scroll(v:View):android.widget.ScrollView? {
                         if(v is android.widget.ScrollView)return v

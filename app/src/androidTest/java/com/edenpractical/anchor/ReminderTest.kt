@@ -35,7 +35,7 @@ class ReminderTest {
             assertNotNull(notification)
             assertEquals(R.drawable.anchor_notification,notification!!.notification.smallIcon.resId)
             assertTrue(context.getDrawable(context.applicationInfo.icon) is android.graphics.drawable.AdaptiveIconDrawable)
-            assertTrue(notification.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("No routine or medication record was changed"))
+            assertTrue(notification.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("Nothing in your routine or medication records has changed"))
             assertEquals(before,PrivateStore(context).read().toString())
             assertEquals(ReminderTestReceipt.State.POST_REQUESTED,ReminderTestReceipt.read(context)?.state)
         } finally { manager.cancel(Reminders.TEST_TAG,1);ReminderTestReceipt.clear(context) }

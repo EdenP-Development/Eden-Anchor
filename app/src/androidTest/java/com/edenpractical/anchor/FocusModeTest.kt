@@ -90,7 +90,7 @@ class FocusModeTest {
                     click("Turn off focus")
                     assertFalse(FocusMode.enabled(store.read()))
                     click("Back to today")
-                    assertNotNull(find(activity.window.decorView,"Daily schedule"))
+                    assertNotNull(find(activity.window.decorView,"My routine"))
                     assertFalse(store.read().has("responses"))
                 }
             } finally { instrumentation.runOnMainSync { activity.finish() } }

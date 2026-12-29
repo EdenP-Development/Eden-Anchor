@@ -76,7 +76,7 @@ class NfcBindingTest {
                 instrumentation.waitForIdleSync()
                 instrumentation.runOnMainSync {
                     assertNotNull(button(activity.window.decorView,"Scan NFC tag"))
-                    assertNotNull(button(activity.window.decorView,"Record status"))
+                    assertNotNull(button(activity.window.decorView,"Did you take it?"))
                     assertFalse(store.read().has("responses"))
                 }
             } finally { instrumentation.runOnMainSync { activity.finish() } }

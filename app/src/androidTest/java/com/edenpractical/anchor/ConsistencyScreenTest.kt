@@ -43,7 +43,7 @@ class ConsistencyScreenTest {
             try {
                 instrumentation.waitForIdleSync()
                 instrumentation.runOnMainSync {
-                    (find(activity.window.decorView,"My consistency") as Button).performClick()
+                    (find(activity.window.decorView,"My progress") as Button).performClick()
                     val root=activity.window.decorView
                     assertNotNull(find(root,"3 days"))
                     assertNotNull(find(root,"2 days"))
@@ -59,7 +59,7 @@ class ConsistencyScreenTest {
                     (find(root,"Show streak on Today") as CheckBox).performClick()
                     assertFalse(store.read().optBoolean("showConsistency",true))
                     (find(root,"Today") as Button).performClick()
-                    assertNull(find(activity.window.decorView,"3 day recording streak"))
+                    assertNull(find(activity.window.decorView,"3 day check-in streak"))
                     assertEquals(2,store.read().getJSONArray("checkIns").length())
                 }
             } finally { instrumentation.runOnMainSync { activity.finish() } }
