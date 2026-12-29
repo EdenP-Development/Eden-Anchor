@@ -1,6 +1,7 @@
 package com.edenpractical.anchor
 
 import android.content.Intent
+import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -40,7 +41,13 @@ class GuidedSetupTest {
                     tap("+ Add your first task")
                     val root=activity.window.decorView
                     for(label in listOf("Add routine","Add medication","Add check-in","Choose an example","Back to Today")) assertNotNull(label,findButton(root,label))
-                    tap("Back to Today")
+                }
+                i.waitForIdleSync()
+                Thread.sleep(350)
+                ParcelFileDescriptor.AutoCloseInputStream(i.uiAutomation.executeShellCommand(
+                    "screencap -p /data/local/tmp/anchor-task-setup.png")).use { it.readBytes() }
+                i.runOnMainSync {
+                    findButton(activity.window.decorView,"Back to Today")!!.performClick()
                     assertNotNull(findButton(activity.window.decorView,"+ Add your first task"))
                     assertTrue(PrivateStore.tasks(store.read()).isEmpty())
                     assertFalse(store.read().has("responses"))
