@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private var moodDays = 7
     private var supportSituation:SupportSituation? = null
     private var scheduledCheckIn: Pair<String,LocalDate>? = null
+    private val nfcScanner by lazy { NfcScanController(this) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // QA must remain screenshot-friendly for owner visual feedback. Persistent records stay protected.
@@ -60,7 +61,7 @@ class MainActivity : Activity() {
     private fun requestedTab(intent: Intent): String? =
         intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders") }
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent); setIntent(intent)
+        super.onNewIntent(intent); nfcScanner.cancel(); setIntent(intent)
         if(ready) { requestedTab(intent)?.let { openTab(it) } ?: render() }
     }
     override fun onResume() {
@@ -78,6 +79,10 @@ class MainActivity : Activity() {
             }
             catch (_: Exception) { ready = false; setContentView(TextView(this).apply { text = "Records unavailable. No data was reset." }) }
         }
+    }
+    override fun onPause() {
+        nfcScanner.cancel()
+        super.onPause()
     }
     private fun dp(n: Int) = (n*resources.displayMetrics.density).toInt()
     private fun surface(color: Int, radius: Int = 16, border: Int? = null) = GradientDrawable().apply {
@@ -253,7 +258,11 @@ class MainActivity : Activity() {
             }
             if(t.kind==TaskKind.CHECK_IN) {
                 tile.addView(button(if(state=="COMPLETE") "Update check-in" else "Record check-in",highlight) { openScheduledCheckIn(t,day) })
-            } else tile.addView(button(if(state=="UNCONFIRMED") "Record status" else "Correct status",highlight) { respond(t,day) })
+            } else {
+                val paired=NfcBindings.read(data,t.id)!=null
+                if(paired && state=="UNCONFIRMED") tile.addView(button("Scan NFC tag",highlight) { scanTask(t,day) })
+                tile.addView(button(if(state=="UNCONFIRMED") "Record status" else "Correct status",highlight && !paired) { respond(t,day) })
+            }
         }
         pending.forEach { t -> taskCard(t,t==next) }
         if(tasks.isNotEmpty() && pending.isEmpty()) {
@@ -275,16 +284,47 @@ class MainActivity : Activity() {
         }.setNegativeButton("Cancel",null).show()
     }
     private fun manageTask(t:DailyTask) {
-        AlertDialog.Builder(this).setTitle(t.title).setItems(arrayOf("Edit schedule","Support check-in reminder","Remove future reminders")) { _,which ->
-            when(which) {
-                0 -> taskDialog(t)
-                1 -> accountabilityDialog(t)
+        val options=mutableListOf("Edit schedule","Support check-in reminder")
+        if(t.kind!=TaskKind.CHECK_IN) options.add("NFC tag")
+        options.add("Remove future reminders")
+        AlertDialog.Builder(this).setTitle(t.title).setItems(options.toTypedArray()) { _,which ->
+            when(options[which]) {
+                "Edit schedule" -> taskDialog(t)
+                "Support check-in reminder" -> accountabilityDialog(t)
+                "NFC tag" -> nfcSettings(t)
                 else -> AlertDialog.Builder(this).setMessage("Remove future reminders? History stays on this device.")
                     .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
-                        if(persist { copy -> PrivateStore.putTasks(copy,PrivateStore.tasks(copy).filterNot { x -> x.id==t.id });Accountability.write(copy,t.id,null) }) { Reminders.cancel(this,t); render() }
+                        if(persist { copy -> PrivateStore.putTasks(copy,PrivateStore.tasks(copy).filterNot { x -> x.id==t.id });Accountability.write(copy,t.id,null);NfcBindings.remove(copy,t.id) }) { Reminders.cancel(this,t); render() }
                     }.show()
             }
         }.setNegativeButton("Cancel",null).show()
+    }
+    private fun nfcSettings(task:DailyTask) {
+        val paired=NfcBindings.read(data,task.id)!=null
+        val builder=AlertDialog.Builder(this).setTitle("NFC tag")
+            .setMessage((if(paired) "A tag is paired with this task. You can replace or remove it." else "Pair a tag near where you do this task.")+
+                "\n\nTags are a convenience, not proof that a task or medication was completed. You still record your own response.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton(if(paired) "Replace tag" else "Pair tag") { _,_ ->
+                nfcScanner.scan("Pair NFC tag","Hold the phone near your chosen tag. Anchor reads only its identifier.",{ true }) { fingerprint ->
+                    AlertDialog.Builder(this).setTitle("Pair this tag?")
+                        .setMessage("Use the scanned tag with this task? Your existing responses will not change.")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Pair") { _,_ ->
+                            if(persist { NfcBindings.bind(it,task.id,fingerprint) }) { render();Toast.makeText(this,"Tag paired",Toast.LENGTH_SHORT).show() }
+                        }.show()
+                }
+            }
+        if(paired) builder.setNeutralButton("Remove tag"){_,_->
+            if(persist { NfcBindings.remove(it,task.id) }) render()
+        }
+        builder.show()
+    }
+    private fun scanTask(task:DailyTask,day:LocalDate) {
+        nfcScanner.scan("Scan your NFC tag","Hold the phone near the tag paired with this task. Nothing is recorded by scanning alone.",
+            { fingerprint -> NfcBindings.matches(data,task.id,fingerprint) }) { fingerprint ->
+            if(NfcBindings.canAssist(data,task,day,LocalDate.now(),fingerprint)) respond(task,day,fingerprint)
+            else { Toast.makeText(this,"This task has changed. Open today's schedule and try again.",Toast.LENGTH_LONG).show();render() }
+        }
     }
     private fun refreshSupportReminders() {
         try { Reminders.rebuild(this) }
@@ -427,13 +467,20 @@ class MainActivity : Activity() {
         content.addView(button("Go to my schedule") {
             if(persist{it.put("guideSeen",true)}) {tab="Today";render()}
         })
+        content.addView(text("6. Optional NFC tags",20f))
+        content.addView(text("For a routine or medication task, open Manage > NFC tag, pair a tag and use Scan NFC tag from Today. Scanning opens the response choices. You can always record manually; a tag does not prove completion."))
         content.addView(text("You can reopen these instructions from Help. Anchor is not an emergency monitoring service."))
     }
-    private fun recordResponse(t:DailyTask,day:LocalDate,response:Response):Boolean {
+    private fun recordResponse(t:DailyTask,day:LocalDate,response:Response,nfcFingerprint:String?=null):Boolean {
         if(!t.allows(response) || (t.kind==TaskKind.CHECK_IN && response!=Response.SKIPPED)) return false
+        if(nfcFingerprint!=null && !NfcBindings.canAssist(data,t,day,LocalDate.now(),nfcFingerprint)) {
+            Toast.makeText(this,"Tag or task changed. No response recorded.",Toast.LENGTH_LONG).show();return false
+        }
         val saved=persist { copy ->
+            if(nfcFingerprint!=null) require(NfcBindings.canAssist(copy,t,day,LocalDate.now(),nfcFingerprint))
             val all=copy.optJSONObject("responses")?:JSONObject().also { copy.put("responses",it) }
             val event=JSONObject().put("status",response.name).put("time",Instant.now().toString()).put("title",t.title)
+            if(nfcFingerprint!=null) event.put("method","NFC_ASSISTED")
             val log=copy.optJSONArray("responseLog")?:JSONArray().also{copy.put("responseLog",it)}
             log.put(JSONObject(event.toString()).put("occurrence",t.key(day)))
             all.put(t.key(day),event)
@@ -445,12 +492,12 @@ class MainActivity : Activity() {
         getSystemService(NotificationManager::class.java).cancel(t.id,1)
         try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Response saved; reminder rescheduling failed.",Toast.LENGTH_LONG).show() }
     }
-    private fun respond(t:DailyTask,day:LocalDate) {
+    private fun respond(t:DailyTask,day:LocalDate,nfcFingerprint:String?=null) {
         if(t.kind==TaskKind.CHECK_IN) { openScheduledCheckIn(t,day);return }
         val options = Response.entries.filter(t::allows)
-        AlertDialog.Builder(this).setTitle("Record your response")
+        AlertDialog.Builder(this).setTitle(if(nfcFingerprint!=null) "Tag matched — record your response" else "Record your response")
             .setItems(options.map { it.name.replace('_',' ').lowercase().replaceFirstChar { c -> c.uppercase() } }.toTypedArray()) { _,which ->
-                if(recordResponse(t,day,options[which])) render()
+                if(recordResponse(t,day,options[which],nfcFingerprint)) render()
             }.setNegativeButton("Cancel",null).show()
     }
     private fun checkIn() {
@@ -781,6 +828,7 @@ class MainActivity : Activity() {
             entry.addView(text(readableTime(x.optString("time")),13f,muted))
             entry.addView(text(if(check) x.optString("title","Check-in") else x.optString("title"),19f,ink,true))
             entry.addView(text(if(check) feelings.getOrNull(x.optInt("mood")-1) ?: "Recorded feeling" else statusLabel(x.optString("status")),16f,accent,true))
+            if(!check && x.optString("method")=="NFC_ASSISTED") entry.addView(text("NFC tap + self-reported response",13f,muted))
             if(check && x.optString("note").isNotBlank()) entry.addView(text(x.optString("note")))
         }
     }
