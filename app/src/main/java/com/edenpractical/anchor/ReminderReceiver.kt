@@ -50,29 +50,45 @@ object Reminders {
     }
     fun scheduleTest(context: Context): Boolean {
         if (!notificationsAvailable(context)) return false
-        val intent=Intent(context,ReminderReceiver::class.java).setAction(TEST_ACTION)
-        val pending=PendingIntent.getBroadcast(context,109,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val alarms=context.getSystemService(AlarmManager::class.java)
         val due=System.currentTimeMillis()+15_000
-        if(exactAvailable(context)) {
-            try { alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pending) }
-            catch (_: SecurityException) { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pending) }
-        } else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pending)
-        return true
+        val id=ReminderTestReceipt.begin(context,due)
+        try {
+            val intent=Intent(context,ReminderReceiver::class.java).setAction(TEST_ACTION)
+                .putExtra(ReminderTestReceipt.EXTRA_ID,id)
+            val pending=PendingIntent.getBroadcast(context,109,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val alarms=context.getSystemService(AlarmManager::class.java)
+            context.getSystemService(NotificationManager::class.java).cancel(TEST_TAG,1)
+            if(exactAvailable(context)) {
+                try { alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pending) }
+                catch (_: SecurityException) { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pending) }
+            } else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pending)
+            return true
+        } catch (e:Exception) {
+            ReminderTestReceipt.finish(context,id,ReminderTestReceipt.State.ERROR)
+            throw e
+        }
     }
-    private fun show(context: Context, tag: String, message: String, focus:Boolean=false) {
-        if(!notificationsAvailable(context)) return
+    private fun show(context: Context, tag: String, message: String, focus:Boolean=false):Boolean {
+        if(!notificationsAvailable(context)) return false
         val open=PendingIntent.getActivity(context,if(focus) 1 else 0,Intent(context,MainActivity::class.java).putExtra("anchor_tab",if(focus) "Focus" else "Today"),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification=Notification.Builder(context,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Eden Anchor").setContentText(message)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build()
-        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
         context.getSystemService(NotificationManager::class.java).notify(tag,1,notification)
+        return true
     }
     fun receive(context: Context, intent: Intent) {
         if(intent.action == TEST_ACTION) {
-            show(context,TEST_TAG,"This is your reminder test. No routine or medication record was changed.")
+            val id=intent.getStringExtra(ReminderTestReceipt.EXTRA_ID)?:return
+            val receipt=ReminderTestReceipt.read(context)?:return
+            if(!ReminderTestReceipt.isWaiting(context,id) || System.currentTimeMillis()<receipt.dueAt)return
+            val state=try {
+                if(show(context,TEST_TAG,"This is your reminder test. No routine or medication record was changed."))
+                    ReminderTestReceipt.State.POST_REQUESTED else ReminderTestReceipt.State.BLOCKED
+            } catch (_:Exception) { ReminderTestReceipt.State.ERROR }
+            ReminderTestReceipt.finish(context,id,state)
             return
         }
         if (intent.action != ACTION) { rebuild(context); return }

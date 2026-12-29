@@ -511,14 +511,37 @@ class MainActivity : Activity() {
         })
         val test=card()
         test.addView(text("Test on this phone",18f,ink,true))
+        val receipt=ReminderTestReceipt.read(this)
+        if(receipt==null) test.addView(text("No test scheduled yet.",14f,muted))
+        else {
+            val state=when(receipt.state) {
+                ReminderTestReceipt.State.WAITING -> "Waiting for Android"
+                ReminderTestReceipt.State.POST_REQUESTED -> "Test alert requested"
+                ReminderTestReceipt.State.BLOCKED -> "Test blocked by notification settings"
+                ReminderTestReceipt.State.ERROR -> "Test encountered an error"
+            }
+            test.addView(text(state,16f,if(receipt.state==ReminderTestReceipt.State.BLOCKED || receipt.state==ReminderTestReceipt.State.ERROR) warningInk else accent,true))
+            test.addView(text("Scheduled for: "+readableTime(Instant.ofEpochMilli(receipt.dueAt).toString()),13f,muted))
+            if(receipt.resultAt>0) test.addView(text("Result: "+readableTime(Instant.ofEpochMilli(receipt.resultAt).toString()),13f,muted))
+            val explanation=when(receipt.state) {
+                ReminderTestReceipt.State.WAITING -> "Android has not reported a test result yet. The phone may delay background reminders."
+                ReminderTestReceipt.State.POST_REQUESTED -> "Anchor asked Android to display the test. Confirm that you actually saw, heard or felt it."
+                ReminderTestReceipt.State.BLOCKED -> "Review notification permissions and the reminder channel, then test again."
+                ReminderTestReceipt.State.ERROR -> "Try again after checking reminder settings."
+            }
+            test.addView(text(explanation,14f,muted))
+            if(receipt.state==ReminderTestReceipt.State.WAITING) test.addView(button("Check test result",false) { render() })
+        }
         if(getSystemService(PowerManager::class.java).isPowerSaveMode) test.addView(text("Battery Saver is on. Your phone may delay background work.",14f,muted))
         test.addView(button("Test a reminder") {
             try {
-                if(Reminders.scheduleTest(this)) AlertDialog.Builder(this).setTitle("Test reminder scheduled")
-                    .setMessage("Lock your phone or leave Anchor. A test notification is scheduled in about 15 seconds, but Android may delay it. No task or medication is changed. Check sound and vibration too.")
-                    .setPositiveButton("OK",null).show()
-                else Toast.makeText(this,"Enable notifications first.",Toast.LENGTH_LONG).show()
-            } catch (_: Exception) { Toast.makeText(this,"Couldn't schedule the test. Check your phone settings.",Toast.LENGTH_LONG).show() }
+                if(Reminders.scheduleTest(this)) {
+                    render()
+                    AlertDialog.Builder(this).setTitle("Test reminder scheduled")
+                        .setMessage("Lock your phone or leave Anchor. A test notification is scheduled in about 15 seconds, but Android may delay it. No task or medication is changed. Check sound and vibration too, then return here for the test result.")
+                        .setPositiveButton("OK",null).show()
+                } else Toast.makeText(this,"Enable notifications first.",Toast.LENGTH_LONG).show()
+            } catch (_: Exception) { render();Toast.makeText(this,"Couldn't schedule the test. Check your phone settings.",Toast.LENGTH_LONG).show() }
         })
         test.addView(button("Refresh scheduled reminders",false) {
             try {
