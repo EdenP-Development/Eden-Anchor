@@ -2,6 +2,8 @@ package com.edenpractical.anchor
 
 import android.Manifest
 import android.app.NotificationManager
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -27,12 +29,53 @@ class ReminderTest {
         val manager=context.getSystemService(NotificationManager::class.java)
         val before=PrivateStore(context).read().toString()
         try {
-            Reminders.receive(context,Intent(Reminders.TEST_ACTION))
+            val id=ReminderTestReceipt.begin(context,System.currentTimeMillis()-1)
+            Reminders.receive(context,Intent(Reminders.TEST_ACTION).putExtra(ReminderTestReceipt.EXTRA_ID,id))
             val notification=waitFor(manager,Reminders.TEST_TAG)
             assertNotNull(notification)
             assertTrue(notification!!.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("No routine or medication record was changed"))
             assertEquals(before,PrivateStore(context).read().toString())
-        } finally { manager.cancel(Reminders.TEST_TAG,1) }
+            assertEquals(ReminderTestReceipt.State.POST_REQUESTED,ReminderTestReceipt.read(context)?.state)
+        } finally { manager.cancel(Reminders.TEST_TAG,1);ReminderTestReceipt.clear(context) }
+    }
+    @Test fun staleAndEarlyReceiptsNeverPostOrOverwriteLatestTest() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val context=instrumentation.targetContext
+        if(Build.VERSION.SDK_INT>=33)instrumentation.uiAutomation.grantRuntimePermission(context.packageName,Manifest.permission.POST_NOTIFICATIONS)
+        val manager=context.getSystemService(NotificationManager::class.java)
+        manager.cancel(Reminders.TEST_TAG,1)
+        try {
+            val old=ReminderTestReceipt.begin(context,System.currentTimeMillis()-1)
+            val newest=ReminderTestReceipt.begin(context,System.currentTimeMillis()+600_000)
+            Reminders.receive(context,Intent(Reminders.TEST_ACTION).putExtra(ReminderTestReceipt.EXTRA_ID,old))
+            Reminders.receive(context,Intent(Reminders.TEST_ACTION).putExtra(ReminderTestReceipt.EXTRA_ID,newest))
+            Reminders.receive(context,Intent(Reminders.TEST_ACTION))
+            assertEquals(newest,ReminderTestReceipt.read(context)?.id)
+            assertEquals(ReminderTestReceipt.State.WAITING,ReminderTestReceipt.read(context)?.state)
+            assertFalse(ReminderTestReceipt.finish(context,old,ReminderTestReceipt.State.ERROR))
+            Thread.sleep(200)
+            assertFalse(manager.activeNotifications.any { it.tag==Reminders.TEST_TAG })
+        } finally { manager.cancel(Reminders.TEST_TAG,1);ReminderTestReceipt.clear(context) }
+    }
+    @Test fun realScheduleCreatesWaitingReceiptWithoutChangingRecords() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val context=instrumentation.targetContext
+        if(Build.VERSION.SDK_INT>=33)instrumentation.uiAutomation.grantRuntimePermission(context.packageName,Manifest.permission.POST_NOTIFICATIONS)
+        val before=PrivateStore(context).read().toString()
+        val manager=context.getSystemService(NotificationManager::class.java)
+        try {
+            val started=System.currentTimeMillis()
+            assertTrue(Reminders.scheduleTest(context))
+            val receipt=ReminderTestReceipt.read(context)!!
+            assertEquals(ReminderTestReceipt.State.WAITING,receipt.state)
+            assertTrue(receipt.dueAt>=started+15_000)
+            assertEquals(before,PrivateStore(context).read().toString())
+        } finally {
+            val pending=PendingIntent.getBroadcast(context,109,Intent(context,ReminderReceiver::class.java).setAction(Reminders.TEST_ACTION),
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
+            if(pending!=null) { context.getSystemService(AlarmManager::class.java).cancel(pending);pending.cancel() }
+            manager.cancel(Reminders.TEST_TAG,1);ReminderTestReceipt.clear(context)
+        }
     }
     @Test fun confirmedOccurrenceSuppressesNotification() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
