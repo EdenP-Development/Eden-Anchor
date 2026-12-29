@@ -2,6 +2,8 @@ package com.edenpractical.anchor
 import android.content.Intent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.Button
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -10,6 +12,52 @@ import org.junit.Assert.*
 import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class LaunchTest {
+    @Test fun qaScreenshotsAndPrimaryNavigationWork() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val activity=instrumentation.startActivitySync(Intent(instrumentation.targetContext,MainActivity::class.java)
+            .putExtra("anchor_tab","Today").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            instrumentation.waitForIdleSync()
+            instrumentation.runOnMainSync {
+                fun button(view:View,label:String):Button? {
+                    if(view is Button && view.text.toString()==label) return view
+                    if(view is ViewGroup) for(i in 0 until view.childCount) button(view.getChildAt(i),label)?.let { return it }
+                    return null
+                }
+                fun hasText(view:View,label:String):Boolean =
+                    (view is TextView && view.text.toString()==label) ||
+                    (view is ViewGroup && (0 until view.childCount).any { hasText(view.getChildAt(it),label) })
+                fun tap(label:String) {
+                    val target=button(activity.window.decorView,label)
+                    assertNotNull("Missing action: "+label,target)
+                    target!!.performClick()
+                }
+                assertEquals(0,activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
+                assertTrue(hasText(activity.window.decorView,"Your progress"))
+                tap("Reminder settings")
+                assertTrue(hasText(activity.window.decorView,"Test a reminder"))
+                tap("Back to Today")
+                tap("Check-in")
+                assertTrue(hasText(activity.window.decorView,"Save check-in"))
+                tap("Okay")
+                assertTrue(button(activity.window.decorView,"Okay")!!.isSelected)
+                tap("Good")
+                assertFalse(button(activity.window.decorView,"Okay")!!.isSelected)
+                assertTrue(button(activity.window.decorView,"Good")!!.isSelected)
+                tap("History")
+                assertTrue(hasText(activity.window.decorView,"History"))
+                tap("Plan")
+                assertTrue(hasText(activity.window.decorView,"My support plan"))
+                assertTrue(hasText(activity.window.decorView,"My warning signs"))
+                assertNotNull(button(activity.window.decorView,"Edit"))
+                assertTrue(hasText(activity.window.decorView,"Reach out"))
+                tap("Help")
+                assertTrue(hasText(activity.window.decorView,"Go to my schedule"))
+                tap("Today")
+                assertTrue(hasText(activity.window.decorView,"Daily schedule"))
+            }
+        } finally {instrumentation.runOnMainSync{activity.finish()}}
+    }
     @Test fun todayScreenOpens() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val activity=instrumentation.startActivitySync(Intent(instrumentation.targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
