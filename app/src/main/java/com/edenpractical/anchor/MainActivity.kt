@@ -164,7 +164,7 @@ class MainActivity : Activity() {
         val recorded=tasks.count { status(it)!="UNCONFIRMED" }
         val progress=card(fill=Color.rgb(223,239,231))
         progress.addView(text("Your progress",15f,accent,true))
-        progress.addView(text("$completed of ${tasks.size} completed",26f,ink,true))
+        progress.addView(text(if(tasks.isEmpty()) "One step at a time" else "$completed of ${tasks.size} completed",26f,ink,true))
         if(tasks.isNotEmpty()) {
             progress.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {
                 max=tasks.size; this.progress=completed; progressTintList=ColorStateList.valueOf(accent)
