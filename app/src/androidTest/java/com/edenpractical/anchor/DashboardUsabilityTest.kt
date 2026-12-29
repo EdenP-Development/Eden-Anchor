@@ -41,7 +41,12 @@ class DashboardUsabilityTest {
                     assertTrue("The main action must not be clipped",rect.height()>=add.height-2)
                     fun y(view:View):Int { val pos=IntArray(2);view.getLocationOnScreen(pos);return pos[1] }
                     assertTrue(y(add)<y(streak));assertTrue(y(add)<y(focus))
-                    assertNotNull((find(root,"Today") as Button).compoundDrawables[1])
+                    fun nav(view:View):Button? {
+                        if(view is Button && view.text=="Today") return view
+                        if(view is ViewGroup) for(n in 0 until view.childCount) nav(view.getChildAt(n))?.let { return it }
+                        return null
+                    }
+                    assertNotNull(nav(root)?.compoundDrawables?.get(1))
                     assertFalse(store.read().has("responses"))
                 }
             } finally { i.runOnMainSync { activity.finish() } }
