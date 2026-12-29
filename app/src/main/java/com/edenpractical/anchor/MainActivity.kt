@@ -434,23 +434,48 @@ class MainActivity : Activity() {
             }
         };dialog.show()
     }
+    private fun openReminderSetting(intent:Intent) {
+        try { startActivity(intent) }
+        catch (_:Exception) {
+            try { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:$packageName"))) }
+            catch (_:Exception) { Toast.makeText(this,"Open Android Settings and find Eden Anchor manually.",Toast.LENGTH_LONG).show() }
+        }
+    }
     private fun reminderSettings() {
-        section("Reminder settings","Check that your phone can deliver alerts.")
-        val settings=card()
+        section("Reminder settings","Make sure your phone can alert you.")
         val allowed=Reminders.notificationsAvailable(this)
+        val exact=Reminders.exactAvailable(this)
+        val manager=getSystemService(NotificationManager::class.java)
+        val channel=manager.getNotificationChannel(Reminders.CHANNEL)
+        val settings=card()
         settings.addView(text(if(allowed) "Notifications enabled" else "Notifications off",18f,ink,true))
+        settings.addView(text(if(allowed) "Android allows routine reminders." else "Allow notifications to receive routine alerts.",14f,muted))
         if (!allowed) settings.addView(button("Enable notifications") {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),1)
-            else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,packageName))
+            else openReminderSetting(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,packageName))
         })
-        if (!Reminders.exactAvailable(this) && Build.VERSION.SDK_INT >= 31) {
-            settings.addView(text("Exact alarms unavailable. Reminders may be delayed.",15f,muted))
-            settings.addView(button("Allow precise alarms") {
-                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:$packageName")))
-            })
-        } else settings.addView(text("Precise alarms available.",15f,muted))
-        settings.addView(button("Test a reminder") {
+        val timing=card()
+        timing.addView(text(if(exact) "Precise alarms available" else "Precise alarms unavailable",18f,ink,true))
+        timing.addView(text(if(exact) "Android permits exact scheduling, but delivery still depends on the phone." else "Reminders may be delayed. Allow precise alarms if your phone offers this option.",14f,muted))
+        if(!exact && Build.VERSION.SDK_INT>=31) timing.addView(button("Allow precise alarms") {
+            openReminderSetting(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:$packageName")))
+        })
+        val alert=card()
+        alert.addView(text("Sound and vibration",18f,ink,true))
+        val sound=when { channel==null -> "Unknown"; channel.sound==null || channel.importance<NotificationManager.IMPORTANCE_DEFAULT -> "Silent"; else -> "Configured" }
+        val vibration=if(channel==null) "Unknown" else if(channel.shouldVibrate()) "Configured" else "Off"
+        alert.addView(text("Sound: $sound",15f,ink))
+        alert.addView(text("Vibration: $vibration",15f,ink))
+        alert.addView(text("These are channel settings, not a guarantee you will hear or feel an alert. Do Not Disturb, volume and phone restrictions can still affect reminders.",14f,muted))
+        alert.addView(button("Open reminder sound settings",false) {
+            openReminderSetting(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE,packageName).putExtra(Settings.EXTRA_CHANNEL_ID,Reminders.CHANNEL))
+        })
+        val test=card()
+        test.addView(text("Test on this phone",18f,ink,true))
+        if(getSystemService(PowerManager::class.java).isPowerSaveMode) test.addView(text("Battery Saver is on. Your phone may delay background work.",14f,muted))
+        test.addView(button("Test a reminder") {
             try {
                 if(Reminders.scheduleTest(this)) AlertDialog.Builder(this).setTitle("Test reminder scheduled")
                     .setMessage("Lock your phone or leave Anchor. A test notification is scheduled in about 15 seconds, but Android may delay it. No task or medication is changed. Check sound and vibration too.")
@@ -458,7 +483,14 @@ class MainActivity : Activity() {
                 else Toast.makeText(this,"Enable notifications first.",Toast.LENGTH_LONG).show()
             } catch (_: Exception) { Toast.makeText(this,"Couldn't schedule the test. Check your phone settings.",Toast.LENGTH_LONG).show() }
         })
-        settings.addView(text("Phone settings can delay or silence reminders.",14f,muted))
+        test.addView(button("Refresh scheduled reminders",false) {
+            try {
+                Reminders.rebuild(this)
+                Toast.makeText(this,"Reminder schedule refreshed. Test delivery separately.",Toast.LENGTH_LONG).show()
+            } catch (_:Exception) { Toast.makeText(this,"Could not refresh every reminder. Check phone settings and try again.",Toast.LENGTH_LONG).show() }
+            render()
+        })
+        test.addView(text("Use a backup reminder if alerts are unreliable. Anchor cannot guarantee delivery.",14f,muted))
         content.addView(button("Back to Today",false) { openTab("Today") })
     }
     private fun taskDialog(existing: DailyTask? = null, suggested: String = "", suggestedHour: Int = 8, suggestedKind:TaskKind=TaskKind.ROUTINE) {
