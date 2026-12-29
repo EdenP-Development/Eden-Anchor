@@ -52,6 +52,8 @@ class MainActivity : Activity() {
     private val nfcScanner by lazy { NfcScanController(this) }
     private var pendingPhoto:Pair<String,LocalDate>?=null
     private val photoRequest=2201
+    private val memoryPhotoRequest=2202
+    private var importingMemory=false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // QA must remain screenshot-friendly for owner visual feedback. Persistent records stay protected.
@@ -362,6 +364,15 @@ class MainActivity : Activity() {
             panel.addView(text(note.body,15f,ink).apply { maxLines=3;ellipsize=android.text.TextUtils.TruncateAt.END })
             if(note.from.isNotBlank()) panel.addView(text("From: "+note.from,13f,muted).apply { maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END })
             panel.addView(button("My Anchors",false) { openTab("My Anchors") })
+        }
+        MemoryPhotos.preview(data,day)?.let { memory ->
+            memoryPhotoImage(data,memory)?.let { image ->
+                val panel=card(fill=soft)
+                panel.addView(text("A little memory",18f,ink,true))
+                panel.addView(image)
+                if(memory.caption.isNotBlank())panel.addView(text(memory.caption,15f,ink))
+                panel.addView(button("My Anchors",false) { openTab("My Anchors") })
+            }
         }
     }
     private fun focus() {
@@ -910,6 +921,10 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode:Int,resultCode:Int,result:Intent?) {
         super.onActivityResult(requestCode,resultCode,result)
+        if(requestCode==memoryPhotoRequest) {
+            if(resultCode==RESULT_OK && ready) result?.data?.let { importMemory(it) }
+            return
+        }
         if(requestCode!=photoRequest)return
         val pending=pendingPhoto;pendingPhoto=null
         if(!ready || resultCode!=RESULT_OK || pending==null)return
@@ -932,10 +947,10 @@ class MainActivity : Activity() {
             .setNegativeButton("Discard",null).setNeutralButton("Retake"){_,_->startPhoto(task,pending.second)}
             .setPositiveButton("Use photo"){_,_->respond(task,pending.second,photo=bytes)}.show()
     }
-    private fun photoView(bitmap:Bitmap,message:String):LinearLayout {
+    private fun photoView(bitmap:Bitmap,message:String,description:String="Photo attachment"):LinearLayout {
         val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8)) }
         wrap.addView(ImageView(this).apply {
-            setImageBitmap(bitmap);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Photo attachment"
+            setImageBitmap(bitmap);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription=description
         },LinearLayout.LayoutParams(-1,dp(200)))
         wrap.addView(text(message,14f,muted))
         return wrap
@@ -1200,6 +1215,67 @@ class MainActivity : Activity() {
         }
         dialog.show()
     }
+    private fun pickMemoryPhoto() {
+        if(importingMemory || !MemoryPhotos.available(data))return
+        try {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type="image/*";addCategory(Intent.CATEGORY_OPENABLE)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            },memoryPhotoRequest)
+        } catch (_:Exception) {
+            Toast.makeText(this,"Couldn't open your photos.",Toast.LENGTH_LONG).show()
+        }
+    }
+    private fun importMemory(uri:android.net.Uri) {
+        if(importingMemory || !MemoryPhotos.available(data))return
+        importingMemory=true
+        Toast.makeText(this,"Opening your photo…",Toast.LENGTH_SHORT).show()
+        Thread({
+            val bytes=runCatching { MemoryPhotos.preparePicked(contentResolver,uri) }.getOrNull()
+            runOnUiThread {
+                importingMemory=false
+                if(isFinishing || isDestroyed || tab!="My Anchors")return@runOnUiThread
+                if(bytes==null) {
+                    Toast.makeText(this,"Couldn't open that photo. Try another one.",Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size)?:return@runOnUiThread
+                val wrap=photoView(bitmap,"A small private copy is saved only if you choose Save.","Selected memory photo")
+                val caption=edit("A few words about this (optional)")
+                wrap.addView(caption)
+                val dialog=AlertDialog.Builder(this).setTitle("Keep this memory?")
+                    .setView(ScrollView(this).apply { addView(wrap) }).setNegativeButton("Not now",null).setPositiveButton("Save",null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val value=caption.text.toString().trim()
+                        if(value.length>MemoryPhotos.MAX_CAPTION) { caption.error="Keep it under 100 characters";return@setOnClickListener }
+                        if(persist { MemoryPhotos.add(it,bytes,value) }) { dialog.dismiss();render() }
+                    }
+                }
+                dialog.show()
+            }
+        },"anchor-memory-import").start()
+    }
+    private fun viewMemory(memory:PhotoMemory) {
+        val bitmap=MemoryPhotos.read(data,memory.id)?:return
+        AlertDialog.Builder(this).setTitle("A little memory")
+            .setView(photoView(bitmap,memory.caption,memory.caption.ifBlank { "Personal photo memory" }))
+            .setNegativeButton("Close",null).setNeutralButton("Remove") { _,_ ->
+                AlertDialog.Builder(this).setTitle("Remove this memory?")
+                    .setMessage("Only the copy in Anchor will be removed.")
+                    .setNegativeButton("Keep it",null).setPositiveButton("Remove"){_,_->
+                        if(persist { MemoryPhotos.remove(it,memory.id) })render()
+                    }.show()
+            }.show()
+    }
+    private fun memoryPhotoImage(data:JSONObject,memory:PhotoMemory):ImageView? {
+        val bitmap=MemoryPhotos.read(data,memory.id)?:return null
+        return ImageView(this).apply {
+            setImageBitmap(bitmap);scaleType=ImageView.ScaleType.FIT_CENTER
+            contentDescription=memory.caption.ifBlank { "Personal photo memory" }
+            layoutParams=LinearLayout.LayoutParams(-1,dp(180))
+        }
+    }
     private fun myAnchors() {
         section("My Anchors","The things that matter to you, on good days and hard days.")
         val items=PersonalAnchors.read(data)
@@ -1217,6 +1293,17 @@ class MainActivity : Activity() {
             if(item.from.isNotBlank()) panel.addView(text("From: "+item.from,14f,muted))
             if(item.onToday) panel.addView(text("May appear on Today",13f,accent))
             panel.addView(button("Edit",false) { personalAnchorEditor(item) }.apply { contentDescription="Edit "+item.title })
+        }
+        val memories=card()
+        memories.addView(text("Little memories",20f,ink,true))
+        memories.addView(text("Keep a few photos that mean something to you. Just for you.",15f,muted))
+        if(MemoryPhotos.available(data)) memories.addView(button("+ Add a photo") { pickMemoryPhoto() })
+        memories.addView(CheckBox(this).apply {
+            text="Show a little memory on Today";isChecked=MemoryPhotos.previewEnabled(data);setTextColor(ink);minHeight=dp(48)
+            setOnCheckedChangeListener { _,checked -> if(persist { MemoryPhotos.setPreview(it,checked) })render() }
+        })
+        MemoryPhotos.list(data).forEachIndexed { index,memory ->
+            memories.addView(button(memory.caption.ifBlank { "Photo "+(index+1) },false) { viewMemory(memory) })
         }
         content.addView(text("These are your private words and memories. Nothing is shared or sent in a notification.",14f,muted))
         content.addView(button("Back to my plan",false) { openTab("Plan") })

@@ -33,7 +33,7 @@ object PhotoRecords {
             return null
         } finally { if(scaled!==source)scaled.recycle() }
     }
-    private fun valid(bytes:ByteArray):Boolean {
+    internal fun valid(bytes:ByteArray):Boolean {
         if(bytes.size !in 4..MAX_BYTES || (bytes[0].toInt() and 255)!=255 || (bytes[1].toInt() and 255)!=216)return false
         val options=BitmapFactory.Options().apply { inJustDecodeBounds=true }
         BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
