@@ -622,7 +622,14 @@ class MainActivity : Activity() {
         if(t.kind==TaskKind.CHECK_IN) { openScheduledCheckIn(t,day);return }
         val options = Response.entries.filter(t::allows)
         val title=when { photo!=null -> "Photo attached — record your response"; nfcFingerprint!=null -> "Tag matched — record your response"; else -> "Record your response" }
-        val builder=AlertDialog.Builder(this).setTitle(title)
+        val heading=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(22),dp(20),dp(22),dp(8)) }
+        heading.addView(text(title,18f,ink,true))
+        heading.addView(text(t.title,20f,ink,true))
+        heading.addView(text(day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))+" • "+localTime(t.hour,t.minute)+" • "+kindLabel(t.kind),14f,muted))
+        val existing=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status")
+        if(!existing.isNullOrBlank()) heading.addView(text("Previously recorded: "+statusLabel(existing),14f,muted))
+        heading.addView(text("Choose what actually happened.",14f,muted))
+        val builder=AlertDialog.Builder(this).setCustomTitle(heading)
             .setItems(options.map { it.name.replace('_',' ').lowercase().replaceFirstChar { c -> c.uppercase() } }.toTypedArray()) { _,which ->
                 if(recordResponse(t,day,options[which],nfcFingerprint,photo)) render()
             }.setNegativeButton("Cancel",null)
@@ -826,7 +833,12 @@ class MainActivity : Activity() {
             row.addView(text(heading,18f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
             row.addView(button("Edit",false) { editField(i) }.apply { contentDescription=labels[i]; textSize=14f },LinearLayout.LayoutParams(-2,-2))
             panel.addView(row)
-            panel.addView(text(if(value.isEmpty()) "Not added yet" else value,15f,if(value.isEmpty()) muted else ink))
+            val emptyHint=when(i) {
+                0 -> "Add changes you notice when you might need extra support."
+                1 -> "Add the steps that help you, including steps from your care plan."
+                else -> "Not added yet"
+            }
+            panel.addView(text(if(value.isEmpty()) emptyHint else value,15f,if(value.isEmpty()) muted else ink))
             if(i>=2) panel.addView(text("Kept from your earlier plan. You can add this person to your support profiles.",14f,muted))
             if(i==3 && SupportPeople.validPhone(value) && value.isNotBlank()) panel.addView(button("Open message draft",false) { draftSupportMessage(value) })
         }
@@ -865,8 +877,14 @@ class MainActivity : Activity() {
             if(person.relationship.isNotBlank()) panel.addView(text(person.relationship,15f,muted))
             fun detail(label:String,value:String) {
                 if(value.isNotBlank()) {
-                    panel.addView(text(label,14f,accent,true))
-                    panel.addView(text(value,15f,ink))
+                    val boundary=label.startsWith("Boundaries")
+                    val block=LinearLayout(this).apply {
+                        orientation=LinearLayout.VERTICAL;setPadding(dp(10),dp(7),dp(10),dp(7))
+                        background=surface(if(boundary) warningFill else canvas,10)
+                    }
+                    block.addView(text(label,13f,if(boundary) warningInk else accent,true))
+                    block.addView(text(value,15f,ink))
+                    panel.addView(block,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(6)})
                 }
             }
             detail("Good for",person.situations.joinToString(" • ") { it.label })
