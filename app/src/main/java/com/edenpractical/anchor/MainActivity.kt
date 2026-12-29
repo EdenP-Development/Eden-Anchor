@@ -68,6 +68,7 @@ class MainActivity : Activity() {
         if (ready) {
             try {
                 data = store.read()
+                runCatching { AnchorWidget.refresh(this) }
                 val exact=Reminders.exactAvailable(this)
                 if(lastExact != exact) {
                     Reminders.rebuild(this)
@@ -129,7 +130,9 @@ class MainActivity : Activity() {
     }
     private fun persist(change: (JSONObject) -> Unit): Boolean {
         return try {
-            val copy = JSONObject(data.toString()); change(copy); store.write(copy); data = copy; true
+            val copy = JSONObject(data.toString()); change(copy); store.write(copy); data = copy
+            runCatching { AnchorWidget.refresh(this) }
+            true
         } catch (_: Exception) { Toast.makeText(this,"Couldn't save. Nothing was confirmed.",Toast.LENGTH_LONG).show(); false }
     }
     private fun render() {
@@ -410,7 +413,17 @@ class MainActivity : Activity() {
         content.addView(text("4. Create your support plan",20f))
         content.addView(text("Plan saves your own warning signs and agreed actions. Add an optional trusted phone number to open a text draft when you want a check-in. You choose whether to send it."))
         content.addView(text("5. Add the home screen shortcut",20f))
-        content.addView(text("Touch and hold an empty area of your Android home screen, open Widgets, find Eden Anchor, then add it. The widget opens Today, Check-in or Plan without showing private records. Steps may vary by launcher."))
+        content.addView(text("Touch and hold an empty area of your Android home screen, open Widgets, find Eden Anchor, then add it. It opens Today, Check-in or Plan. Steps may vary by launcher."))
+        val widgetPanel=card()
+        widgetPanel.addView(text("Home screen privacy",18f,ink,true))
+        val showCounts=CheckBox(this).apply {
+            text="Show daily recording counts on widget";isChecked=data.optBoolean(AnchorWidget.PROGRESS_KEY,false);setTextColor(ink);minHeight=dp(48)
+        }
+        showCounts.setOnCheckedChangeListener { _,checked ->
+            if(!persist { it.put(AnchorWidget.PROGRESS_KEY,checked) }) render()
+        }
+        widgetPanel.addView(showCounts)
+        widgetPanel.addView(text("Off by default. If enabled, anyone looking at your home screen can see dated counts, never names, medications, feelings or notes. The launcher may delay refreshing.",14f,muted))
         content.addView(button("Go to my schedule") {
             if(persist{it.put("guideSeen",true)}) {tab="Today";render()}
         })
