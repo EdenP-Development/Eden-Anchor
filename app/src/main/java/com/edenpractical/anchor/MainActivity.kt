@@ -53,7 +53,7 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About") } ?: requestedTab(intent) ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
             val date=savedInstanceState?.getString("scheduled_day")
             if(tab=="Check-in" && taskId!=null && date!=null) scheduledCheckIn=taskId to LocalDate.parse(date)
@@ -196,7 +196,7 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(4),dp(8),dp(4)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
-            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab in listOf("Support people","My Anchors") && label=="Plan") || (tab in listOf("Focus","Add task","Reminders") && label=="Today")
+            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab in listOf("Support people","My Anchors") && label=="Plan") || (tab in listOf("Focus","Add task","Reminders","Help","About") && label=="Today")
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=12f; minHeight=dp(56); setPadding(dp(2),dp(4),dp(2),dp(4))
                 val icon=AnchorIcon(label,if(selected) accent else muted,dp(23)); icon.setBounds(0,0,dp(23),dp(23))
@@ -210,7 +210,7 @@ class MainActivity : Activity() {
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) })
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "About" -> aboutUpdates(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
@@ -646,6 +646,7 @@ class MainActivity : Activity() {
         setupItem("Support plan",if(people==0) "No support people added yet" else "$people people in your circle",
             "Add your warning signs, helpful steps and people you can reach out to.",
             "Open support plan") { openTab("Plan") }
+        content.addView(button("About & updates",false) { openTab("About") })
         content.addView(text("How to use Anchor",20f,ink,true))
         fun topic(title:String,description:String,actionLabel:String?=null,action:(()->Unit)?=null) {
             val panel=card()
@@ -678,6 +679,24 @@ class MainActivity : Activity() {
         widgetPanel.addView(showCounts)
         widgetPanel.addView(text("Off by default. When enabled, anyone looking at your home screen can see dated counts, never names, medications, feelings or notes. The launcher may delay refreshing.",14f,muted))
         content.addView(text("Your records are private on this device. Anchor does not monitor emergencies or replace your care plan. Keep urgent contacts and backup reminders available.",14f,muted))
+    }
+    private fun aboutUpdates() {
+        section("About & updates","Make sure you're using the right version of Eden Anchor.")
+        val info=InstalledAnchor.read(this)
+        val version=card(fill=soft)
+        version.addView(text(info.displayVersion,22f,ink,true))
+        version.addView(text(info.channel,15f,accent,true))
+        if(info.disposable) {
+            version.addView(text("This is a test build. Use sample information only. Test builds may not install over one another.",15f,muted))
+        } else {
+            version.addView(text("This build is intended for the internal channel. An approved public update is not available yet.",15f,muted))
+        }
+        val update=card()
+        update.addView(text("When it's time to update",19f,ink,true))
+        update.addView(text("Keep your existing app installed. Only use a verified update for your current channel. If it won't install, stop and ask for help instead of uninstalling or clearing your records.",15f,ink))
+        update.addView(text("A private portable backup and restore option isn't ready yet. Don't rely on this build as your only copy of important information.",14f,muted))
+        update.addView(text("There is no official in-app update check yet.",14f,muted))
+        content.addView(button("Back to help",false) { openTab("Help") })
     }
     private fun recordResponse(t:DailyTask,day:LocalDate,response:Response,nfcFingerprint:String?=null,photo:ByteArray?=null):Boolean {
         if(!t.allows(response) || (t.kind==TaskKind.CHECK_IN && response!=Response.SKIPPED)) return false
@@ -938,6 +957,7 @@ class MainActivity : Activity() {
     private fun myAnchors() {
         section("My Anchors","The things that matter to you, on good days and hard days.")
         val items=PersonalAnchors.read(data)
+        if(items.size<PersonalAnchors.MAX_ITEMS) content.addView(button("+ Add something personal") { personalAnchorEditor(null) })
         val settings=card(fill=soft)
         settings.addView(text("Make it yours",19f,ink,true))
         val tone=PersonalAnchors.tone(data)
@@ -962,7 +982,6 @@ class MainActivity : Activity() {
         }
         settings.addView(daily)
         settings.addView(text("Only the notes you select can appear there. They are never tied to whether you complete a task.",14f,muted))
-        if(items.size<PersonalAnchors.MAX_ITEMS) content.addView(button("+ Add something personal") { personalAnchorEditor(null) })
         if(items.isEmpty()) {
             val empty=card()
             empty.addView(text("Start with something that feels like you",19f,ink,true))
