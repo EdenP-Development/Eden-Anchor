@@ -29,8 +29,8 @@ object Reminders {
         context.getSystemService(AlarmManager::class.java).cancel(pending(context,task))
     }
     fun schedule(context: Context, task: DailyTask, now: ZonedDateTime = ZonedDateTime.now()) {
-        val records = PrivateStore(context).read().optJSONObject("responses")
-        val due = task.nextReminder(now) { day -> records?.has(task.key(day)) == true }
+        val data = PrivateStore(context).read()
+        val due = Accountability.next(data,task,now)
         if (due == null) { cancel(context,task); return }
         val p = pending(context, task, due.toLocalDate(), due.toInstant().toEpochMilli())
         val manager = context.getSystemService(AlarmManager::class.java)
@@ -81,12 +81,14 @@ object Reminders {
         val now = ZonedDateTime.now()
         val day = intent.getStringExtra("day")?.let { LocalDate.parse(it) } ?: return
         val millis = intent.getLongExtra("scheduledMillis",0L)
-        val isValid = task.reminderSlots(day, now.zone).any { it.toInstant().toEpochMilli() == millis }
-        if (!isValid || now.toInstant().toEpochMilli() < millis) return
+        val isValid = Accountability.slots(data,task,day,now.zone).any { it.toInstant().toEpochMilli() == millis }
+        if (!isValid) { schedule(context,task,now);return }
+        if (now.toInstant().toEpochMilli() < millis) return
         schedule(context,task,now)
         if (day != now.toLocalDate() || data.optJSONObject("responses")?.has(task.key(day)) == true) return
         if (now.toInstant().toEpochMilli() - millis > 60 * 60 * 1000L) return
-        show(context,task.id,"A scheduled check-in is unconfirmed. Open your routine to review.")
+        val support=Accountability.slot(data,task,day,now.zone)?.toInstant()?.toEpochMilli()==millis
+        show(context,task.id,if(support) "A planned support check-in is due. Open Anchor to review." else "A scheduled check-in is unconfirmed. Open your routine to review.")
     }
 }
 class ReminderReceiver : BroadcastReceiver() {
