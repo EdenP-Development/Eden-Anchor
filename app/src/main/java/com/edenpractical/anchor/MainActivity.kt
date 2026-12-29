@@ -946,6 +946,48 @@ class MainActivity : Activity() {
             summary.addView(text("No check-ins in this period. Start whenever you're ready.",15f,muted))
             summary.addView(button("Start a check-in",false){openTab("Check-in")})
         }
+        if(days.any { it.total>0 }) {
+            val calendar=card()
+            calendar.addView(text("Mood calendar",20f,ink,true))
+            calendar.addView(text("Each number counts a recorded feeling. Blank cells are not a mood rating.",14f,muted))
+            val labels=MoodHistory.labels
+            val weeks=days.asReversed().chunked(7).map { it.asReversed() }
+            val shortDate=DateTimeFormatter.ofPattern("MMM d")
+            for(week in weeks) {
+                calendar.addView(text(week.first().date.format(shortDate)+" – "+week.last().date.format(shortDate),14f,accent,true).apply {
+                    setPadding(0,dp(10),0,dp(4))
+                })
+                val headings=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+                headings.addView(text("Feeling",12f,muted,true),LinearLayout.LayoutParams(dp(76),-2))
+                for(day in week) {
+                    val dateLabel=text(day.date.dayOfMonth.toString(),12f,ink,true).apply { gravity=Gravity.CENTER;contentDescription=day.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)) }
+                    headings.addView(dateLabel,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(1);marginEnd=dp(1) })
+                }
+                calendar.addView(headings)
+                for(mood in 4 downTo 0) {
+                    val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+                    row.addView(text(labels[mood],12f,ink),LinearLayout.LayoutParams(dp(76),-2))
+                    week.forEach { day ->
+                        val count=day.counts[mood]
+                        val cell=text(if(count==0) "·" else if(count>99) "99+" else count.toString(),12f,if(count==0) muted else accent,true).apply {
+                            gravity=Gravity.CENTER;minHeight=dp(30)
+                            background=surface(if(count==0) canvas else soft,6)
+                            contentDescription=day.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))+", "+labels[mood]+": $count check-ins"
+                        }
+                        row.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply {marginStart=dp(1);marginEnd=dp(1);topMargin=dp(2)})
+                    }
+                    calendar.addView(row)
+                }
+                val totals=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+                totals.addView(text("Recorded",12f,muted,true),LinearLayout.LayoutParams(dp(76),-2))
+                week.forEach { day ->
+                    totals.addView(text(if(day.total==0) "–" else if(day.total>99) "99+" else day.total.toString(),12f,ink,true).apply {
+                        gravity=Gravity.CENTER; contentDescription=day.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))+", ${day.total} total check-ins"
+                    },LinearLayout.LayoutParams(0,-2,1f))
+                }
+                calendar.addView(totals)
+            }
+        }
         val panel=card()
         panel.addView(text("Daily feelings",19f,ink,true))
         panel.addView(text("Left to right: Very low · Low · Okay · Good · Very good",13f,muted))
