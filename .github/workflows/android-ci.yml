@@ -33,6 +33,12 @@ jobs:
       - run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:lintRelease :app:assembleRelease
       - name: Verify unsigned release candidate
         run: test -f app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Verify configurable permanent package version
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:assembleRelease -PanchorVersionCode=100123 -PanchorVersionName=0.1.123
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/release/app-release-unsigned.apk > /tmp/anchor-version.txt
+          grep -F "package: name='com.edenpractical.anchor' versionCode='100123' versionName='0.1.123'" /tmp/anchor-version.txt
       - name: Verify test execution
         run: |
           python - <<'PY'
@@ -75,7 +81,7 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
           script: |
             gradle --no-daemon :app:connectedDebugAndroidTest
-            python -c "import glob,xml.etree.ElementTree as E; roots=[E.parse(p).getroot() for p in glob.glob('app/build/outputs/androidTest-results/connected/debug/**/TEST-*.xml',recursive=True)]; assert sum(int(r.attrib['tests']) for r in roots)>=60; assert all(int(r.attrib.get(k,'0'))==0 for r in roots for k in ('failures','errors','skipped'))"
+            python -c "import glob,xml.etree.ElementTree as E; roots=[E.parse(p).getroot() for p in glob.glob('app/build/outputs/androidTest-results/connected/debug/**/TEST-*.xml',recursive=True)]; assert sum(int(r.attrib['tests']) for r in roots)>=64; assert all(int(r.attrib.get(k,'0'))==0 for r in roots for k in ('failures','errors','skipped'))"
             adb -s "$ANDROID_SERIAL" install -r app/build/outputs/apk/debug/app-debug.apk
             adb -s "$ANDROID_SERIAL" shell am force-stop com.edenpractical.anchor.qa
             adb -s "$ANDROID_SERIAL" shell am start -W -n com.edenpractical.anchor.qa/com.edenpractical.anchor.MainActivity
@@ -94,6 +100,8 @@ jobs:
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-about-updates.png qa-output/screens/About-updates.png
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-settings.png qa-output/screens/Settings.png
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-quick-reach.png qa-output/screens/Quick-reach.png
+            adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-journal.png qa-output/screens/My-notebooks.png
+            adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-resources.png qa-output/screens/My-resources.png
             for tab in Today Check-in History Plan Reminders Focus; do adb -s "$ANDROID_SERIAL" shell am force-stop com.edenpractical.anchor.qa; adb -s "$ANDROID_SERIAL" shell am start -W -n com.edenpractical.anchor.qa/com.edenpractical.anchor.MainActivity --es anchor_tab "$tab"; sleep 1; adb -s "$ANDROID_SERIAL" exec-out screencap -p > "qa-output/screens/$tab.png"; test -s "qa-output/screens/$tab.png"; done
             original_scale=$(adb -s "$ANDROID_SERIAL" shell settings get system font_scale | tr -d "\r"); trap 'if [ "$original_scale" = null ]; then adb -s "$ANDROID_SERIAL" shell settings delete system font_scale; else adb -s "$ANDROID_SERIAL" shell settings put system font_scale "$original_scale"; fi' EXIT; adb -s "$ANDROID_SERIAL" shell settings put system font_scale 1.4; sleep 1; adb -s "$ANDROID_SERIAL" shell settings get system font_scale | tr -d "\r" > qa-output/font-scale.txt; grep -Fx "1.4" qa-output/font-scale.txt; for tab in Today Check-in Plan Reminders; do adb -s "$ANDROID_SERIAL" shell am force-stop com.edenpractical.anchor.qa; adb -s "$ANDROID_SERIAL" shell am start -W -n com.edenpractical.anchor.qa/com.edenpractical.anchor.MainActivity --es anchor_tab "$tab"; sleep 1; adb -s "$ANDROID_SERIAL" exec-out screencap -p > "qa-output/screens/$tab-large.png"; test -s "qa-output/screens/$tab-large.png"; done
       - name: Verify exact emulator-tested disposable APK

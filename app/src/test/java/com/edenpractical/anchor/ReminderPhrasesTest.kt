@@ -4,16 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReminderPhrasesTest {
-    @Test fun allNinePoolsHaveTwelveDistinctShortPhrases() {
+    @Test fun allNinePoolsHaveEighteenDistinctShortPhrases() {
         val all=mutableListOf<String>()
         for(tone in ReminderTone.entries) for(kind in ReminderPhrases.Context.entries) {
             val pool=ReminderPhrases.pool(tone,kind)
-            assertTrue(pool.size>=12)
+            assertTrue(pool.size>=18)
             assertEquals(pool.size,pool.toSet().size)
             assertTrue(pool.all { it.isNotBlank() && it.length<=130 })
             all.addAll(pool)
         }
-        assertTrue(all.size>=108)
+        assertTrue(all.size>=162)
         assertEquals(all.size,all.toSet().size)
     }
     @Test fun eachPoolCyclesOnlyAfterExhaustionAndNormalizesIndices() {

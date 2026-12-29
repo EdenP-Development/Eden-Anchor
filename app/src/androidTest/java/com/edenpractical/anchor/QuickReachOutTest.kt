@@ -44,8 +44,8 @@ class QuickReachOutTest {
             try {
                 i.waitForIdleSync()
                 i.runOnMainSync {
-                    assertNotNull(find(activity.window.decorView,"I need someone"))
-                    find(activity.window.decorView,"I need someone")!!.performClick()
+                    assertNotNull(find(activity.window.decorView,"Reach out"))
+                    find(activity.window.decorView,"Reach out")!!.performClick()
                 }
                 i.waitForIdleSync();Thread.sleep(350)
                 ParcelFileDescriptor.AutoCloseInputStream(i.uiAutomation.executeShellCommand(
@@ -55,9 +55,9 @@ class QuickReachOutTest {
                 i.runOnMainSync {
                     assertEquals(fixture.toString(),store.read().toString())
                     find(activity.window.decorView,"Check-in")!!.performClick()
-                    assertNotNull(find(activity.window.decorView,"I need someone"))
+                    assertNotNull(find(activity.window.decorView,"Reach out"))
                     find(activity.window.decorView,"Plan")!!.performClick()
-                    assertNotNull(find(activity.window.decorView,"I need someone"))
+                    assertNotNull(find(activity.window.decorView,"Reach out"))
                     assertEquals(fixture.toString(),store.read().toString())
                 }
             } finally { i.runOnMainSync { activity.finish() } }

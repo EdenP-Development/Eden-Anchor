@@ -38,7 +38,7 @@ class UpdateInformationTest {
             i.waitForIdleSync()
             i.runOnMainSync {
                 fun tap(label:String) { (find(activity.window.decorView,label) as Button).performClick() }
-                tap("Plan");assertNull(find(activity.window.decorView,"About & updates"))
+                tap("Plan");assertNull(find(activity.window.decorView,"Updates"))
                 tap("Settings")
                 assertNotNull(find(activity.window.decorView,"Reminder settings"))
                 assertNotNull(find(activity.window.decorView,"Help & setup"))
@@ -49,10 +49,12 @@ class UpdateInformationTest {
             ParcelFileDescriptor.AutoCloseInputStream(i.uiAutomation.executeShellCommand(
                 "screencap -p /data/local/tmp/anchor-settings.png")).use { it.readBytes() }
             i.runOnMainSync {
-                (find(activity.window.decorView,"About & updates") as Button).performClick()
-                assertNotNull(find(activity.window.decorView,info.displayVersion))
-                assertNotNull(find(activity.window.decorView,"Disposable test build"))
-                assertNotNull(find(activity.window.decorView,"There is no official in-app update check yet."))
+                (find(activity.window.decorView,"Updates") as Button).performClick()
+                assertNotNull(find(activity.window.decorView,"Updates aren't connected yet"))
+                assertNotNull(find(activity.window.decorView,"This is a test copy. Use sample information only."))
+                assertNull(find(activity.window.decorView,info.displayVersion))
+                assertNull(find(activity.window.decorView,"Disposable test build"))
+                assertNull(find(activity.window.decorView,"There is no official in-app update check yet."))
                 assertEquals("Back to Settings",find(activity.window.decorView,"Back")?.contentDescription)
                 assertEquals(before,store.read().toString())
             }
@@ -60,8 +62,16 @@ class UpdateInformationTest {
             ParcelFileDescriptor.AutoCloseInputStream(i.uiAutomation.executeShellCommand(
                 "screencap -p /data/local/tmp/anchor-about-updates.png")).use { it.readBytes() }
             i.runOnMainSync {
+                (find(activity.window.decorView,"Know more") as Button).performClick()
+                assertNotNull(find(activity.window.decorView,info.displayVersion))
+                assertNotNull(find(activity.window.decorView,"Disposable test build"))
+                assertNotNull(find(activity.window.decorView,"There is no official in-app update check yet."))
+                assertNotNull(find(activity.window.decorView,"A private portable backup and restore option isn't ready yet."))
+                (find(activity.window.decorView,"Show less") as Button).performClick()
+                assertNull(find(activity.window.decorView,info.displayVersion))
+                assertEquals(before,store.read().toString())
                 (find(activity.window.decorView,"Back to settings") as Button).performClick()
-                assertNotNull(find(activity.window.decorView,"About & updates"))
+                assertNotNull(find(activity.window.decorView,"Updates"))
                 assertEquals("Back to Plan",find(activity.window.decorView,"Back")?.contentDescription)
                 (find(activity.window.decorView,"Back") as Button).performClick()
                 assertNotNull(find(activity.window.decorView,"My support plan"))

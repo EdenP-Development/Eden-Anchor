@@ -1,0 +1,7 @@
+# EA-JOURNAL-01A — My notebooks and everyday connection
+
+A private, optional place to capture thoughts when paper is not nearby. Paper writing is encouraged but nothing is required. Eight notebook categories include daily reflections, self-appreciation, good things, triggers, growth, goals, therapy topics, and anything else. Users choose the category, title (optional), text and whether to bookmark it for paper later. Editing and deleting are explicit. Journal data stays within the existing device-local private store; no automatic sharing, diagnosis, or monitoring. This initial version limits entries to 500 and each body to 6000 characters. Unsaved drafts are not guaranteed across process restarts. Backup/export and signed update/restore verification remain separate gates before real record reliance.
+
+Reach out now supports everyday conversation, random questions, sharing something, and celebrating good news, in addition to support needs. User chooses the recipient and edits any message before the SMS composer; nothing automatically sends from this flow. No assumptions about whether someone is available.
+
+Acceptance: existing unit/native tests plus CRUD, round-trip, unrelated data continuity and a populated notebook navigation screenshot. Review screenshot before merge. Synthetic records only, QA package remains disposable. Real personal records must never enter the public repository or CI artifact.
