@@ -53,7 +53,7 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors") } ?: requestedTab(intent) ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
             val date=savedInstanceState?.getString("scheduled_day")
             if(tab=="Check-in" && taskId!=null && date!=null) scheduledCheckIn=taskId to LocalDate.parse(date)
@@ -196,7 +196,7 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(4),dp(8),dp(4)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
-            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab=="Support people" && label=="Plan") || (tab in listOf("Focus","Add task","Reminders") && label=="Today")
+            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab in listOf("Support people","My Anchors") && label=="Plan") || (tab in listOf("Focus","Add task","Reminders") && label=="Today")
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=12f; minHeight=dp(56); setPadding(dp(2),dp(4),dp(2),dp(4))
                 val icon=AnchorIcon(label,if(selected) accent else muted,dp(23)); icon.setBounds(0,0,dp(23),dp(23))
@@ -210,7 +210,7 @@ class MainActivity : Activity() {
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) })
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
@@ -329,6 +329,14 @@ class MainActivity : Activity() {
             val streak=consistencySummary(false)
             val label=if(streak.current==0) "See my progress" else "${streak.current} day check-in streak"
             content.addView(button(label,false) { openTab("Consistency") })
+        }
+        PersonalAnchors.preview(data,day)?.let { note ->
+            val panel=card(fill=soft)
+            panel.addView(text(note.kind.label,13f,accent,true))
+            panel.addView(text(note.title,18f,ink,true).apply { maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END })
+            panel.addView(text(note.body,15f,ink).apply { maxLines=3;ellipsize=android.text.TextUtils.TruncateAt.END })
+            if(note.from.isNotBlank()) panel.addView(text("From: "+note.from,13f,muted).apply { maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END })
+            panel.addView(button("My Anchors",false) { openTab("My Anchors") })
         }
         if(allowed && exact) content.addView(button("Reminder settings",false) { openTab("Reminders") })
     }
@@ -921,7 +929,100 @@ class MainActivity : Activity() {
             if(i>=2) panel.addView(text("Kept from your earlier plan. You can add this person to your support profiles.",14f,muted))
             if(i==3) supportContactButtons(panel,value)
         }
+        val personal=card(fill=soft)
+        personal.addView(text("My Anchors",20f,ink,true))
+        personal.addView(text("A place for the little things, people, values and goals that make you who you are.",15f,muted))
+        personal.addView(button("Open My Anchors") { openTab("My Anchors") })
         content.addView(text("Anchor does not monitor emergencies. Keep your care plan and urgent contacts accessible outside the app.",14f,muted))
+    }
+    private fun myAnchors() {
+        section("My Anchors","The things that matter to you, on good days and hard days.")
+        val items=PersonalAnchors.read(data)
+        val settings=card(fill=soft)
+        settings.addView(text("Make it yours",19f,ink,true))
+        val tone=PersonalAnchors.tone(data)
+        settings.addView(text("How should reminders sound?",15f,ink,true))
+        settings.addView(button(tone.label,false) {
+            val choices=ReminderTone.entries
+            AlertDialog.Builder(this).setTitle("Choose your reminder tone")
+                .setSingleChoiceItems(choices.map { it.label }.toTypedArray(),tone.ordinal) { dialog,i ->
+                    if(persist { PersonalAnchors.setTone(it,choices[i]) }) { dialog.dismiss();render() }
+                }.setNegativeButton("Cancel",null).show()
+        })
+        settings.addView(text(when(tone) {
+            ReminderTone.GENTLE -> "A softer nudge, with room to breathe."
+            ReminderTone.BALANCED -> "Warm and straightforward."
+            ReminderTone.DIRECT -> "Clear and to the point, without judgment."
+        },14f,muted))
+        val daily=CheckBox(this).apply {
+            text="Show a personal anchor on Today";isChecked=PersonalAnchors.previewEnabled(data);minHeight=dp(48);setTextColor(ink)
+        }
+        daily.setOnCheckedChangeListener { _,value ->
+            persist { PersonalAnchors.setPreview(it,value) };render()
+        }
+        settings.addView(daily)
+        settings.addView(text("Only the notes you select can appear there. They are never tied to whether you complete a task.",14f,muted))
+        if(items.size<PersonalAnchors.MAX_ITEMS) content.addView(button("+ Add something personal") { personalAnchorEditor(null) })
+        if(items.isEmpty()) {
+            val empty=card()
+            empty.addView(text("Start with something that feels like you",19f,ink,true))
+            empty.addView(text("A familiar phrase, a funny memory, a note from someone you love, what you believe in, or a reminder of who you want to be.",15f,muted))
+        }
+        items.forEach { item ->
+            val panel=card()
+            panel.addView(text(item.kind.label,13f,accent,true))
+            panel.addView(text(item.title,20f,ink,true))
+            panel.addView(text(item.body,16f,ink))
+            if(item.from.isNotBlank()) panel.addView(text("From: "+item.from,14f,muted))
+            if(item.onToday) panel.addView(text("May appear on Today",13f,accent))
+            panel.addView(button("Edit",false) { personalAnchorEditor(item) }.apply { contentDescription="Edit "+item.title })
+        }
+        content.addView(text("These are your private words and memories. Nothing is shared or sent in a notification.",14f,muted))
+        content.addView(button("Back to my plan",false) { openTab("Plan") })
+    }
+    private fun personalAnchorEditor(existing:PersonalAnchor?) {
+        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10)) }
+        wrap.addView(text("What kind of anchor?",15f,ink,true))
+        val choices=AnchorKind.entries
+        val kind=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,choices.map { it.label })
+            setSelection(existing?.kind?.ordinal?:0)
+            contentDescription="Kind of personal anchor"
+        }
+        wrap.addView(kind)
+        wrap.addView(text("Give it a name",15f,ink,true))
+        val title=edit("A few words",existing?.title.orEmpty())
+        wrap.addView(title)
+        wrap.addView(text("What do you want to remember?",15f,ink,true))
+        val body=edit("Write something meaningful to you",existing?.body.orEmpty(),true)
+        wrap.addView(body)
+        wrap.addView(text("From someone? (optional)",15f,ink,true))
+        val from=edit("Their name, nickname, or leave blank",existing?.from.orEmpty())
+        wrap.addView(from)
+        val preview=CheckBox(this).apply {
+            text="Let this appear on Today";isChecked=existing?.onToday?:false;setTextColor(ink);minHeight=dp(48)
+        }
+        wrap.addView(preview)
+        val builder=AlertDialog.Builder(this).setTitle(if(existing==null) "Add an anchor" else "Edit your anchor")
+            .setView(ScrollView(this).apply { addView(wrap) }).setNegativeButton("Cancel",null).setPositiveButton("Save",null)
+        if(existing!=null) builder.setNeutralButton("Remove") { _,_ ->
+            AlertDialog.Builder(this).setTitle("Remove this anchor?").setMessage("Only this personal note will be removed.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
+                    if(persist { PersonalAnchors.remove(it,existing.id) }) render()
+                }.show()
+        }
+        val dialog=builder.create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val item=PersonalAnchor(existing?.id?:UUID.randomUUID().toString(),choices[kind.selectedItemPosition],
+                    title.text.toString().trim(),body.text.toString().trim(),from.text.toString().trim(),preview.isChecked)
+                if(item.title.isBlank() || item.title.length>PersonalAnchors.MAX_TITLE) { title.error="Use 1–80 characters";return@setOnClickListener }
+                if(item.body.isBlank() || item.body.length>PersonalAnchors.MAX_BODY) { body.error="Use 1–1200 characters";return@setOnClickListener }
+                if(item.from.length>PersonalAnchors.MAX_FROM) { from.error="Use up to 80 characters";return@setOnClickListener }
+                if(persist { PersonalAnchors.write(it,item) }) { dialog.dismiss();render() }
+            }
+        }
+        dialog.show()
     }
     private fun draftSupportMessage(number:String) {
         val message=SupportContactActions.message(number) ?: return
