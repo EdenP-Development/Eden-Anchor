@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
+import android.widget.ScrollView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
@@ -64,6 +65,12 @@ class VisualFixtureTest {
                     button(activity.window.decorView,"Show recorded tasks (1)")!!.performClick()
                     assertEquals(1,count(activity.window.decorView,"Drink water"))
                     assertNotNull(button(activity.window.decorView,"Correct status"))
+                    fun scroll(view:View):ScrollView? {
+                        if(view is ScrollView) return view
+                        if(view is ViewGroup) for(i in 0 until view.childCount) scroll(view.getChildAt(i))?.let { return it }
+                        return null
+                    }
+                    scroll(activity.window.decorView)?.post { scroll(activity.window.decorView)?.fullScroll(View.FOCUS_DOWN) }
                 }
                 instrumentation.waitForIdleSync()
                 Thread.sleep(300)
