@@ -48,6 +48,56 @@ class SupportPeopleTest {
         assertEquals(listOf(person),SupportPeople.matching(SupportPeople.read(data),null))
         assertTrue(SupportPeople.matching(SupportPeople.read(data),SupportSituation.LISTENING).isEmpty())
     }
+    @Test fun contactIntentsAreUserControlledAndContainNoPlanDetails() {
+        val number="+1 (202) 555-0101"
+        val dial=SupportContactActions.dial(number)!!
+        assertEquals(Intent.ACTION_DIAL,dial.action)
+        assertEquals("tel",dial.data?.scheme)
+        assertEquals(number,dial.data?.schemeSpecificPart)
+        assertNull(dial.extras)
+        val message=SupportContactActions.message(number)!!
+        assertEquals(Intent.ACTION_SENDTO,message.action)
+        assertEquals("smsto",message.data?.scheme)
+        assertEquals(number,message.data?.schemeSpecificPart)
+        assertEquals("Could you check in with me when you have a moment?",message.getStringExtra("sms_body"))
+        listOf("","---","abc","123;456").forEach {
+            assertNull(SupportContactActions.dial(it))
+            assertNull(SupportContactActions.message(it))
+        }
+    }
+    @Test fun contactButtonsAppearOnlyForSavedPhone() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val context=instrumentation.targetContext
+        val store=PrivateStore(context)
+        val original=store.read()
+        val fixture=JSONObject()
+        SupportPeople.write(fixture,listener.copy(phone="+1 (202) 555-0101"))
+        SupportPeople.write(fixture,helper)
+        fun count(view:View,label:String):Int {
+            var n=if(view is TextView && view.text.toString()==label) 1 else 0
+            if(view is ViewGroup) for(i in 0 until view.childCount) n+=count(view.getChildAt(i),label)
+            return n
+        }
+        fun find(view:View,label:String):Button? {
+            if(view is Button && view.text.toString()==label) return view
+            if(view is ViewGroup) for(i in 0 until view.childCount) find(view.getChildAt(i),label)?.let { return it }
+            return null
+        }
+        try {
+            store.write(fixture)
+            val activity=instrumentation.startActivitySync(Intent(context,MainActivity::class.java)
+                .putExtra("anchor_tab","Plan").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            try {
+                instrumentation.waitForIdleSync()
+                instrumentation.runOnMainSync {
+                    find(activity.window.decorView,"Who I can reach out to")!!.performClick()
+                    assertEquals(1,count(activity.window.decorView,"Open phone dialer"))
+                    assertEquals(1,count(activity.window.decorView,"Open message draft"))
+                    assertEquals(2,SupportPeople.read(store.read()).size)
+                }
+            } finally { instrumentation.runOnMainSync { activity.finish() } }
+        } finally { store.write(original) }
+    }
     @Test fun reviewProfilesFromPlanAndCaptureSyntheticScreen() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val context=instrumentation.targetContext
