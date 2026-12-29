@@ -53,7 +53,7 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task") } ?: requestedTab(intent) ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
             val date=savedInstanceState?.getString("scheduled_day")
             if(tab=="Check-in" && taskId!=null && date!=null) scheduledCheckIn=taskId to LocalDate.parse(date)
@@ -71,7 +71,7 @@ class MainActivity : Activity() {
         pendingPhoto?.let { outState.putString("photo_task",it.first);outState.putString("photo_day",it.second.toString()) }
     }
     private fun requestedTab(intent: Intent): String? =
-        intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Focus") }
+        intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Focus","Add task") }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); nfcScanner.cancel(); pendingPhoto=null; setIntent(intent)
         if(ready) { requestedTab(intent)?.let { openTab(it) } ?: render() }
@@ -177,7 +177,7 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(4),dp(8),dp(4)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
-            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab=="Support people" && label=="Plan") || (tab=="Focus" && label=="Today")
+            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab=="Support people" && label=="Plan") || (tab in listOf("Focus","Add task","Reminders") && label=="Today")
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=12f; minHeight=dp(56); setPadding(dp(2),dp(4),dp(2),dp(4))
                 val icon=AnchorIcon(label,if(selected) accent else muted,dp(23)); icon.setBounds(0,0,dp(23),dp(23))
@@ -191,7 +191,7 @@ class MainActivity : Activity() {
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) })
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
@@ -346,10 +346,23 @@ class MainActivity : Activity() {
         }
         content.addView(button("Back to today",false) { openTab("Today") })
     }
-    private fun addTask() {
-        AlertDialog.Builder(this).setTitle("Add to your day").setItems(arrayOf("Daily routine","Medication reminder","Mood check-in","Choose an example")) { _,which ->
-            when(which) { 0 -> taskDialog(); 1 -> taskDialog(suggestedKind=TaskKind.MEDICATION); 2 -> taskDialog(suggested="Mood check-in",suggestedKind=TaskKind.CHECK_IN); else -> examples() }
-        }.setNegativeButton("Cancel",null).show()
+    private fun addTask() { openTab("Add task") }
+    private fun taskSetup() {
+        section("Add to your day","Choose what you want to remember.")
+        val routine=card()
+        routine.addView(text("Daily routine",19f,ink,true))
+        routine.addView(text("Self-care, meals, bedtime, or anything you want to do regularly.",14f,muted))
+        routine.addView(button("Add routine") { taskDialog() })
+        val medication=card()
+        medication.addView(text("Medication reminder",19f,ink,true))
+        medication.addView(text("A reminder to follow your existing medication schedule.",14f,muted))
+        medication.addView(button("Add medication") { taskDialog(suggestedKind=TaskKind.MEDICATION) })
+        val check=card()
+        check.addView(text("Mood check-in",19f,ink,true))
+        check.addView(text("A quick moment to record how you feel.",14f,muted))
+        check.addView(button("Add check-in") { taskDialog(suggested="Mood check-in",suggestedKind=TaskKind.CHECK_IN) })
+        content.addView(button("Choose an example",false) { examples() })
+        content.addView(button("Back to Today",false) { openTab("Today") })
     }
     private fun manageTask(t:DailyTask) {
         val options=mutableListOf("Edit schedule","Support check-in reminder")
@@ -504,17 +517,20 @@ class MainActivity : Activity() {
     private fun taskDialog(existing: DailyTask? = null, suggested: String = "", suggestedHour: Int = 8, suggestedKind:TaskKind=TaskKind.ROUTINE) {
         val layout = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(8)) }
         val kind=existing?.kind ?: suggestedKind
-        val name = edit("Task name",existing?.title ?: suggested)
+        val name = edit(when(kind) { TaskKind.MEDICATION -> "Medication name or reminder label"; TaskKind.CHECK_IN -> "e.g. Evening check-in"; else -> "e.g. Brush teeth" },existing?.title ?: suggested)
         var hour=existing?.hour?:suggestedHour
         var minute=existing?.minute?:0
         val clock=button(localTime(hour,minute),false) {}
         clock.setOnClickListener {
             TimePickerDialog(this,{ _,h,m -> hour=h;minute=m;clock.text=localTime(h,m) },hour,minute,android.text.format.DateFormat.is24HourFormat(this)).show()
         }
-        val follow=CheckBox(this).apply { text="Remind again after 15 and 30 minutes if unconfirmed"; isChecked=existing?.followUps?:false }
+        val follow=CheckBox(this).apply { text="Follow-up reminders"; isChecked=existing?.followUps?:false;setTextColor(ink);minHeight=dp(48) }
         layout.addView(text(kindLabel(kind),14f,accent,true))
         layout.addView(text("Name",15f,ink,true));layout.addView(name)
-        layout.addView(text("Daily time",15f,ink,true));layout.addView(clock);layout.addView(follow)
+        layout.addView(text("Daily time",15f,ink,true));layout.addView(clock)
+        layout.addView(text(if(kind==TaskKind.MEDICATION) "Use the time from your care plan." else "Tap the time to change it.",14f,muted))
+        layout.addView(follow)
+        layout.addView(text("Repeat after 15 and 30 minutes if you haven’t recorded a response.",14f,muted))
         val dialog=AlertDialog.Builder(this).setTitle(if(existing==null)"Add to your schedule" else "Edit schedule")
             .setView(ScrollView(this).apply { addView(layout) })
             .setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
@@ -524,14 +540,14 @@ class MainActivity : Activity() {
             val t=DailyTask(existing?.id?:UUID.randomUUID().toString(),title,hour,minute,kind,follow.isChecked)
             if(persist { PrivateStore.putTasks(it,PrivateStore.tasks(it).filterNot{x->x.id==t.id}+t) }) {
                 try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Saved, but reminder setup failed. Reopen Anchor to retry.",Toast.LENGTH_LONG).show() }
-                dialog.dismiss();render()
+                dialog.dismiss();openTab("Today")
             }
         } };dialog.show()
     }
     private fun examples() {
         val suggestions=listOf(
-            Triple("Morning check-in",8,TaskKind.CHECK_IN),Triple("Drink water",9,TaskKind.ROUTINE),Triple("Lunch",12,TaskKind.ROUTINE),
-            Triple("Afternoon check-in",15,TaskKind.CHECK_IN),Triple("Evening reflection",20,TaskKind.CHECK_IN),Triple("Prepare for tomorrow",21,TaskKind.ROUTINE)
+            Triple("Morning check-in",8,TaskKind.CHECK_IN),Triple("Brush teeth",8,TaskKind.ROUTINE),Triple("Drink water",9,TaskKind.ROUTINE),Triple("Lunch",12,TaskKind.ROUTINE),
+            Triple("Afternoon check-in",15,TaskKind.CHECK_IN),Triple("Evening reflection",20,TaskKind.CHECK_IN),Triple("Journal",20,TaskKind.ROUTINE),Triple("Prepare for tomorrow",21,TaskKind.ROUTINE)
         )
         AlertDialog.Builder(this).setTitle("Choose an example")
             .setItems(suggestions.map{it.first}.toTypedArray()){_,index->
@@ -815,7 +831,8 @@ class MainActivity : Activity() {
     private fun supportPeople() {
         section("Support people","Choose people based on what you need and what works for you.")
         val people=SupportPeople.read(data)
-        val filter=card(fill=Color.rgb(223,239,231))
+        content.addView(button("+ Add support person") { supportPersonEditor(null) })
+        val filter=card(fill=soft)
         filter.addView(text("What would help right now?",19f,ink,true))
         filter.addView(button(supportSituation?.label ?: "All situations",false) {
             val choices=listOf("All situations")+SupportSituation.entries.map { it.label }
@@ -824,7 +841,7 @@ class MainActivity : Activity() {
                     supportSituation=if(i==0) null else SupportSituation.entries[i-1];render()
                 }.setNegativeButton("Cancel",null).show()
         })
-        filter.addView(text("Matches are based only on the situations you assign. You can always view everyone.",14f,muted))
+        filter.addView(text("Your choices determine the matches. Choose All situations to see everyone.",13f,muted))
         val matches=SupportPeople.matching(people,supportSituation)
         if(matches.isEmpty()) {
             val empty=card()
@@ -848,7 +865,6 @@ class MainActivity : Activity() {
             if(person.phone.isNotBlank()) panel.addView(button("Open message draft") { draftSupportMessage(person.phone) })
             panel.addView(button("Edit profile",false) { supportPersonEditor(person) })
         }
-        content.addView(button("+ Add support person") { supportPersonEditor(null) })
         content.addView(button("Back to my plan",false) { openTab("Plan") })
         content.addView(text("Your notes are private. Messages only open as a draft; nothing is sent automatically.",14f,muted))
         content.addView(text("Anchor does not monitor emergencies. Keep urgent contacts and your care plan available outside the app.",14f,muted))
