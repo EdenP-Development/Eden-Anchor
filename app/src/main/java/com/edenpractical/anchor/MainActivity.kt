@@ -53,6 +53,7 @@ class MainActivity : Activity() {
     private var pendingPhoto:Pair<String,LocalDate>?=null
     private val photoRequest=2201
     private val memoryPhotoRequest=2202
+    private val saveGuideRequest=2203
     private var importingMemory=false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -249,6 +250,7 @@ class MainActivity : Activity() {
         fun status(t:DailyTask)=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
         val recorded=tasks.count { status(it)!="UNCONFIRMED" }
         val dueCount=tasks.count { status(it)=="UNCONFIRMED" && !it.occurrence(day,now.zone).isAfter(now) }
+        PreferredName.todayPrompt(data,dueCount>0)?.let { content.addView(text(it,15f,muted)) }
         if(tasks.isNotEmpty()) {
             val progress=card(fill=soft)
             val summary=flexibleRow()
@@ -660,8 +662,27 @@ class MainActivity : Activity() {
         menu.addView(button("Personal preferences",false) { openTab("Personal preferences") })
         menu.addView(button("Phone time & balance",false) { openTab("Balance settings") })
         menu.addView(button("Help & setup",false) { openTab("Help") })
+        menu.addView(button("A little guide to Anchor",false) { showGuide() })
         menu.addView(button("Updates",false) { showUpdateDetails=false;openTab("About") })
         content.addView(button("Back to my notebook",false) { openTab(settingsReturn) })
+    }
+    private fun showGuide() {
+        AlertDialog.Builder(this).setTitle("A little guide to Anchor")
+            .setMessage("A short introduction to why Anchor exists, what's in it and what is still coming. Share it with someone you'd like input from. This copy describes version 0.1.90, December 29, 2026. No personal records are included.")
+            .setNegativeButton("Close",null)
+            .setNeutralButton("Save a copy") { _,_ ->
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        type="application/pdf";addCategory(Intent.CATEGORY_OPENABLE)
+                        putExtra(Intent.EXTRA_TITLE,GuideShare.NAME)
+                    },saveGuideRequest)
+                } catch (_:Exception) { Toast.makeText(this,"Couldn't open a place to save the guide.",Toast.LENGTH_LONG).show() }
+            }
+            .setPositiveButton("Share") { _,_ ->
+                try {
+                    startActivity(Intent.createChooser(GuideShare.intent(this,GuideShare.prepare(this)),"Share the guide"))
+                } catch (_:Exception) { Toast.makeText(this,"Couldn't open sharing.",Toast.LENGTH_LONG).show() }
+            }.show()
     }
     private fun balanceSettings() {
         section("Phone time & balance","Choose whether you want to see where your phone time goes.")
@@ -921,6 +942,17 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode:Int,resultCode:Int,result:Intent?) {
         super.onActivityResult(requestCode,resultCode,result)
+        if(requestCode==saveGuideRequest) {
+            if(resultCode==RESULT_OK) result?.data?.let { destination ->
+                Thread({
+                    val saved=runCatching { GuideShare.save(applicationContext,destination) }.isSuccess
+                    runOnUiThread {
+                        if(!isFinishing && !isDestroyed)Toast.makeText(this,if(saved) "Your guide is saved." else "Couldn't save the guide. Try another location.",Toast.LENGTH_LONG).show()
+                    }
+                },"anchor-guide-save").start()
+            }
+            return
+        }
         if(requestCode==memoryPhotoRequest) {
             if(resultCode==RESULT_OK && ready) result?.data?.let { importMemory(it) }
             return
@@ -1120,10 +1152,32 @@ class MainActivity : Activity() {
         personal.addView(button("My resources",false) { resourceFavorites=false;openTab("My resources") })
         content.addView(text("Anchor does not monitor emergencies. Keep your care plan and urgent contacts accessible outside the app.",14f,muted))
     }
+    private fun editPreferredName() {
+        val wrap=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
+        val input=edit("Name or nickname",PreferredName.read(data).orEmpty())
+        wrap.addView(input)
+        val dialog=AlertDialog.Builder(this).setTitle("What should I call you?")
+            .setView(wrap).setNegativeButton("Cancel",null).setNeutralButton("Clear",null)
+            .setPositiveButton("Save",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value=input.text.toString()
+                if(!PreferredName.valid(value)) { input.error="Use up to 32 characters on one line.";return@setOnClickListener }
+                if(persist { PreferredName.write(it,value) }) {dialog.dismiss();render()}
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                if(persist { PreferredName.write(it,"") }) {dialog.dismiss();render()}
+            }
+        }
+        dialog.show()
+    }
     private fun personalPreferences() {
         section("Personal preferences")
         val settings=card(fill=soft)
         settings.addView(text("Make it yours",19f,ink,true))
+        settings.addView(text("What should I call you?",15f,ink,true))
+        settings.addView(button(PreferredName.read(data) ?: "Add a name",false) { editPreferredName() })
+        settings.addView(text("Optional. It only appears inside Anchor, never in notifications or shared guides.",14f,muted))
         val tone=PersonalAnchors.tone(data)
         settings.addView(text("How should reminders sound?",15f,ink,true))
         settings.addView(button(tone.label,false) {
