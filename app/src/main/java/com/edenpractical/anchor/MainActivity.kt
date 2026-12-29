@@ -1583,7 +1583,7 @@ class MainActivity : Activity() {
         val selector=Spinner(this).apply {
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,kinds.map { it.label })
             setSelection(initialKind.ordinal)
-            minHeight=dp(48)
+            minimumHeight=dp(48)
         }
         wrap.addView(text("In my notebook",15f,ink,true));wrap.addView(selector)
         val title=edit("Title (optional)",existing?.title.orEmpty())
