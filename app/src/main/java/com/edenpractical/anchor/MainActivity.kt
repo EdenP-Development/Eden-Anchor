@@ -233,6 +233,16 @@ class MainActivity : Activity() {
             val display=if(state=="UNCONFIRMED") { if(due.isAfter(now)) "Upcoming" else "Due • unconfirmed" } else statusLabel(state)
             if(!highlight || state!="UNCONFIRMED") tile.addView(text(display,15f,if(state in listOf("COMPLETE","TAKEN")) accent else muted,true))
             if(t.followUps) tile.addView(text("Follow-ups at 15 and 30 min",13f,muted))
+            val rule=Accountability.read(data,t.id)
+            val supporter=rule?.let { Accountability.recipient(data,it) }
+            if(rule!=null && supporter!=null && state=="UNCONFIRMED") {
+                tile.addView(text("Support prompt after ${rule.minutes} min",13f,muted))
+                if(Accountability.promptDue(data,t,now)) tile.addView(button("Ask ${supporter.name} to check in",false) {
+                    val current=Accountability.read(data,t.id)
+                    val recipient=current?.let { Accountability.recipient(data,it) }
+                    if(recipient!=null && Accountability.promptDue(data,t,ZonedDateTime.now())) draftSupportMessage(recipient.phone)
+                })
+            }
             if(t.kind==TaskKind.CHECK_IN) {
                 tile.addView(button(if(state=="COMPLETE") "Update check-in" else "Record check-in",highlight) { openScheduledCheckIn(t,day) })
             } else tile.addView(button(if(state=="UNCONFIRMED") "Record status" else "Correct status",highlight) { respond(t,day) })
@@ -257,12 +267,64 @@ class MainActivity : Activity() {
         }.setNegativeButton("Cancel",null).show()
     }
     private fun manageTask(t:DailyTask) {
-        AlertDialog.Builder(this).setTitle(t.title).setItems(arrayOf("Edit schedule","Remove future reminders")) { _,which ->
-            if(which==0) taskDialog(t) else AlertDialog.Builder(this).setMessage("Remove future reminders? History stays on this device.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
-                    if(persist { PrivateStore.putTasks(it,PrivateStore.tasks(it).filterNot { x -> x.id==t.id }) }) { Reminders.cancel(this,t); render() }
-                }.show()
+        AlertDialog.Builder(this).setTitle(t.title).setItems(arrayOf("Edit schedule","Support check-in reminder","Remove future reminders")) { _,which ->
+            when(which) {
+                0 -> taskDialog(t)
+                1 -> accountabilityDialog(t)
+                else -> AlertDialog.Builder(this).setMessage("Remove future reminders? History stays on this device.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
+                        if(persist { copy -> PrivateStore.putTasks(copy,PrivateStore.tasks(copy).filterNot { x -> x.id==t.id });Accountability.write(copy,t.id,null) }) { Reminders.cancel(this,t); render() }
+                    }.show()
+            }
         }.setNegativeButton("Cancel",null).show()
+    }
+    private fun refreshSupportReminders() {
+        try { Reminders.rebuild(this) }
+        catch (_:Exception) { Toast.makeText(this,"Saved, but reminder setup failed. Reopen Anchor to retry.",Toast.LENGTH_LONG).show() }
+    }
+    private fun accountabilityDialog(task:DailyTask) {
+        val existing=Accountability.read(data,task.id)
+        val people=SupportPeople.read(data).filter { it.phone.isNotBlank() && SupportPeople.validPhone(it.phone) }
+        val body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(10),dp(20),dp(10)) }
+        body.addView(text("If this task has no recorded response, Anchor can remind you to reach out to someone you choose.",15f,ink))
+        body.addView(text("Nothing is sent automatically. You review and send the message yourself.",14f,muted))
+        if(people.isEmpty()) {
+            body.addView(text("Add a support person with a phone number first.",15f,ink,true))
+            val b=AlertDialog.Builder(this).setTitle("Support check-in reminder").setView(body)
+                .setNegativeButton("Cancel",null).setPositiveButton("Support people") { _,_ -> supportSituation=null;openTab("Support people") }
+            if(existing!=null) b.setNeutralButton("Turn off") { _,_ -> if(persist { Accountability.write(it,task.id,null) }) { refreshSupportReminders();render() } }
+            b.show();return
+        }
+        body.addView(text("Who should I reach out to?",16f,ink,true))
+        val personSpinner=Spinner(this)
+        personSpinner.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,people.map { it.name+" — "+it.phone })
+        personSpinner.setSelection(people.indexOfFirst { it.id==existing?.personId }.coerceAtLeast(0))
+        body.addView(personSpinner)
+        body.addView(text("Wait after the scheduled time",16f,ink,true))
+        val delays=listOf(30,60,120)
+        val delaySpinner=Spinner(this)
+        delaySpinner.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,delays.map { "$it minutes" })
+        delaySpinner.setSelection(delays.indexOf(existing?.minutes).coerceAtLeast(0));body.addView(delaySpinner)
+        body.addView(text("Applies only to unconfirmed tasks on the same day. A recorded response stops this prompt.",14f,muted))
+        val builder=AlertDialog.Builder(this).setTitle("Support check-in reminder").setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton("Cancel",null).setPositiveButton("Enable",null)
+        if(existing!=null) builder.setNeutralButton("Turn off") { _,_ ->
+            if(persist { Accountability.write(it,task.id,null) }) { refreshSupportReminders();render() }
+        }
+        val dialog=builder.create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val person=people[personSpinner.selectedItemPosition]
+                val minutes=delays[delaySpinner.selectedItemPosition]
+                if(task.hour*60+task.minute+minutes>=24*60) {
+                    Toast.makeText(this,"Choose a shorter delay or an earlier task time to stay within the day.",Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                if(persist { Accountability.write(it,task.id,AccountabilityRule(person.id,minutes)) }) {
+                    refreshSupportReminders();dialog.dismiss();render()
+                }
+            }
+        };dialog.show()
     }
     private fun reminderSettings() {
         section("Reminder settings","Check that your phone can deliver alerts.")
@@ -550,7 +612,7 @@ class MainActivity : Activity() {
         if(existing!=null) builder.setNeutralButton("Remove") { _,_ ->
             AlertDialog.Builder(this).setTitle("Remove this profile?").setMessage("This removes only this person's profile from your plan.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
-                    if(persist { SupportPeople.remove(it,existing.id) }) render()
+                    if(persist { copy -> SupportPeople.remove(copy,existing.id);Accountability.clearForPerson(copy,existing.id) }) { refreshSupportReminders();render() }
                 }.show()
         }
         val dialog=builder.create()
@@ -562,7 +624,7 @@ class MainActivity : Activity() {
                 if(!SupportPeople.validPhone(p)) { phone.error="Enter a valid phone number";phone.requestFocus();return@setOnClickListener }
                 val person=SupportPerson(existing?.id ?: UUID.randomUUID().toString(),n,relation.text.toString(),p,
                     selected.filterValues { it.isChecked }.keys,strengths.text.toString(),boundaries.text.toString(),availability.text.toString())
-                if(persist { SupportPeople.write(it,person) }) { dialog.dismiss();supportSituation=null;render() }
+                if(persist { copy -> SupportPeople.write(copy,person);if(person.phone.isBlank()) Accountability.clearForPerson(copy,person.id) }) { refreshSupportReminders();dialog.dismiss();supportSituation=null;render() }
             }
         }
         dialog.show()
