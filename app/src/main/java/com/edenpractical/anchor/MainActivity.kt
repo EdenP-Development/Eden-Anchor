@@ -242,7 +242,7 @@ class MainActivity : Activity() {
         val day=LocalDate.now()
         val now=ZonedDateTime.now()
         section("Today",day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)))
-        content.addView(button("Reach out",false) { quickReachOut() })
+        supportShortcuts()
         val tasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
         fun status(t:DailyTask)=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
         val recorded=tasks.count { status(it)!="UNCONFIRMED" }
@@ -983,7 +983,7 @@ class MainActivity : Activity() {
         }
         val previous=if(task!=null && day!=null) CheckInRecords.forOccurrence(data,task.key(day)) else null
         section("Check-in",if(task==null) "Take a moment. How's today going?" else task.title+" • "+localTime(task.hour,task.minute))
-        content.addView(button("Reach out",false) { quickReachOut() })
+        supportShortcuts()
         val panel=card()
         panel.addView(text("How are you feeling right now?",20f,ink,true))
         var mood:Int?=previous?.optInt("mood")?.takeIf { it in 1..5 }
@@ -1077,6 +1077,7 @@ class MainActivity : Activity() {
         support.addView(text("Reach out",20f,ink,true))
         support.addView(text("You don't have to figure everything out alone. Who would be helpful right now?",15f,muted))
         support.addView(button("Reach out") { quickReachOut() })
+        support.addView(button("Take a moment",false) { chooseGrounding() })
         support.addView(button("Who I can reach out to",false) { supportSituation=null;openTab("Support people") })
         support.addView(text(if(people.isEmpty()) "No one added yet" else "${people.size} people in your circle",14f,muted))
         fields.forEachIndexed { i,(key,label) ->
@@ -1264,6 +1265,38 @@ class MainActivity : Activity() {
             }
         }
         dialog.show()
+    }
+    private fun supportShortcuts() {
+        val row=flexibleRow()
+        row.addView(button("Reach out",false) { quickReachOut() },flexibleSlot())
+        row.addView(button("Take a moment",false) { chooseGrounding() },flexibleSlot(true,true))
+        content.addView(row)
+    }
+    private fun chooseGrounding() {
+        val cards=GroundingCard.entries
+        val heading=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(24),dp(18),dp(24),dp(8))
+            addView(text("Take a moment",22f,ink,true))
+            addView(text("Try one if it feels right. Stop if it makes you feel worse.",16f,muted))
+        }
+        AlertDialog.Builder(this).setCustomTitle(heading)
+            .setItems(cards.map { it.label }.toTypedArray()) { _,i -> showGrounding(cards[i],0) }
+            .setNeutralButton("Reach out") { _,_ -> quickReachOut() }
+            .setNegativeButton("Not now",null).show()
+    }
+    private fun showGrounding(card:GroundingCard,index:Int) {
+        val step=card.steps.getOrNull(index)?:return
+        val last=index==card.steps.lastIndex
+        val builder=AlertDialog.Builder(this).setTitle(step.title)
+            .setMessage(step.prompt + "\n\nSkip anything. Stop whenever you want.")
+            .setNegativeButton("Stop",null)
+            .setPositiveButton(if(last) "Done" else "Next") { _,_ ->
+                if(!last) showGrounding(card,index+1)
+            }
+        builder.setNeutralButton(if(index==0) "Other choices" else "Back") { _,_ ->
+            if(index==0) chooseGrounding() else showGrounding(card,index-1)
+        }.show()
     }
     private fun quickReachOut() {
         AlertDialog.Builder(this).setTitle("Hey, feel like talking to someone?")
