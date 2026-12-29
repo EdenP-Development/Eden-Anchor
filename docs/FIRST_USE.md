@@ -1,0 +1,12 @@
+# First personal-use priority — EA-02A
+Owner requested accelerated rollout. Prioritize a practical daily schedule with editable daily times, routine and medication-specific responses, reminders, quick check-ins, private history, and manually entered support plan. Use care-team discharge instructions as the authoritative medication and safety plan, not the app. Do not rely solely on this unverified prototype. No personal health details in public repository.
+
+Initial implementation uses native Android Views and Kotlin with pinned Hub starter toolchain as a deliberate simplification; Compose deferred. No backend or expenses; optional partner sharing, NFC, photo, widget, focus and detailed insights come after functioning initial schedule. Current QA source only: no personal data entry or persistent APK distribution until exact build, protection and alarm behavior reviewed, signer/independent recovery verified, and consent established. Exact alarms require permission; inexact fallback may delay. No follow-up escalation, remote notifications, journaling reminders beyond ordinary daily task, backup/export, editing old occurrence or automatic crisis detection yet. No automatic medication advice. Test with synthetic data only.
+
+## Quick start (EA-03B source; verification pending)
+1. Read Help or tap Go to my schedule. On Today, add daily routine or medication reminder using your agreed care instructions. Choose a routine example only if it fits your needs; edit the default time.
+2. Allow notifications and precise alarms if desired, and test with a harmless routine. Turn on optional 15/30-minute follow-up prompts per task. They remind you to review your status, not to take an extra dose.
+3. Record or correct a response, including uncertainty. Use Check-in for brief feelings/notes and History to review your records.
+4. Save a personal support plan and optional contact number in Plan. Ask for a check-in opens a message draft; sending remains your decision.
+5. Add the generic Eden Anchor shortcut widget via your launcher Widgets menu. It opens Today, Check-in or Plan without displaying medication/journal information. Launcher layout varies.
+6. Help is always accessible. The app does not guarantee alarms, monitor emergencies, or send automatic alerts; continue to use written discharge/care instructions and independent reminders until tested on your phone. Backend, persistent signer, real-use storage recovery and physical notification reliability remain outstanding.

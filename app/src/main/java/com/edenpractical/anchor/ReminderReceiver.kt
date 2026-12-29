@@ -1,0 +1,96 @@
+package com.edenpractical.anchor
+
+import android.Manifest
+import android.app.*
+import android.content.*
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import java.time.*
+
+object Reminders {
+    private const val ACTION = "com.edenpractical.anchor.REMINDER"
+    const val TEST_ACTION = "com.edenpractical.anchor.TEST_REMINDER"
+    const val TEST_TAG = "anchor-reminder-test"
+    const val CHANNEL = "routine_reminders"
+    fun channel(context: Context) {
+        context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL, "Routine reminders", NotificationManager.IMPORTANCE_HIGH))
+    }
+    fun exactAvailable(context: Context): Boolean = Build.VERSION.SDK_INT < 31 ||
+        context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+    private fun pending(context: Context, task: DailyTask, day: LocalDate? = null, scheduledMillis: Long = 0L): PendingIntent {
+        val intent = Intent(context, ReminderReceiver::class.java).setAction(ACTION)
+            .setData(Uri.Builder().scheme("anchor").authority("reminder").appendPath(task.id).build())
+            .putExtra("day", day?.toString()).putExtra("scheduledMillis", scheduledMillis)
+        return PendingIntent.getBroadcast(context,0,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+    fun cancel(context: Context, task: DailyTask) {
+        context.getSystemService(AlarmManager::class.java).cancel(pending(context,task))
+    }
+    fun schedule(context: Context, task: DailyTask, now: ZonedDateTime = ZonedDateTime.now()) {
+        val records = PrivateStore(context).read().optJSONObject("responses")
+        val due = task.nextReminder(now) { day -> records?.has(task.key(day)) == true }
+        if (due == null) { cancel(context,task); return }
+        val p = pending(context, task, due.toLocalDate(), due.toInstant().toEpochMilli())
+        val manager = context.getSystemService(AlarmManager::class.java)
+        val millis = due.toInstant().toEpochMilli()
+        try {
+            if (exactAvailable(context)) manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,millis,p)
+            else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,millis,p)
+        } catch (_: SecurityException) { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,millis,p) }
+    }
+    fun rebuild(context: Context) { PrivateStore.tasks(PrivateStore(context).read()).forEach { schedule(context,it) } }
+    fun notificationsAvailable(context: Context): Boolean {
+        channel(context)
+        val manager=context.getSystemService(NotificationManager::class.java)
+        return manager.areNotificationsEnabled() &&
+            manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE &&
+            (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+    }
+    fun scheduleTest(context: Context): Boolean {
+        if (!notificationsAvailable(context)) return false
+        val intent=Intent(context,ReminderReceiver::class.java).setAction(TEST_ACTION)
+        val pending=PendingIntent.getBroadcast(context,109,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val alarms=context.getSystemService(AlarmManager::class.java)
+        val due=System.currentTimeMillis()+15_000
+        if(exactAvailable(context)) {
+            try { alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pending) }
+            catch (_: SecurityException) { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pending) }
+        } else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pending)
+        return true
+    }
+    private fun show(context: Context, tag: String, message: String) {
+        if(!notificationsAvailable(context)) return
+        val open=PendingIntent.getActivity(context,0,Intent(context,MainActivity::class.java).putExtra("anchor_tab","Today"),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification=Notification.Builder(context,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Eden Anchor").setContentText(message)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build()
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        context.getSystemService(NotificationManager::class.java).notify(tag,1,notification)
+    }
+    fun receive(context: Context, intent: Intent) {
+        if(intent.action == TEST_ACTION) {
+            show(context,TEST_TAG,"This is your reminder test. No routine or medication record was changed.")
+            return
+        }
+        if (intent.action != ACTION) { rebuild(context); return }
+        val data = PrivateStore(context).read()
+        val task = PrivateStore.tasks(data).find { it.id == intent.data?.lastPathSegment } ?: return
+        val now = ZonedDateTime.now()
+        val day = intent.getStringExtra("day")?.let { LocalDate.parse(it) } ?: return
+        val millis = intent.getLongExtra("scheduledMillis",0L)
+        val isValid = task.reminderSlots(day, now.zone).any { it.toInstant().toEpochMilli() == millis }
+        if (!isValid || now.toInstant().toEpochMilli() < millis) return
+        schedule(context,task,now)
+        if (day != now.toLocalDate() || data.optJSONObject("responses")?.has(task.key(day)) == true) return
+        if (now.toInstant().toEpochMilli() - millis > 60 * 60 * 1000L) return
+        show(context,task.id,"A scheduled check-in is unconfirmed. Open your routine to review.")
+    }
+}
+class ReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        try { Reminders.receive(context,intent) } catch (_: Exception) { /* No sensitive logging; status is rechecked on open. */ }
+    }
+}
