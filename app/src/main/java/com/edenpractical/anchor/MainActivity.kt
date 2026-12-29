@@ -32,7 +32,10 @@ class MainActivity : Activity() {
     private val accent = Color.rgb(38,100,86)
     private val muted = Color.rgb(82,103,96)
     private val paper = Color.rgb(255,255,255)
-    private val canvas = Color.rgb(241,246,243)
+    private val canvas = Color.rgb(246,248,245)
+    private val soft = Color.rgb(225,239,232)
+    private val warningInk = Color.rgb(111,66,18)
+    private val warningFill = Color.rgb(255,242,219)
     private var ready = false
     private var lastExact: Boolean? = null
     private var showRecorded = false
@@ -123,7 +126,7 @@ class MainActivity : Activity() {
     private fun card(parent: LinearLayout = content, fill: Int = paper): LinearLayout {
         val view=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL; background=surface(fill,18)
-            setPadding(dp(14),dp(12),dp(14),dp(12))
+            setPadding(dp(14),dp(10),dp(14),dp(10))
         }
         parent.addView(view,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
         return view
@@ -161,7 +164,7 @@ class MainActivity : Activity() {
         }
         val heading=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(16),dp(3),dp(12),dp(3)) }
         val brandGroup=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-        brandGroup.addView(text("Eden Anchor",21f,ink,true))
+        brandGroup.addView(text("Eden Anchor",19f,ink,true))
         if(packageName.endsWith(".qa")) brandGroup.addView(text("QA • test data only",11f,muted))
         heading.addView(brandGroup,LinearLayout.LayoutParams(0,-2,1f))
         val help=button("Help",false) { openTab("Help") }.apply { background=surface(Color.TRANSPARENT,12); textSize=14f }
@@ -171,13 +174,17 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { isFillViewport=true; addView(content) }
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val nav = LinearLayout(this).apply {
-            setPadding(dp(8),dp(5),dp(8),dp(5)); setBackgroundColor(paper)
+            setPadding(dp(8),dp(4),dp(8),dp(4)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
             val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab=="Support people" && label=="Plan") || (tab=="Focus" && label=="Today")
             val item=button(label,selected) { openTab(label) }.apply {
-                textSize=13f; setPadding(dp(2),dp(8),dp(2),dp(8))
-                background=RippleDrawable(ColorStateList.valueOf(Color.argb(42,38,100,86)),surface(if(selected) accent else paper,12),null)
+                textSize=12f; minHeight=dp(56); setPadding(dp(2),dp(4),dp(2),dp(4))
+                val icon=AnchorIcon(label,if(selected) accent else muted,dp(23)); icon.setBounds(0,0,dp(23),dp(23))
+                setCompoundDrawables(null,icon,null,null);compoundDrawablePadding=dp(3)
+                setTextColor(if(selected) accent else muted)
+                if(selected) setTypeface(typeface,Typeface.BOLD)
+                background=RippleDrawable(ColorStateList.valueOf(Color.argb(42,38,100,86)),surface(if(selected) soft else paper,14),null)
                 isSelected=selected
                 contentDescription=if(selected) "$label, selected" else label
             }
@@ -189,48 +196,42 @@ class MainActivity : Activity() {
     private fun today() {
         val day=LocalDate.now()
         val now=ZonedDateTime.now()
-        section("Today",day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
+        section("Today",day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)))
         val tasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
         fun status(t:DailyTask)=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
-        val completed=tasks.count { status(it) in listOf("COMPLETE","TAKEN") }
         val recorded=tasks.count { status(it)!="UNCONFIRMED" }
-        val progress=card(fill=Color.rgb(223,239,231))
-        val summary=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
-        val stats=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-        stats.addView(text("Your progress",14f,accent,true))
-        stats.addView(text(if(tasks.isEmpty()) "One step at a time" else "$completed of ${tasks.size} completed",22f,ink,true))
-        summary.addView(stats,LinearLayout.LayoutParams(0,-2,1f))
-        val quick=button("Quick check-in",false) { openTab("Check-in") }.apply { textSize=13f; background=surface(paper,12) }
-        summary.addView(quick,LinearLayout.LayoutParams(-2,-2))
-        progress.addView(summary)
+        val dueCount=tasks.count { status(it)=="UNCONFIRMED" && !it.occurrence(day,now.zone).isAfter(now) }
         if(tasks.isNotEmpty()) {
+            val progress=card(fill=soft)
+            val summary=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+            summary.addView(text("$recorded of ${tasks.size} recorded",18f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
+            summary.addView(text(if(dueCount>0) "$dueCount to review" else "No tasks due",13f,accent,true))
+            progress.addView(summary)
             progress.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {
-                max=tasks.size; this.progress=completed; progressTintList=ColorStateList.valueOf(accent)
-                layoutParams=LinearLayout.LayoutParams(-1,dp(8)).apply { topMargin=dp(6);bottomMargin=dp(3) }
+                max=tasks.size; this.progress=recorded; progressTintList=ColorStateList.valueOf(accent)
+                layoutParams=LinearLayout.LayoutParams(-1,dp(7)).apply { topMargin=dp(5);bottomMargin=dp(2) }
             })
-            progress.addView(text("$recorded recorded • ${tasks.size-recorded} unconfirmed",13f,muted))
         }
-        if(data.optBoolean("showConsistency",true)) {
-            val streak=consistencySummary(false)
-            val label=if(streak.current==0) "Start a fresh streak" else "${streak.current} day recording streak"
-            progress.addView(button(label,false) { openTab("Consistency") }.apply { textSize=14f })
+        val allowed=Reminders.notificationsAvailable(this)
+        val exact=Reminders.exactAvailable(this)
+        if(!allowed || !exact) {
+            val warning=card(fill=warningFill)
+            val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+            row.addView(text(if(!allowed) "Notifications off" else "Alerts may be delayed",14f,warningInk,true),LinearLayout.LayoutParams(0,-2,1f))
+            row.addView(button("Reminder settings",false) { openTab("Reminders") }.apply {
+                textSize=12f;setTextColor(warningInk);background=surface(paper,12)
+            },LinearLayout.LayoutParams(-2,-2))
+            warning.addView(row)
         }
         val focusDue=FocusMode.due(data,now).size
         val focusLabel=when { !FocusMode.enabled(data) -> "Focus mode"; FocusMode.paused(data,now) -> "Focus paused"; focusDue>0 -> "Focus • $focusDue to review"; else -> "Focus active" }
-        progress.addView(button(focusLabel,false) { openTab("Focus") }.apply { textSize=14f })
-        val allowed=Reminders.notificationsAvailable(this)
-        val exact=Reminders.exactAvailable(this)
-        fun reminderRow() {
-            val panel=card()
-            val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
-            val labels=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-            labels.addView(text(if(allowed && exact) "Reminders enabled" else "Reminders need attention",15f,ink,true))
-            labels.addView(text(if(!allowed) "Notifications are off." else if(!exact) "Alerts may be delayed." else "Test on this phone.",13f,muted))
-            row.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
-            row.addView(button("Reminder settings",false) { openTab("Reminders") }.apply { textSize=13f },LinearLayout.LayoutParams(-2,-2))
-            panel.addView(row)
+        fun shortcuts() {
+            val row=LinearLayout(this)
+            row.addView(button("Quick check-in",false) { openTab("Check-in") },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd=dp(4) })
+            row.addView(button(focusLabel,false) { openTab("Focus") },LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(4) })
+            content.addView(row,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(2);bottomMargin=dp(10) })
         }
-        if(!allowed || !exact) reminderRow()
+        if(tasks.isNotEmpty()) shortcuts()
         val pending=tasks.filter { status(it)=="UNCONFIRMED" }
         val recordedTasks=tasks.filter { status(it)!="UNCONFIRMED" }
         val next=pending.firstOrNull()
@@ -240,21 +241,22 @@ class MainActivity : Activity() {
         content.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
         if(tasks.isEmpty()) {
             val empty=card()
-            empty.addView(text("Make today easier",20f,ink,true))
-            empty.addView(text("Start with one medication reminder, a self-care task, or a check-in time.",15f,muted))
+            empty.addView(text("Start with one task",20f,ink,true))
+            empty.addView(text("Add a medication reminder, self-care task, or a mood check-in.",15f,muted))
             empty.addView(button("+ Add your first task") { addTask() })
             empty.addView(button("Choose an example",false) { examples() })
         }
         fun taskCard(t:DailyTask,highlight:Boolean=false) {
             val state=status(t); val due=t.occurrence(day,now.zone)
-            val tile=card(fill=if(highlight) Color.rgb(234,244,239) else paper)
-            if(highlight) tile.addView(text(if(due.isAfter(now)) "Next up" else "Needs review",13f,accent,true))
+            val tile=card(fill=paper)
+            if(highlight) tile.background=surface(paper,18,accent)
+            if(highlight) tile.addView(text(if(due.isAfter(now)) "Next up" else "Needs review",13f,if(due.isAfter(now)) accent else warningInk,true))
             val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
             val labels=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
             labels.addView(text(localTime(t.hour,t.minute)+" • "+kindLabel(t.kind),14f,muted))
-            labels.addView(text(t.title,20f,ink,true))
+            labels.addView(text(t.title,18f,ink,true))
             row.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
-            row.addView(button("Manage",false) { manageTask(t) },LinearLayout.LayoutParams(-2,-2))
+            row.addView(button("Manage",false) { manageTask(t) }.apply { textSize=13f; background=surface(canvas,12) },LinearLayout.LayoutParams(-2,-2))
             tile.addView(row)
             val display=if(state=="UNCONFIRMED") { if(due.isAfter(now)) "Upcoming" else "Due • unconfirmed" } else statusLabel(state)
             if(!highlight || state!="UNCONFIRMED") tile.addView(text(display,15f,if(state in listOf("COMPLETE","TAKEN")) accent else muted,true))
@@ -289,7 +291,13 @@ class MainActivity : Activity() {
             })
             if(showRecorded) recordedTasks.forEach { taskCard(it) }
         }
-        if(allowed && exact) reminderRow()
+        if(tasks.isEmpty()) shortcuts()
+        if(data.optBoolean("showConsistency",true)) {
+            val streak=consistencySummary(false)
+            val label=if(streak.current==0) "Start a fresh streak" else "${streak.current} day recording streak"
+            content.addView(button(label,false) { openTab("Consistency") })
+        }
+        if(allowed && exact) content.addView(button("Reminder settings",false) { openTab("Reminders") })
     }
     private fun focus() {
         val now=ZonedDateTime.now()
@@ -712,12 +720,16 @@ class MainActivity : Activity() {
                 item.setTextColor(if(selected) Color.WHITE else ink)
                 item.background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,38,100,86)),surface(if(selected) accent else Color.rgb(229,240,234),12),null)
                 item.contentDescription=if(selected) "${moods[i]}, selected" else moods[i]
+                val icon=AnchorIcon("mood",if(selected) Color.WHITE else accent,dp(28),i+1);icon.setBounds(0,0,dp(28),dp(28));item.setCompoundDrawables(null,icon,null,null)
             }
         }
         listOf(0..2,3..4).forEach { indices ->
             val row=LinearLayout(this)
             indices.forEach { i ->
-                val item=button(moods[i],false) { chooseMood(i) }.apply { setTextColor(ink); textSize=15f; minHeight=dp(52) }
+                val item=button(moods[i],false) { chooseMood(i) }.apply {
+                    setTextColor(ink);textSize=14f;minHeight=dp(76);compoundDrawablePadding=dp(4)
+                    val icon=AnchorIcon("mood",accent,dp(28),i+1);icon.setBounds(0,0,dp(28),dp(28));setCompoundDrawables(null,icon,null,null)
+                }
                 moodButtons.add(item)
                 row.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd=dp(3); marginStart=dp(3); bottomMargin=dp(6) })
             }
@@ -994,8 +1006,10 @@ class MainActivity : Activity() {
     }
     private fun history() {
         section("History","Your private record, newest first.")
-        content.addView(button("Mood over time",false) { openTab("Mood history") })
-        content.addView(button("My consistency",false) { openTab("Consistency") })
+        val insights=LinearLayout(this)
+        insights.addView(button("Mood over time",false) { openTab("Mood history") },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd=dp(4) })
+        insights.addView(button("My consistency",false) { openTab("Consistency") },LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(4) })
+        content.addView(insights,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
         val log=data.optJSONArray("responseLog")?:JSONArray()
         val checks=data.optJSONArray("checkIns")?:JSONArray()
         val all=mutableListOf<Pair<Boolean,JSONObject>>()

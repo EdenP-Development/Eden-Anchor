@@ -1,0 +1,52 @@
+package com.edenpractical.anchor
+
+import android.graphics.*
+import android.graphics.drawable.Drawable
+
+/** Small, consistent line icons; labels remain visible and accessible. */
+class AnchorIcon(private val kind:String, color:Int, private val size:Int, private val mood:Int=3):Drawable() {
+    private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color=color;style=Paint.Style.STROKE;strokeWidth=1.8f
+        strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND
+    }
+    override fun getIntrinsicWidth()=size
+    override fun getIntrinsicHeight()=size
+    override fun setAlpha(alpha:Int){paint.alpha=alpha;invalidateSelf()}
+    override fun setColorFilter(filter:ColorFilter?){paint.colorFilter=filter;invalidateSelf()}
+    @Suppress("DEPRECATION")
+    override fun getOpacity()=PixelFormat.TRANSLUCENT
+    override fun draw(canvas:Canvas) {
+        canvas.save()
+        canvas.translate(bounds.left.toFloat(),bounds.top.toFloat())
+        canvas.scale(bounds.width()/24f,bounds.height()/24f)
+        fun path(vararg points:Float) {
+            val p=Path();p.moveTo(points[0],points[1])
+            var index=2
+            while(index<points.size){p.lineTo(points[index],points[index+1]);index+=2}
+            canvas.drawPath(p,paint)
+        }
+        when(kind) {
+            "Today" -> {
+                path(3f,10f,12f,3f,21f,10f);path(5f,9f,5f,21f,19f,21f,19f,9f)
+                path(10f,21f,10f,15f,14f,15f,14f,21f)
+            }
+            "History" -> {
+                canvas.drawRoundRect(4f,3f,20f,21f,3f,3f,paint)
+                path(8f,8f,16f,8f);path(8f,12f,16f,12f);path(8f,16f,13f,16f)
+            }
+            "Plan" -> {
+                val p=Path();p.moveTo(12f,21f);p.cubicTo(9f,18f,3f,14f,3f,8f)
+                p.cubicTo(3f,3f,9f,2f,12f,7f);p.cubicTo(15f,2f,21f,3f,21f,8f)
+                p.cubicTo(21f,14f,15f,18f,12f,21f);canvas.drawPath(p,paint)
+            }
+            else -> {
+                canvas.drawCircle(12f,12f,9f,paint)
+                canvas.drawPoint(9f,9f,paint);canvas.drawPoint(15f,9f,paint)
+                val p=Path();p.moveTo(8f,15f)
+                p.quadTo(12f,15f+(mood-3)*2f,16f,15f)
+                canvas.drawPath(p,paint)
+            }
+        }
+        canvas.restore()
+    }
+}
