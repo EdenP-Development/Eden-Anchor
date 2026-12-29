@@ -105,11 +105,7 @@ object Reminders {
         if (now.toInstant().toEpochMilli() - millis > 60 * 60 * 1000L) return
         val support=Accountability.slot(data,task,day,now.zone)?.toInstant()?.toEpochMilli()==millis
         val focus=!support && FocusMode.due(data,now).any { it.id==task.id }
-        show(context,task.id,when {
-            support -> "You don't have to handle everything alone. Time to reach out if you need to."
-            focus -> "Before you get distracted, let's take a moment for what you planned."
-            else -> "Hey, time to check in. Let's see how things are going."
-        },focus)
+        show(context,task.id,PersonalAnchors.reminder(PersonalAnchors.tone(data),support,focus),focus)
     }
 }
 class ReminderReceiver : BroadcastReceiver() {
