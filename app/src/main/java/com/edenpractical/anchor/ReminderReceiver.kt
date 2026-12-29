@@ -60,9 +60,9 @@ object Reminders {
         } else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,due,pending)
         return true
     }
-    private fun show(context: Context, tag: String, message: String) {
+    private fun show(context: Context, tag: String, message: String, focus:Boolean=false) {
         if(!notificationsAvailable(context)) return
-        val open=PendingIntent.getActivity(context,0,Intent(context,MainActivity::class.java).putExtra("anchor_tab","Today"),
+        val open=PendingIntent.getActivity(context,if(focus) 1 else 0,Intent(context,MainActivity::class.java).putExtra("anchor_tab",if(focus) "Focus" else "Today"),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification=Notification.Builder(context,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Eden Anchor").setContentText(message)
@@ -88,7 +88,12 @@ object Reminders {
         if (day != now.toLocalDate() || data.optJSONObject("responses")?.has(task.key(day)) == true) return
         if (now.toInstant().toEpochMilli() - millis > 60 * 60 * 1000L) return
         val support=Accountability.slot(data,task,day,now.zone)?.toInstant()?.toEpochMilli()==millis
-        show(context,task.id,if(support) "A planned support check-in is due. Open Anchor to review." else "A scheduled check-in is unconfirmed. Open your routine to review.")
+        val focus=!support && FocusMode.due(data,now).any { it.id==task.id }
+        show(context,task.id,when {
+            support -> "A planned support check-in is due. Open Anchor to review."
+            focus -> "A task in your focus plan is due. Take a moment to review."
+            else -> "A scheduled check-in is unconfirmed. Open your routine to review."
+        },focus)
     }
 }
 class ReminderReceiver : BroadcastReceiver() {
