@@ -919,16 +919,28 @@ class MainActivity : Activity() {
             }
             panel.addView(text(if(value.isEmpty()) emptyHint else value,15f,if(value.isEmpty()) muted else ink))
             if(i>=2) panel.addView(text("Kept from your earlier plan. You can add this person to your support profiles.",14f,muted))
-            if(i==3 && SupportPeople.validPhone(value) && value.isNotBlank()) panel.addView(button("Open message draft",false) { draftSupportMessage(value) })
+            if(i==3) supportContactButtons(panel,value)
         }
         content.addView(text("Anchor does not monitor emergencies. Keep your care plan and urgent contacts accessible outside the app.",14f,muted))
     }
     private fun draftSupportMessage(number:String) {
-        val message=Intent(Intent.ACTION_SENDTO,android.net.Uri.fromParts("smsto",number,null))
-            .putExtra("sms_body","Could you check in with me when you have a moment?")
+        val message=SupportContactActions.message(number) ?: return
         try { startActivity(message) } catch (_:android.content.ActivityNotFoundException) {
             Toast.makeText(this,"No text messaging app available.",Toast.LENGTH_LONG).show()
         }
+    }
+    private fun openSupportDialer(number:String) {
+        val dial=SupportContactActions.dial(number) ?: return
+        try { startActivity(dial) } catch (_:android.content.ActivityNotFoundException) {
+            Toast.makeText(this,"No phone dialer available.",Toast.LENGTH_LONG).show()
+        }
+    }
+    private fun supportContactButtons(panel:LinearLayout,number:String) {
+        if(!SupportContactActions.available(number)) return
+        val actions=flexibleRow()
+        actions.addView(button("Open phone dialer",false) { openSupportDialer(number) },flexibleSlot())
+        actions.addView(button("Open message draft",false) { draftSupportMessage(number) },flexibleSlot(true,true))
+        panel.addView(actions)
     }
     private fun supportPeople() {
         section("Support people","Choose people based on what you need and what works for you.")
@@ -970,11 +982,11 @@ class MainActivity : Activity() {
             detail("Strengths / what helps",person.strengths)
             detail("Boundaries / when to choose someone else",person.boundaries)
             detail("Availability / preferences",person.availability)
-            if(person.phone.isNotBlank()) panel.addView(button("Open message draft") { draftSupportMessage(person.phone) })
+            supportContactButtons(panel,person.phone)
             panel.addView(button("Edit profile",false) { supportPersonEditor(person) })
         }
         content.addView(button("Back to my plan",false) { openTab("Plan") })
-        content.addView(text("Your notes are private. Messages only open as a draft; nothing is sent automatically.",14f,muted))
+        content.addView(text("Your notes are private. Calls open the phone dialer and texts open a draft. You decide whether to call or send.",14f,muted))
         content.addView(text("Anchor does not monitor emergencies. Keep urgent contacts and your care plan available outside the app.",14f,muted))
     }
     private fun supportPersonEditor(existing:SupportPerson?) {
