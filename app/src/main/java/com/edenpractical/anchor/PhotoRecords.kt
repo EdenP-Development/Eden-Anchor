@@ -47,12 +47,13 @@ object PhotoRecords {
         return id
     }
     fun exists(data:JSONObject,id:String):Boolean=id.isNotBlank() && data.optJSONObject("photos")?.has(id)==true
-    fun read(data:JSONObject,id:String):Bitmap? {
+    fun readBytes(data:JSONObject,id:String):ByteArray? {
         val encoded=data.optJSONObject("photos")?.optString(id)?.takeIf { it.isNotEmpty() && it.length<=((MAX_BYTES+2)/3)*4 } ?: return null
         return runCatching {
             val bytes=Base64.decode(encoded,Base64.NO_WRAP)
-            if(!valid(bytes))null else BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+            if(!valid(bytes))null else bytes
         }.getOrNull()
     }
+    fun read(data:JSONObject,id:String):Bitmap? = readBytes(data,id)?.let { BitmapFactory.decodeByteArray(it,0,it.size) }
     fun remove(data:JSONObject,id:String) { data.optJSONObject("photos")?.remove(id) }
 }
