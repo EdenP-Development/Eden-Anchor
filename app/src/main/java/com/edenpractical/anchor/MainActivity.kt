@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     private var notebookFilter:NotebookKind?=null
     private var paperFilter=false
     private var resourceFavorites=false
+    private var showUpdateDetails=false
     private val notebookTabs = listOf("Today","Check-in","History","Plan")
     private var settingsReturn = "Today"
     private var remindersReturn = "Today"
@@ -648,7 +649,7 @@ class MainActivity : Activity() {
         menu.addView(button("Personal preferences",false) { openTab("Personal preferences") })
         menu.addView(button("Phone time & balance",false) { openTab("Balance settings") })
         menu.addView(button("Help & setup",false) { openTab("Help") })
-        menu.addView(button("About & updates",false) { openTab("About") })
+        menu.addView(button("Updates",false) { showUpdateDetails=false;openTab("About") })
         content.addView(button("Back to my notebook",false) { openTab(settingsReturn) })
     }
     private fun balanceSettings() {
@@ -820,21 +821,28 @@ class MainActivity : Activity() {
         content.addView(text("Your records are private on this device. Anchor does not monitor emergencies or replace your care plan. Keep urgent contacts and backup reminders available.",14f,muted))
     }
     private fun aboutUpdates() {
-        section("About & updates","Make sure you're using the right version of Eden Anchor.")
+        section("Updates")
         val info=InstalledAnchor.read(this)
-        val version=card(fill=soft)
-        version.addView(text(info.displayVersion,22f,ink,true))
-        version.addView(text(info.channel,15f,accent,true))
-        if(info.disposable) {
-            version.addView(text("This is a test build. Use sample information only. Test builds may not install over one another.",15f,muted))
-        } else {
-            version.addView(text("This build is intended for the internal channel. An approved public update is not available yet.",15f,muted))
+        val status=card(fill=soft)
+        status.addView(text("Updates aren't connected yet",22f,ink,true))
+        status.addView(text("When they're ready, you'll see a little note here.",15f,muted))
+        if(info.disposable) status.addView(text("This is a test copy. Use sample information only.",15f,muted))
+        val keep=card()
+        keep.addView(text("Keep Eden Anchor installed",19f,ink,true))
+        keep.addView(text("If an update won't install, ask for help. Don't remove the app or clear your records.",15f,ink))
+        keep.addView(text("Until backup is ready, keep another copy of anything important.",14f,muted))
+        content.addView(button(if(showUpdateDetails) "Show less" else "Know more",false) {
+            showUpdateDetails=!showUpdateDetails;render()
+        })
+        if(showUpdateDetails) {
+            val details=card()
+            details.addView(text(info.displayVersion,18f,ink,true))
+            details.addView(text(info.channel,15f,accent))
+            if(info.disposable) details.addView(text("Test builds may not install over one another.",14f,muted))
+            else details.addView(text("This is the private Eden Anchor app. No public release is planned.",14f,muted))
+            details.addView(text("There is no official in-app update check yet.",14f,muted))
+            details.addView(text("A private portable backup and restore option isn't ready yet.",14f,muted))
         }
-        val update=card()
-        update.addView(text("When it's time to update",19f,ink,true))
-        update.addView(text("Keep your existing app installed. Only use a verified update for your current channel. If it won't install, stop and ask for help instead of uninstalling or clearing your records.",15f,ink))
-        update.addView(text("A private portable backup and restore option isn't ready yet. Don't rely on this build as your only copy of important information.",14f,muted))
-        update.addView(text("There is no official in-app update check yet.",14f,muted))
         content.addView(button("Back to settings",false) { openTab("Settings") })
     }
     private fun recordResponse(t:DailyTask,day:LocalDate,response:Response,nfcFingerprint:String?=null,photo:ByteArray?=null):Boolean {
