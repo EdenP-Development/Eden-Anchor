@@ -482,7 +482,11 @@ class MainActivity : Activity() {
         val log=data.optJSONArray("responseLog")?:JSONArray()
         val checks=data.optJSONArray("checkIns")?:JSONArray()
         val all=mutableListOf<Pair<Boolean,JSONObject>>()
-        for(i in 0 until log.length()) all.add(false to log.getJSONObject(i))
+        for(i in 0 until log.length()) {
+            val item=log.getJSONObject(i)
+            if(item.optString("status")=="COMPLETE" && item.optString("occurrence").isNotBlank() && CheckInRecords.forOccurrence(data,item.optString("occurrence"))!=null) continue
+            all.add(false to item)
+        }
         for(i in 0 until checks.length()) all.add(true to checks.getJSONObject(i))
         val feelings=listOf("Very low","Low","Okay","Good","Very good")
         if(all.isEmpty()) {
