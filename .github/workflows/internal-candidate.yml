@@ -1,22 +1,23 @@
-name: EA-INTERNAL-01 signed test candidate
+name: Eden Anchor signed internal update
 on:
-  workflow_dispatch:
-    inputs:
-      owner_recovery_verified:
-        description: Both independent encrypted signing-key backups recovered and verified; internal test artifact authorized
-        required: true
-        type: boolean
-        default: false
+  workflow_run:
+    workflows: [Anchor Android CI]
+    types: [completed]
+    branches: [main]
 permissions:
   contents: read
 jobs:
   build:
-    if: github.repository == 'EdenP-Development/Eden-Anchor' && github.ref == 'refs/heads/main' && inputs.owner_recovery_verified
+    if: github.repository == 'EdenP-Development/Eden-Anchor' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_sha == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    outputs:
+      version_code: ${{ steps.version.outputs.code }}
+      version_name: ${{ steps.version.outputs.name }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -25,12 +26,29 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
+          cache-disabled: true
+      - name: Derive monotonic delivery version
+        id: version
+        shell: bash
+        env:
+          VERIFIED_SOURCE: ${{ github.event.workflow_run.head_sha }}
+          VERIFIED_CI_NUMBER: ${{ github.event.workflow_run.run_number }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$VERIFIED_SOURCE"
+          [[ "$VERIFIED_CI_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          code=$((100000 + VERIFIED_CI_NUMBER))
+          test "$code" -le 2100000000
+          printf 'code=%s\nname=0.1.%s\n' "$code" "$VERIFIED_CI_NUMBER" >> "$GITHUB_OUTPUT"
       - name: Build unsigned reviewed source
+        env:
+          APK_CODE: ${{ steps.version.outputs.code }}
+          APK_NAME: ${{ steps.version.outputs.name }}
         run: |
           set -euo pipefail
           sdk=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)
           "$sdk" 'platforms;android-36' 'build-tools;35.0.0'
-          gradle --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
+          gradle --no-daemon :app:lintRelease :app:assembleRelease -PanchorVersionCode="$APK_CODE" -PanchorVersionName="$APK_NAME"
           test -f app/build/outputs/apk/release/app-release-unsigned.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -40,7 +58,7 @@ jobs:
           if-no-files-found: error
   sign:
     needs: build
-    if: github.repository == 'EdenP-Development/Eden-Anchor' && github.ref == 'refs/heads/main' && inputs.owner_recovery_verified
+    if: github.repository == 'EdenP-Development/Eden-Anchor' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_sha == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -58,9 +76,14 @@ jobs:
         env:
           SIGN_KEY: ${{ secrets.EDEN_ANCHOR_INTERNAL_KEYSTORE_BASE64 }}
           SIGN_PASSWORD: ${{ secrets.EDEN_ANCHOR_INTERNAL_KEYSTORE_PASSWORD }}
+          APK_CODE: ${{ needs.build.outputs.version_code }}
+          APK_NAME: ${{ needs.build.outputs.version_name }}
+          VERIFIED_SOURCE: ${{ github.event.workflow_run.head_sha }}
+          VERIFIED_CI_RUN: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
           umask 077
+          [[ "$APK_CODE" =~ ^[1-9][0-9]*$ ]] && [[ "$APK_NAME" =~ ^0\.1\.[1-9][0-9]*$ ]]
           test -n "$SIGN_KEY" && test -n "$SIGN_PASSWORD" || { echo 'Signing inputs missing'; exit 1; }
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
@@ -72,23 +95,23 @@ jobs:
           bt="$ANDROID_HOME/build-tools/35.0.0"
           mkdir -p output
           "$bt/zipalign" -p -f 4 input/app-release-unsigned.apk "$tmp/aligned.apk"
-          "$bt/apksigner" sign --ks "$tmp/key.p12" --ks-type PKCS12 --ks-key-alias eden-anchor-internal --ks-pass env:SIGN_PASSWORD --key-pass env:SIGN_PASSWORD --out output/Eden-Anchor-Internal-1.apk "$tmp/aligned.apk"
+          "$bt/apksigner" sign --ks "$tmp/key.p12" --ks-type PKCS12 --ks-key-alias eden-anchor-internal --ks-pass env:SIGN_PASSWORD --key-pass env:SIGN_PASSWORD --out "output/Eden-Anchor-$APK_CODE.apk" "$tmp/aligned.apk"
           unset SIGN_PASSWORD
-          apk=output/Eden-Anchor-Internal-1.apk
+          apk="output/Eden-Anchor-$APK_CODE.apk"
           "$bt/apksigner" verify --verbose --print-certs "$apk" > "$tmp/signature.txt"
           test "$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$tmp/signature.txt")" = "$expected"
           test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' "$tmp/signature.txt")" -eq 1
           "$bt/zipalign" -c -p 4 "$apk"
           "$bt/aapt" dump badging "$apk" > "$tmp/badging.txt"
-          grep -F "package: name='com.edenpractical.anchor' versionCode='1' versionName='0.1'" "$tmp/badging.txt"
+          grep -F "package: name='com.edenpractical.anchor' versionCode='$APK_CODE' versionName='$APK_NAME'" "$tmp/badging.txt"
           {
-            printf 'channel=internal\npackage=com.edenpractical.anchor\nversionCode=1\nversionName=0.1\ncertificate_sha256=%s\nsource=%s\nrun=%s\n' "$expected" "$GITHUB_SHA" "$GITHUB_RUN_ID"
+            printf 'channel=internal\npackage=com.edenpractical.anchor\nversionCode=%s\nversionName=%s\ncertificate_sha256=%s\nsource=%s\nverified_ci_run=%s\nrun=%s\n' "$APK_CODE" "$APK_NAME" "$expected" "$VERIFIED_SOURCE" "$VERIFIED_CI_RUN" "$GITHUB_RUN_ID"
             sha256sum "$apk"
           } > output/receipt.txt
           rm -f output/*.idsig
       - uses: actions/upload-artifact@v4
         with:
-          name: Eden-Anchor-Internal-1
+          name: Eden-Anchor-${{ needs.build.outputs.version_code }}
           path: output/
           retention-days: 7
           if-no-files-found: error

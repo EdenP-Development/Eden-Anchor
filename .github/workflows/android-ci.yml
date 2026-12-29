@@ -33,6 +33,12 @@ jobs:
       - run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:lintRelease :app:assembleRelease
       - name: Verify unsigned release candidate
         run: test -f app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Verify configurable permanent package version
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:assembleRelease -PanchorVersionCode=100123 -PanchorVersionName=0.1.123
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/release/app-release-unsigned.apk > /tmp/anchor-version.txt
+          grep -F "package: name='com.edenpractical.anchor' versionCode='100123' versionName='0.1.123'" /tmp/anchor-version.txt
       - name: Verify test execution
         run: |
           python - <<'PY'
