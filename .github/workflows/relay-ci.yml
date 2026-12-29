@@ -19,5 +19,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node --test relay/pilot.test.mjs
-      - run: node --check relay/worker.mjs
+      - run: node --test relay/pilot.test.mjs relay/circle-policy.test.mjs
+      - run: node --check relay/worker.mjs && node --check relay/circle-policy.mjs
