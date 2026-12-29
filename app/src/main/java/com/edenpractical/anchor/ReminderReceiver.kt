@@ -85,7 +85,7 @@ object Reminders {
             val receipt=ReminderTestReceipt.read(context)?:return
             if(!ReminderTestReceipt.isWaiting(context,id) || System.currentTimeMillis()<receipt.dueAt)return
             val state=try {
-                if(show(context,TEST_TAG,"This is your reminder test. No routine or medication record was changed."))
+                if(show(context,TEST_TAG,"Hey, this is the test reminder. Nothing in your routine or medication records has changed."))
                     ReminderTestReceipt.State.POST_REQUESTED else ReminderTestReceipt.State.BLOCKED
             } catch (_:Exception) { ReminderTestReceipt.State.ERROR }
             ReminderTestReceipt.finish(context,id,state)
@@ -106,9 +106,9 @@ object Reminders {
         val support=Accountability.slot(data,task,day,now.zone)?.toInstant()?.toEpochMilli()==millis
         val focus=!support && FocusMode.due(data,now).any { it.id==task.id }
         show(context,task.id,when {
-            support -> "A planned support check-in is due. Open Anchor to review."
-            focus -> "A task in your focus plan is due. Take a moment to review."
-            else -> "A scheduled check-in is unconfirmed. Open your routine to review."
+            support -> "You don't have to handle everything alone. Time to reach out if you need to."
+            focus -> "Before you get distracted, let's take a moment for what you planned."
+            else -> "Hey, time to check in. Let's see how things are going."
         },focus)
     }
 }

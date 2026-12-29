@@ -33,7 +33,7 @@ class LaunchTest {
                     target!!.performClick()
                 }
                 assertEquals(0,activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
-                assertTrue("Daily schedule remains the main destination",hasText(activity.window.decorView,"Daily schedule"))
+                assertTrue("My routine remains the main destination",hasText(activity.window.decorView,"My routine"))
                 assertNotNull("Quick check-in remains accessible",button(activity.window.decorView,"Quick check-in"))
                 tap("Reminder settings")
                 assertTrue(hasText(activity.window.decorView,"Test a reminder"))
@@ -55,7 +55,7 @@ class LaunchTest {
                 tap("Help")
                 assertTrue(hasText(activity.window.decorView,"Go to my schedule"))
                 tap("Today")
-                assertTrue(hasText(activity.window.decorView,"Daily schedule"))
+                assertTrue(hasText(activity.window.decorView,"My routine"))
             }
         } finally {instrumentation.runOnMainSync{activity.finish()}}
     }

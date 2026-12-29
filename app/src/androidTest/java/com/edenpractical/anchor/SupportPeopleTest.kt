@@ -91,8 +91,8 @@ class SupportPeopleTest {
                 instrumentation.waitForIdleSync()
                 instrumentation.runOnMainSync {
                     find(activity.window.decorView,"Who I can reach out to")!!.performClick()
-                    assertEquals(1,count(activity.window.decorView,"Open phone dialer"))
-                    assertEquals(1,count(activity.window.decorView,"Open message draft"))
+                    assertEquals(1,count(activity.window.decorView,"Call"))
+                    assertEquals(1,count(activity.window.decorView,"Write a text"))
                     assertEquals(2,SupportPeople.read(store.read()).size)
                 }
             } finally { instrumentation.runOnMainSync { activity.finish() } }
@@ -125,7 +125,7 @@ class SupportPeopleTest {
                     assertNotNull(find(root,"Avoid late-night calls"))
                     assertNotNull(find(root,"Example helper"))
                     assertNotNull(find(root,"All situations"))
-                    assertNull(find(root,"Open message draft"))
+                    assertNull(find(root,"Write a text"))
                 }
                 instrumentation.waitForIdleSync()
                 Thread.sleep(300)

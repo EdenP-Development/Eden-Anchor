@@ -34,7 +34,7 @@ class DashboardUsabilityTest {
                 i.runOnMainSync {
                     val root=activity.window.decorView
                     val add=find(root,"+ Add your first task")!!
-                    val streak=find(root,"Start a fresh streak")!!
+                    val streak=find(root,"See my progress")!!
                     val focus=find(root,"Focus mode")!!
                     val rect=Rect()
                     assertTrue("The main setup action must be visible without scrolling",add.getGlobalVisibleRect(rect))

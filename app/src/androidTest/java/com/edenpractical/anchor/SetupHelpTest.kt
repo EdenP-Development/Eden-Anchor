@@ -35,7 +35,7 @@ class SetupHelpTest {
                 i.runOnMainSync {
                     (find(activity.window.decorView,"Setup & help") as Button).performClick()
                     val root=activity.window.decorView
-                    assertNotNull(find(root,"No tasks yet"))
+                    assertNotNull(find(root,"Nothing planned yet"))
                     assertNotNull(find(root,"Add a task"))
                     assertNotNull(find(root,"Reminder settings"))
                     assertNotNull(find(root,"Open support plan"))

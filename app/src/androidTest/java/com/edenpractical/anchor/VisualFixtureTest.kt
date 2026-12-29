@@ -57,14 +57,14 @@ class VisualFixtureTest {
                     assertEquals(1,count(activity.window.decorView,"Lunch break"))
                     assertEquals(0,count(activity.window.decorView,"Drink water"))
                     assertNotNull(button(activity.window.decorView,"Quick check-in"))
-                    assertNotNull(button(activity.window.decorView,"Show recorded tasks (1)"))
+                    assertNotNull(button(activity.window.decorView,"See my answers (1)"))
                 }
                 Thread.sleep(300)
                 shell("screencap -p /data/local/tmp/anchor-populated-today.png")
                 instrumentation.runOnMainSync {
-                    button(activity.window.decorView,"Show recorded tasks (1)")!!.performClick()
+                    button(activity.window.decorView,"See my answers (1)")!!.performClick()
                     assertEquals(1,count(activity.window.decorView,"Drink water"))
-                    assertNotNull(button(activity.window.decorView,"Correct status"))
+                    assertNotNull(button(activity.window.decorView,"Change my answer"))
                     fun scroll(view:View):ScrollView? {
                         if(view is ScrollView) return view
                         if(view is ViewGroup) for(i in 0 until view.childCount) scroll(view.getChildAt(i))?.let { return it }

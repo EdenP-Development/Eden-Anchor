@@ -73,7 +73,7 @@ class ScheduledCheckInTest {
                     assertEquals("COMPLETE",saved.getJSONObject("responses").getJSONObject(key).getString("status"))
                     assertFalse(saved.getJSONObject("responses").has(med.key(LocalDate.now())))
                     assertEquals(3,CheckInRecords.forOccurrence(saved,key)!!.getInt("mood"))
-                    tap("Show recorded tasks (1)")
+                    tap("See my answers (1)")
                     tap("Update check-in")
                     assertTrue(find(activity.window.decorView,"Okay")!!.isSelected)
                     tap("Good")
