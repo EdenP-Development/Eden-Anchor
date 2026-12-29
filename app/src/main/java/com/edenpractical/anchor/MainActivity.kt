@@ -75,6 +75,7 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
+        runCatching { PhotoShare.cleanup(this) }
         if (ready) {
             try {
                 data = store.read()
@@ -479,7 +480,7 @@ class MainActivity : Activity() {
         content.addView(text("6. Optional NFC tags",20f))
         content.addView(text("For a routine or medication task, open Manage > NFC tag, pair a tag and use Scan NFC tag from Today. Scanning opens the response choices. You can always record manually; a tag does not prove completion."))
         content.addView(text("7. Optional photo attachments",20f))
-        content.addView(text("On a routine or medication task, tap Record status, then Add photo. Review the thumbnail, choose Use photo, then record your status. View or remove the photo in History. Nothing is sent automatically."))
+        content.addView(text("On a routine or medication task, tap Record status, then Add photo. Review the thumbnail, choose Use photo, then record your status. View, remove or deliberately share the photo in History. Sharing opens your phone’s share menu so you choose an app and recipient. Nothing is sent automatically."))
         content.addView(text("You can reopen these instructions from Help. Anchor is not an emergency monitoring service."))
     }
     private fun recordResponse(t:DailyTask,day:LocalDate,response:Response,nfcFingerprint:String?=null,photo:ByteArray?=null):Boolean {
@@ -573,17 +574,35 @@ class MainActivity : Activity() {
     private fun reviewPhoto(id:String) {
         val bitmap=PhotoRecords.read(data,id)
         val builder=AlertDialog.Builder(this).setTitle("Saved photo")
-            .setPositiveButton("Close",null)
+            .setNegativeButton("Close",null)
             .setNeutralButton("Remove photo") { _,_ ->
                 AlertDialog.Builder(this).setTitle("Remove this photo?")
-                    .setMessage("The photo will be removed from Anchor. The recorded response stays in History.")
+                    .setMessage("The photo will be removed from Anchor. The recorded response stays in History. Copies previously shared with another app cannot be recalled.")
                     .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
-                        if(persist { PhotoRecords.remove(it,id) })render()
+                        if(persist { PhotoRecords.remove(it,id) }) {
+                            runCatching { PhotoShare.cleanup(this,all=true) };render()
+                        }
                     }.show()
             }
-        if(bitmap!=null)builder.setView(photoView(bitmap,"Private photo attachment. Not sent automatically."))
-        else builder.setMessage("The photo could not be opened. You can remove the attachment without changing your response.")
+        if(bitmap!=null) {
+            builder.setView(photoView(bitmap,"Private photo attachment. Not sent automatically."))
+            builder.setPositiveButton("Share photo") { _,_ -> confirmPhotoShare(id) }
+        } else builder.setMessage("The photo could not be opened. You can remove the attachment without changing your response.")
         builder.show()
+    }
+    private fun confirmPhotoShare(id:String) {
+        AlertDialog.Builder(this).setTitle("Share this photo?")
+            .setMessage("Only the saved thumbnail will be shared. Choose a messaging app and recipient yourself. Other apps and recipients may keep a copy. No task names, status or private notes are added.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Choose app") { _,_ ->
+                try {
+                    val current=store.read()
+                    val uri=PhotoShare.prepare(this,current,id)
+                    startActivity(Intent.createChooser(PhotoShare.intent(this,uri),"Share photo"))
+                } catch (_:Exception) {
+                    runCatching { PhotoShare.cleanup(this,all=true) }
+                    Toast.makeText(this,"Could not share the photo. Your saved record was not changed.",Toast.LENGTH_LONG).show()
+                }
+            }.show()
     }
     private fun checkIn() {
         val scheduled=scheduledCheckIn
