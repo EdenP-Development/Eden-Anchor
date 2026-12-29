@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.*
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -14,6 +16,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import android.os.*
 import android.provider.Settings
+import android.provider.MediaStore
 import android.view.*
 import android.widget.*
 import org.json.*
@@ -37,6 +40,8 @@ class MainActivity : Activity() {
     private var supportSituation:SupportSituation? = null
     private var scheduledCheckIn: Pair<String,LocalDate>? = null
     private val nfcScanner by lazy { NfcScanController(this) }
+    private var pendingPhoto:Pair<String,LocalDate>?=null
+    private val photoRequest=2201
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // QA must remain screenshot-friendly for owner visual feedback. Persistent records stay protected.
@@ -49,6 +54,9 @@ class MainActivity : Activity() {
             val taskId=savedInstanceState?.getString("scheduled_task")
             val date=savedInstanceState?.getString("scheduled_day")
             if(tab=="Check-in" && taskId!=null && date!=null) scheduledCheckIn=taskId to LocalDate.parse(date)
+            val photoTask=savedInstanceState?.getString("photo_task")
+            val photoDay=savedInstanceState?.getString("photo_day")
+            if(photoTask!=null && photoDay!=null) pendingPhoto=runCatching { photoTask to LocalDate.parse(photoDay) }.getOrNull()
             render()
         }
         catch (_: Exception) { setContentView(TextView(this).apply { text = "Your records could not be opened. No data was reset. Please seek help before reinstalling."; setPadding(24,48,24,24) }) }
@@ -57,11 +65,12 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(outState)
         outState.putString("anchor_tab",tab)
         scheduledCheckIn?.let { outState.putString("scheduled_task",it.first);outState.putString("scheduled_day",it.second.toString()) }
+        pendingPhoto?.let { outState.putString("photo_task",it.first);outState.putString("photo_day",it.second.toString()) }
     }
     private fun requestedTab(intent: Intent): String? =
         intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders") }
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent); nfcScanner.cancel(); setIntent(intent)
+        super.onNewIntent(intent); nfcScanner.cancel(); pendingPhoto=null; setIntent(intent)
         if(ready) { requestedTab(intent)?.let { openTab(it) } ?: render() }
     }
     override fun onResume() {
@@ -469,18 +478,25 @@ class MainActivity : Activity() {
         })
         content.addView(text("6. Optional NFC tags",20f))
         content.addView(text("For a routine or medication task, open Manage > NFC tag, pair a tag and use Scan NFC tag from Today. Scanning opens the response choices. You can always record manually; a tag does not prove completion."))
+        content.addView(text("7. Optional photo attachments",20f))
+        content.addView(text("On a routine or medication task, tap Record status, then Add photo. Review the thumbnail, choose Use photo, then record your status. View or remove the photo in History. Nothing is sent automatically."))
         content.addView(text("You can reopen these instructions from Help. Anchor is not an emergency monitoring service."))
     }
-    private fun recordResponse(t:DailyTask,day:LocalDate,response:Response,nfcFingerprint:String?=null):Boolean {
+    private fun recordResponse(t:DailyTask,day:LocalDate,response:Response,nfcFingerprint:String?=null,photo:ByteArray?=null):Boolean {
         if(!t.allows(response) || (t.kind==TaskKind.CHECK_IN && response!=Response.SKIPPED)) return false
         if(nfcFingerprint!=null && !NfcBindings.canAssist(data,t,day,LocalDate.now(),nfcFingerprint)) {
             Toast.makeText(this,"Tag or task changed. No response recorded.",Toast.LENGTH_LONG).show();return false
         }
+        if(photo!=null && !PhotoRecords.canAttach(data,t,day,LocalDate.now())) {
+            Toast.makeText(this,"Photo could not be attached. Review the task and available storage.",Toast.LENGTH_LONG).show();return false
+        }
         val saved=persist { copy ->
             if(nfcFingerprint!=null) require(NfcBindings.canAssist(copy,t,day,LocalDate.now(),nfcFingerprint))
+            if(photo!=null) require(PhotoRecords.canAttach(copy,t,day,LocalDate.now()))
             val all=copy.optJSONObject("responses")?:JSONObject().also { copy.put("responses",it) }
             val event=JSONObject().put("status",response.name).put("time",Instant.now().toString()).put("title",t.title)
             if(nfcFingerprint!=null) event.put("method","NFC_ASSISTED")
+            if(photo!=null) event.put("photoId",PhotoRecords.add(copy,photo))
             val log=copy.optJSONArray("responseLog")?:JSONArray().also{copy.put("responseLog",it)}
             log.put(JSONObject(event.toString()).put("occurrence",t.key(day)))
             all.put(t.key(day),event)
@@ -492,13 +508,82 @@ class MainActivity : Activity() {
         getSystemService(NotificationManager::class.java).cancel(t.id,1)
         try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Response saved; reminder rescheduling failed.",Toast.LENGTH_LONG).show() }
     }
-    private fun respond(t:DailyTask,day:LocalDate,nfcFingerprint:String?=null) {
+    private fun respond(t:DailyTask,day:LocalDate,nfcFingerprint:String?=null,photo:ByteArray?=null) {
         if(t.kind==TaskKind.CHECK_IN) { openScheduledCheckIn(t,day);return }
         val options = Response.entries.filter(t::allows)
-        AlertDialog.Builder(this).setTitle(if(nfcFingerprint!=null) "Tag matched — record your response" else "Record your response")
+        val title=when { photo!=null -> "Photo attached — record your response"; nfcFingerprint!=null -> "Tag matched — record your response"; else -> "Record your response" }
+        val builder=AlertDialog.Builder(this).setTitle(title)
             .setItems(options.map { it.name.replace('_',' ').lowercase().replaceFirstChar { c -> c.uppercase() } }.toTypedArray()) { _,which ->
-                if(recordResponse(t,day,options[which],nfcFingerprint)) render()
-            }.setNegativeButton("Cancel",null).show()
+                if(recordResponse(t,day,options[which],nfcFingerprint,photo)) render()
+            }.setNegativeButton("Cancel",null)
+        if(nfcFingerprint==null && photo==null) builder.setNeutralButton("Add photo") { _,_ -> startPhoto(t,day) }
+        builder.show()
+    }
+    @Suppress("DEPRECATION")
+    private fun startPhoto(task:DailyTask,day:LocalDate) {
+        if(!PhotoRecords.available(data)) {
+            AlertDialog.Builder(this).setTitle("Photo limit reached")
+                .setMessage("Up to ${PhotoRecords.MAX_PHOTOS} photo attachments can be kept. Remove an older photo from History, or record without a photo.")
+                .setPositiveButton("OK",null).show();return
+        }
+        if(!PhotoRecords.canAttach(data,task,day,LocalDate.now())) {
+            Toast.makeText(this,"Open today's schedule before adding a photo.",Toast.LENGTH_LONG).show();return
+        }
+        AlertDialog.Builder(this).setTitle("Add an optional photo")
+            .setMessage("Anchor will keep a small private thumbnail only if you save a response. Avoid sensitive labels or other people. Your camera app may keep its own copy. Nothing is sent automatically.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Open camera") { _,_ ->
+                pendingPhoto=task.id to day
+                try { startActivityForResult(Intent(MediaStore.ACTION_IMAGE_CAPTURE),photoRequest) }
+                catch (_:Exception) { pendingPhoto=null;Toast.makeText(this,"No compatible camera available. You can record manually.",Toast.LENGTH_LONG).show() }
+            }.show()
+    }
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,result:Intent?) {
+        super.onActivityResult(requestCode,resultCode,result)
+        if(requestCode!=photoRequest)return
+        val pending=pendingPhoto;pendingPhoto=null
+        if(!ready || resultCode!=RESULT_OK || pending==null)return
+        val task=PrivateStore.tasks(data).find { it.id==pending.first } ?: return
+        if(!PhotoRecords.canAttach(data,task,pending.second,LocalDate.now())) {
+            Toast.makeText(this,"Task or day changed. No photo was saved.",Toast.LENGTH_LONG).show();return
+        }
+        val bitmap=runCatching {
+            if(Build.VERSION.SDK_INT>=33) result?.getParcelableExtra("data",Bitmap::class.java)
+            else result?.getParcelableExtra<Bitmap>("data")
+        }.getOrNull()
+        val bytes=bitmap?.let { runCatching { PhotoRecords.prepare(it) }.getOrNull() }
+        if(bytes==null) {
+            Toast.makeText(this,"Camera did not return a usable photo. You can record manually.",Toast.LENGTH_LONG).show();return
+        }
+        val preview=BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+        if(preview==null)return
+        AlertDialog.Builder(this).setTitle("Review photo")
+            .setView(photoView(preview,"This is an optional photo attachment, not proof of completion. It is saved only after you record your response."))
+            .setNegativeButton("Discard",null).setNeutralButton("Retake"){_,_->startPhoto(task,pending.second)}
+            .setPositiveButton("Use photo"){_,_->respond(task,pending.second,photo=bytes)}.show()
+    }
+    private fun photoView(bitmap:Bitmap,message:String):LinearLayout {
+        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8)) }
+        wrap.addView(ImageView(this).apply {
+            setImageBitmap(bitmap);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Photo attachment"
+        },LinearLayout.LayoutParams(-1,dp(200)))
+        wrap.addView(text(message,14f,muted))
+        return wrap
+    }
+    private fun reviewPhoto(id:String) {
+        val bitmap=PhotoRecords.read(data,id)
+        val builder=AlertDialog.Builder(this).setTitle("Saved photo")
+            .setPositiveButton("Close",null)
+            .setNeutralButton("Remove photo") { _,_ ->
+                AlertDialog.Builder(this).setTitle("Remove this photo?")
+                    .setMessage("The photo will be removed from Anchor. The recorded response stays in History.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
+                        if(persist { PhotoRecords.remove(it,id) })render()
+                    }.show()
+            }
+        if(bitmap!=null)builder.setView(photoView(bitmap,"Private photo attachment. Not sent automatically."))
+        else builder.setMessage("The photo could not be opened. You can remove the attachment without changing your response.")
+        builder.show()
     }
     private fun checkIn() {
         val scheduled=scheduledCheckIn
@@ -829,6 +914,8 @@ class MainActivity : Activity() {
             entry.addView(text(if(check) x.optString("title","Check-in") else x.optString("title"),19f,ink,true))
             entry.addView(text(if(check) feelings.getOrNull(x.optInt("mood")-1) ?: "Recorded feeling" else statusLabel(x.optString("status")),16f,accent,true))
             if(!check && x.optString("method")=="NFC_ASSISTED") entry.addView(text("NFC tap + self-reported response",13f,muted))
+            val photoId=x.optString("photoId")
+            if(!check && PhotoRecords.exists(data,photoId)) entry.addView(button("View photo",false) { reviewPhoto(photoId) })
             if(check && x.optString("note").isNotBlank()) entry.addView(text(x.optString("note")))
         }
     }
