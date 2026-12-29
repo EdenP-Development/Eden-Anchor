@@ -1,0 +1,36 @@
+package com.edenpractical.anchor
+
+/** User chooses a need; profiles only filter by explicitly selected situations. */
+enum class ReachNeed(val label:String,val situations:Set<SupportSituation>,val phrases:List<String>) {
+    LISTEN("I just need someone to listen",setOf(SupportSituation.LISTENING),listOf(
+        "Can I talk to you for a bit? I think I just need someone to listen.",
+        "I've got some things on my mind. Could I tell you about them?",
+        "I don't really need advice right now. Can we just talk?")),
+    TALK("I need someone to talk to",setOf(SupportSituation.LISTENING,SupportSituation.COMPANY),listOf(
+        "Can we talk when you have a moment?",
+        "I'd like to hear a familiar voice. Are you free for a call?",
+        "I'm having a hard moment. Could we talk for a little bit?")),
+    ALONE("I'm feeling alone",setOf(SupportSituation.COMPANY,SupportSituation.LISTENING),listOf(
+        "I'm feeling a little alone right now. Could we catch up?",
+        "I could use some company. Are you free to talk?",
+        "I don't really want to sit with this by myself. Are you around?")),
+    SORT("I need help figuring things out",setOf(SupportSituation.LISTENING,SupportSituation.PRACTICAL,SupportSituation.CALM),listOf(
+        "I've got a lot on my mind. Could you help me sort it out?",
+        "I could use a hand figuring out what to do next.",
+        "I'm not sure what makes sense right now. Can we talk it through?")),
+    PRACTICAL("I need help with something",setOf(SupportSituation.PRACTICAL,SupportSituation.ROUTINE),listOf(
+        "Could you give me a hand with something when you have a chance?",
+        "I've got something I need help with. Can we talk about it?",
+        "I'm having a hard time getting started. Could you help me figure out a next step?")),
+    CARE("I want help contacting my care team",setOf(SupportSituation.CARE),listOf(
+        "Could you help me get in touch with my care team?",
+        "I'd like some help reaching out to my care team.",
+        "Can we talk about how to contact my care team?")),
+    UNSURE("Honestly, I don't know what I need",emptySet(),listOf(
+        "I'm having a hard moment. I don't know how to explain it yet. Can we talk?",
+        "I don't quite know what I need, but I'd like someone to talk to.",
+        "Something's on my mind and I can't find the words yet. Could you check in with me?"));
+
+    fun matches(people:List<SupportPerson>):List<SupportPerson> =
+        if(situations.isEmpty()) people else people.filter { person -> person.situations.any { it in situations } }
+}

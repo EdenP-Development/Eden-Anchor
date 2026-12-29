@@ -238,6 +238,7 @@ class MainActivity : Activity() {
         val day=LocalDate.now()
         val now=ZonedDateTime.now()
         section("Today",day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)))
+        content.addView(button("I need someone",false) { quickReachOut() })
         val tasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
         fun status(t:DailyTask)=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
         val recorded=tasks.count { status(it)!="UNCONFIRMED" }
@@ -971,6 +972,7 @@ class MainActivity : Activity() {
         }
         val previous=if(task!=null && day!=null) CheckInRecords.forOccurrence(data,task.key(day)) else null
         section("Check-in",if(task==null) "Take a moment. How's today going?" else task.title+" • "+localTime(task.hour,task.minute))
+        content.addView(button("I need someone",false) { quickReachOut() })
         val panel=card()
         panel.addView(text("How are you feeling right now?",20f,ink,true))
         var mood:Int?=previous?.optInt("mood")?.takeIf { it in 1..5 }
@@ -1063,7 +1065,8 @@ class MainActivity : Activity() {
         val support=card(fill=soft)
         support.addView(text("Reach out",20f,ink,true))
         support.addView(text("You don't have to figure everything out alone. Who would be helpful right now?",15f,muted))
-        support.addView(button("Who I can reach out to") { supportSituation=null;openTab("Support people") })
+        support.addView(button("I need someone") { quickReachOut() })
+        support.addView(button("Who I can reach out to",false) { supportSituation=null;openTab("Support people") })
         support.addView(text(if(people.isEmpty()) "No one added yet" else "${people.size} people in your circle",14f,muted))
         fields.forEachIndexed { i,(key,label) ->
             val value=previous.optString(key,"").trim()
@@ -1178,6 +1181,99 @@ class MainActivity : Activity() {
                 if(item.body.isBlank() || item.body.length>PersonalAnchors.MAX_BODY) { body.error="Use 1–1200 characters";return@setOnClickListener }
                 if(item.from.length>PersonalAnchors.MAX_FROM) { from.error="Use up to 80 characters";return@setOnClickListener }
                 if(persist { PersonalAnchors.write(it,item) }) { dialog.dismiss();render() }
+            }
+        }
+        dialog.show()
+    }
+    private fun quickReachOut() {
+        AlertDialog.Builder(this).setTitle("Hey, what would help right now?")
+            .setItems(ReachNeed.entries.map { it.label }.toTypedArray()) { _,i ->
+                chooseReachPerson(ReachNeed.entries[i],false)
+            }.setNegativeButton("Not now",null).show()
+    }
+    private fun chooseReachPerson(need:ReachNeed,everyone:Boolean) {
+        val people=SupportPeople.read(data)
+        val matches=if(everyone) people else need.matches(people)
+        if(people.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("You don't need the right words")
+                .setMessage("You haven't added people to your plan yet. You can still reach out in your usual way, or add someone here. If you need urgent help, follow your care plan or contact emergency services.")
+                .setPositiveButton("Open support plan") { _,_ -> supportSituation=null;openTab("Support people") }
+                .setNegativeButton("Not now",null).show()
+            return
+        }
+        if(matches.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("No one chosen for this yet")
+                .setMessage("You can look at everyone you added and choose who feels right.")
+                .setPositiveButton("See everyone") { _,_ -> chooseReachPerson(need,true) }
+                .setNegativeButton("Back") { _,_ -> quickReachOut() }.show()
+            return
+        }
+        val labels=matches.map { person -> listOf(person.name,person.relationship).filter { it.isNotBlank() }.joinToString(" • ") }.toMutableList()
+        if(!everyone && matches.size<people.size) labels.add("See everyone")
+        AlertDialog.Builder(this).setTitle(if(everyone || need.situations.isEmpty()) "Who would you like to reach out to?" else "People you chose for this")
+            .setItems(labels.toTypedArray()) { _,index ->
+                if(index==matches.size) chooseReachPerson(need,true)
+                else confirmReachPerson(need,matches[index].id,everyone)
+            }.setNegativeButton("Back") { _,_ -> quickReachOut() }.show()
+    }
+    private fun confirmReachPerson(need:ReachNeed,id:String,everyone:Boolean) {
+        val person=SupportPeople.read(data).firstOrNull { it.id==id }?:return
+        val detail=listOf(
+            person.relationship,
+            if(person.strengths.isNotBlank()) "What helps: "+person.strengths else "",
+            if(person.boundaries.isNotBlank()) "Keep in mind: "+person.boundaries else "",
+            if(person.availability.isNotBlank()) "Availability: "+person.availability else ""
+        ).filter { it.isNotBlank() }.joinToString("\n\n")
+        val builder=AlertDialog.Builder(this).setTitle("Reach out to "+person.name)
+            .setMessage(listOf(detail,"If they're not available, you can choose someone else.").filter { it.isNotBlank() }.joinToString("\n\n"))
+            .setNegativeButton("Choose someone else") { _,_ -> chooseReachPerson(need,everyone) }
+        if(SupportContactActions.available(person.phone)) {
+            builder.setPositiveButton("Write a text") { _,_ -> editReachMessage(need,id,everyone) }
+                .setNeutralButton("Call") { _,_ ->
+                    runCatching { SupportPeople.read(store.read()).firstOrNull { it.id==id } }.getOrNull()?.takeIf { it.phone==person.phone }?.let { openSupportDialer(it.phone) }
+                }
+        } else builder.setMessage(listOf(detail,"No phone number is saved for this person. You can contact them in your usual way or choose someone else.").filter { it.isNotBlank() }.joinToString("\n\n"))
+        builder.show()
+    }
+    private fun editReachMessage(need:ReachNeed,id:String,everyone:Boolean) {
+        val person=SupportPeople.read(data).firstOrNull { it.id==id }?:return
+        if(!SupportContactActions.available(person.phone)) return
+        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10)) }
+        var index=kotlin.random.Random.nextInt(need.phrases.size)
+        var suggestion=need.phrases[index]
+        val body=edit("Say what's on your mind…",suggestion,true)
+        wrap.addView(text("To: "+person.name+" • "+person.phone,15f,ink,true))
+        wrap.addView(text("Make it your own. You can say as much or as little as you want.",14f,muted))
+        wrap.addView(body)
+        fun nextSuggestion() {
+            index=(index+1)%need.phrases.size
+            suggestion=need.phrases[index];body.setText(suggestion)
+        }
+        wrap.addView(button("Try another wording",false) {
+            if(body.text.toString()==suggestion || body.text.isBlank()) nextSuggestion()
+            else AlertDialog.Builder(this).setTitle("Replace what you've written?")
+                .setMessage("Your current words won't be saved if you replace them.")
+                .setNegativeButton("Keep my words",null).setPositiveButton("Replace") { _,_ -> nextSuggestion() }.show()
+        })
+        wrap.addView(button("Start with a blank message",false) {
+            if(body.text.toString()==suggestion || body.text.isBlank()) body.setText("")
+            else AlertDialog.Builder(this).setTitle("Clear what you've written?")
+                .setNegativeButton("Keep my words",null).setPositiveButton("Clear") { _,_ -> body.setText("") }.show()
+        })
+        val scroll=ScrollView(this).apply { addView(wrap) }
+        val dialog=AlertDialog.Builder(this).setTitle("Let's find the words").setView(scroll)
+            .setNegativeButton("Cancel",null).setPositiveButton("Open texting app",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val current=runCatching { SupportPeople.read(store.read()).firstOrNull { it.id==id } }.getOrNull()
+                if(current==null || current.phone!=person.phone) {
+                    dialog.dismiss();Toast.makeText(this,"Contact details changed. Open your support plan to review.",Toast.LENGTH_LONG).show();return@setOnClickListener
+                }
+                val message=SupportContactActions.message(current.phone,body.text.toString().trim())
+                if(message==null) { body.error="Write a message up to 1200 characters.";return@setOnClickListener }
+                try { startActivity(message);dialog.dismiss() } catch (_:android.content.ActivityNotFoundException) {
+                    Toast.makeText(this,"No text messaging app available.",Toast.LENGTH_LONG).show()
+                }
             }
         }
         dialog.show()
