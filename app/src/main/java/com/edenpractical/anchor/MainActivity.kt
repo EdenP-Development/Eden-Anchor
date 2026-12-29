@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     private val canvas = Color.rgb(241,246,243)
     private var ready = false
     private var lastExact: Boolean? = null
+    private var showRecorded = false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // QA must remain screenshot-friendly for owner visual feedback. Persistent records stay protected.
@@ -171,35 +172,39 @@ class MainActivity : Activity() {
             })
             progress.addView(text("$recorded recorded • ${tasks.size-recorded} unconfirmed",14f,muted))
         } else progress.addView(text("Start with one routine that matters to you.",15f,muted))
-        val permission=card()
+        val quick=button("Quick check-in",false) { openTab("Check-in") }
+        progress.addView(quick)
         val allowed=Reminders.notificationsAvailable(this)
         val exact=Reminders.exactAvailable(this)
-        permission.addView(text(if(allowed && exact) "Reminders enabled" else "Reminders need attention",16f,ink,true))
-        permission.addView(text(if(!allowed) "Notifications are off." else if(!exact) "Precise alarms are off; alerts may be delayed." else "Test on this phone before relying on alerts.",14f,muted))
-        permission.addView(button("Reminder settings",false) { openTab("Reminders") })
-        val next=tasks.firstOrNull { status(it)=="UNCONFIRMED" && !it.occurrence(day,now.zone).isAfter(now) }
-            ?:tasks.firstOrNull { status(it)=="UNCONFIRMED" }
-        if(next!=null) {
-            val focus=card()
-            val due=!next.occurrence(day,now.zone).isAfter(now)
-            focus.addView(text(if(due) "Needs your review" else "Coming up",14f,accent,true))
-            focus.addView(text(next.title,22f,ink,true))
-            focus.addView(text(localTime(next.hour,next.minute)+" • "+(if(next.kind==TaskKind.MEDICATION) "Medication" else "Routine"),15f,muted))
-            focus.addView(button("Record status") { respond(next,day) })
+        fun reminderRow() {
+            val panel=card()
+            val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+            val labels=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+            labels.addView(text(if(allowed && exact) "Reminders enabled" else "Reminders need attention",15f,ink,true))
+            labels.addView(text(if(!allowed) "Notifications are off." else if(!exact) "Alerts may be delayed." else "Test on this phone.",13f,muted))
+            row.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+            row.addView(button("Reminder settings",false) { openTab("Reminders") }.apply { textSize=13f },LinearLayout.LayoutParams(-2,-2))
+            panel.addView(row)
         }
+        if(!allowed || !exact) reminderRow()
+        val pending=tasks.filter { status(it)=="UNCONFIRMED" }
+        val recordedTasks=tasks.filter { status(it)!="UNCONFIRMED" }
+        val next=pending.firstOrNull()
         val actions=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
         actions.addView(text("Daily schedule",20f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
-        actions.addView(button("+ Add task") { addTask() },LinearLayout.LayoutParams(-2,-2))
+        if(tasks.isNotEmpty()) actions.addView(button("+ Add task") { addTask() },LinearLayout.LayoutParams(-2,-2))
         content.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
         if(tasks.isEmpty()) {
             val empty=card()
-            empty.addView(text("No routines yet",18f,ink,true))
-            empty.addView(text("Add a medication reminder, a small self-care task, or a check-in time.",15f,muted))
+            empty.addView(text("Make today easier",20f,ink,true))
+            empty.addView(text("Start with one medication reminder, a self-care task, or a check-in time.",15f,muted))
+            empty.addView(button("+ Add your first task") { addTask() })
             empty.addView(button("Choose an example",false) { examples() })
         }
-        tasks.forEach { t ->
+        fun taskCard(t:DailyTask,highlight:Boolean=false) {
             val state=status(t); val due=t.occurrence(day,now.zone)
-            val tile=card()
+            val tile=card(fill=if(highlight) Color.rgb(234,244,239) else paper)
+            if(highlight) tile.addView(text(if(due.isAfter(now)) "NEXT UP" else "NEEDS REVIEW",13f,accent,true))
             val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
             val labels=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
             labels.addView(text(localTime(t.hour,t.minute)+" • "+(if(t.kind==TaskKind.MEDICATION) "Medication" else "Routine"),14f,muted))
@@ -210,8 +215,21 @@ class MainActivity : Activity() {
             val display=if(state=="UNCONFIRMED") { if(due.isAfter(now)) "Upcoming" else "Due • unconfirmed" } else statusLabel(state)
             tile.addView(text(display,15f,if(state in listOf("COMPLETE","TAKEN")) accent else muted,true))
             if(t.followUps) tile.addView(text("Follow-ups at 15 and 30 min",13f,muted))
-            tile.addView(button(if(state=="UNCONFIRMED") "Record status" else "Correct status",state=="UNCONFIRMED") { respond(t,day) })
+            tile.addView(button(if(state=="UNCONFIRMED") "Record status" else "Correct status",highlight) { respond(t,day) })
         }
+        pending.forEach { t -> taskCard(t,t==next) }
+        if(tasks.isNotEmpty() && pending.isEmpty()) {
+            val done=card()
+            done.addView(text("You're caught up on recording",18f,ink,true))
+            done.addView(text("Every scheduled task has a recorded response. You can still correct any entry.",15f,muted))
+        }
+        if(recordedTasks.isNotEmpty()) {
+            content.addView(button(if(showRecorded) "Hide recorded tasks (${recordedTasks.size})" else "Show recorded tasks (${recordedTasks.size})",false) {
+                showRecorded=!showRecorded;render()
+            })
+            if(showRecorded) recordedTasks.forEach { taskCard(it) }
+        }
+        if(allowed && exact) reminderRow()
     }
     private fun addTask() {
         AlertDialog.Builder(this).setTitle("Add to your day").setItems(arrayOf("Daily routine","Medication reminder","Choose an example")) { _,which ->
