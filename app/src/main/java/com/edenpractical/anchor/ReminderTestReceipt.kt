@@ -26,7 +26,7 @@ object ReminderTestReceipt {
     }
     @Synchronized fun isWaiting(context:Context,id:String?):Boolean {
         val current=read(context)
-        return id!=null && current?.id==id && current.state==State.WAITING
+        return id!=null && current!=null && current.id==id && current.state==State.WAITING
     }
     @Synchronized fun finish(context:Context,id:String,state:State,now:Long=System.currentTimeMillis()):Boolean {
         require(state!=State.WAITING)
