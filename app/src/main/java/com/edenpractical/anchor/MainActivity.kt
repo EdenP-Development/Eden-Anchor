@@ -44,7 +44,7 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency") } ?: requestedTab(intent) ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
             val date=savedInstanceState?.getString("scheduled_day")
             if(tab=="Check-in" && taskId!=null && date!=null) scheduledCheckIn=taskId to LocalDate.parse(date)
@@ -156,7 +156,7 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(5),dp(8),dp(5)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
-            val selected=tab==label || (tab=="Mood history" && label=="History") || (tab=="Support people" && label=="Plan")
+            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab=="Support people" && label=="Plan")
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=13f; setPadding(dp(2),dp(8),dp(2),dp(8))
                 background=RippleDrawable(ColorStateList.valueOf(Color.argb(42,38,100,86)),surface(if(selected) accent else paper,12),null)
@@ -166,7 +166,7 @@ class MainActivity : Activity() {
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) })
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
@@ -191,6 +191,11 @@ class MainActivity : Activity() {
                 layoutParams=LinearLayout.LayoutParams(-1,dp(8)).apply { topMargin=dp(6);bottomMargin=dp(3) }
             })
             progress.addView(text("$recorded recorded • ${tasks.size-recorded} unconfirmed",13f,muted))
+        }
+        if(data.optBoolean("showConsistency",true)) {
+            val streak=consistencySummary(false)
+            val label=if(streak.current==0) "Start a fresh streak" else "${streak.current} day recording streak"
+            progress.addView(button(label,false) { openTab("Consistency") }.apply { textSize=14f })
         }
         val allowed=Reminders.notificationsAvailable(this)
         val exact=Reminders.exactAvailable(this)
@@ -682,9 +687,66 @@ class MainActivity : Activity() {
         }
         content.addView(button("Back to History",false){openTab("History")})
     }
+    private fun consistencySummary(moodOnly:Boolean):ConsistencySummary {
+        val zone=ZoneId.systemDefault()
+        fun dates(key:String,valid:(JSONObject)->Boolean):List<Instant> {
+            val entries=data.optJSONArray(key)?:JSONArray()
+            return (0 until entries.length()).mapNotNull { i ->
+                val item=entries.optJSONObject(i)?:return@mapNotNull null
+                if(!valid(item)) return@mapNotNull null
+                runCatching { Instant.parse(item.optString("time")) }.getOrNull()
+            }
+        }
+        val checkIns=dates("checkIns") { it.optInt("mood") in 1..5 }
+        val responses=if(moodOnly) emptyList() else dates("responseLog") { item -> Response.entries.any { it.name==item.optString("status") } }
+        return Consistency.summarize(checkIns+responses,LocalDate.now(zone),zone)
+    }
+    private fun consistency() {
+        section("My consistency","Showing up matters, whatever kind of day you're having.")
+        fun streakCard(label:String,summary:ConsistencySummary) {
+            val panel=card()
+            panel.addView(text(label,19f,ink,true))
+            val numbers=LinearLayout(this)
+            listOf("Current streak" to summary.current,"Personal best" to summary.longest).forEach { (title,count) ->
+                val column=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(8),dp(6),dp(8),dp(6));background=surface(canvas,12) }
+                column.addView(text("$count days",22f,accent,true))
+                column.addView(text(title,13f,muted))
+                numbers.addView(column,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(3);marginEnd=dp(3) })
+            }
+            panel.addView(numbers)
+            panel.addView(text("Last 7 days • ${summary.recent.count { it.second }} recorded",14f,muted))
+            val row=LinearLayout(this)
+            summary.recent.forEach { (date,recorded) ->
+                val column=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(0,dp(6),0,dp(6)) }
+                val dayLabel=date.format(DateTimeFormatter.ofPattern("EEE"))
+                column.addView(text(dayLabel.take(2),12f,muted).apply { gravity=Gravity.CENTER })
+                column.addView(text(if(recorded) "✓" else "·",17f,if(recorded) Color.WHITE else muted,true).apply {
+                    gravity=Gravity.CENTER;background=surface(if(recorded) accent else canvas,8)
+                    layoutParams=LinearLayout.LayoutParams(-1,dp(32)).apply { topMargin=dp(3) }
+                })
+                column.contentDescription="$dayLabel ${date.dayOfMonth}, "+if(recorded) "recorded" else "no record"
+                row.addView(column,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2);marginEnd=dp(2) })
+            }
+            panel.addView(row)
+            panel.addView(text("${summary.totalDays} days recorded in total",14f,muted))
+        }
+        streakCard("Days I recorded something",consistencySummary(false))
+        streakCard("Days I checked in with myself",consistencySummary(true))
+        val preferences=card()
+        val option=CheckBox(this).apply {
+            text="Show streak on Today";isChecked=data.optBoolean("showConsistency",true);setTextColor(ink);minHeight=dp(48)
+        }
+        option.setOnCheckedChangeListener { _,checked ->
+            if(!persist { it.put("showConsistency",checked) }) render()
+        }
+        preferences.addView(option)
+        preferences.addView(text("Every honest response counts, including skipped, unsure, or not taken. Streaks are not medication adherence scores. Missing a day doesn't erase your progress.",14f,muted))
+        content.addView(button("Back to History",false){openTab("History")})
+    }
     private fun history() {
         section("History","Your private record, newest first.")
         content.addView(button("Mood over time",false) { openTab("Mood history") })
+        content.addView(button("My consistency",false) { openTab("Consistency") })
         val log=data.optJSONArray("responseLog")?:JSONArray()
         val checks=data.optJSONArray("checkIns")?:JSONArray()
         val all=mutableListOf<Pair<Boolean,JSONObject>>()
