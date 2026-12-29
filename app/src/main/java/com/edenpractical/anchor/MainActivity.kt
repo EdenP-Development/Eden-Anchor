@@ -30,6 +30,7 @@ class MainActivity : Activity() {
     private var tab = "Today"
     private var notebookFilter:NotebookKind?=null
     private var paperFilter=false
+    private var resourceFavorites=false
     private val notebookTabs = listOf("Today","Check-in","History","Plan")
     private var settingsReturn = "Today"
     private var remindersReturn = "Today"
@@ -58,7 +59,7 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About","Settings","Personal preferences","My Balance","Balance settings","My notebooks") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About","Settings","Personal preferences","My Balance","Balance settings","My notebooks","My resources") } ?: requestedTab(intent) ?: "Today"
             settingsReturn=savedInstanceState?.getString("settings_return")?.takeIf { it in notebookTabs } ?: "Today"
             remindersReturn=savedInstanceState?.getString("reminders_return")?.takeIf { it in listOf("Today","Settings","Help") } ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
@@ -220,7 +221,7 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(4),dp(8),dp(4)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
-            val selected=tab==label || (tab in listOf("Mood history","Consistency","My notebooks") && label=="History") || (tab in listOf("Support people","My Anchors") && label=="Plan") || (tab in listOf("Focus","Add task","My Balance") && label=="Today") || (tab in listOf("Settings","Help","About","Personal preferences","Balance settings") && label==settingsReturn) || (tab=="Reminders" && label==(if(remindersReturn=="Today") "Today" else settingsReturn))
+            val selected=tab==label || (tab in listOf("Mood history","Consistency","My notebooks") && label=="History") || (tab in listOf("Support people","My Anchors","My resources") && label=="Plan") || (tab in listOf("Focus","Add task","My Balance") && label=="Today") || (tab in listOf("Settings","Help","About","Personal preferences","Balance settings") && label==settingsReturn) || (tab=="Reminders" && label==(if(remindersReturn=="Today") "Today" else settingsReturn))
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=12f; minHeight=dp(56); setPadding(dp(2),dp(4),dp(2),dp(4))
                 val icon=AnchorIcon(label,if(selected) accent else muted,dp(23)); icon.setBounds(0,0,dp(23),dp(23))
@@ -234,7 +235,7 @@ class MainActivity : Activity() {
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) })
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Settings" -> settingsMenu(); "Balance settings" -> balanceSettings(); "My Balance" -> myBalance(); "My notebooks" -> myNotebooks(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "About" -> aboutUpdates(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Settings" -> settingsMenu(); "Balance settings" -> balanceSettings(); "My Balance" -> myBalance(); "My notebooks" -> myNotebooks(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "My resources" -> myResources(); "About" -> aboutUpdates(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
@@ -1092,6 +1093,7 @@ class MainActivity : Activity() {
         personal.addView(text("My Anchors",20f,ink,true))
         personal.addView(text("A place for the little things, people, values and goals that make you who you are.",15f,muted))
         personal.addView(button("Open My Anchors") { openTab("My Anchors") })
+        personal.addView(button("My resources",false) { resourceFavorites=false;openTab("My resources") })
         content.addView(text("Anchor does not monitor emergencies. Keep your care plan and urgent contacts accessible outside the app.",14f,muted))
     }
     private fun personalPreferences() {
@@ -1121,6 +1123,74 @@ class MainActivity : Activity() {
         settings.addView(daily)
         settings.addView(text("Only the notes you select can appear there. They are never tied to whether you complete a task.",14f,muted))
         content.addView(button("Back to settings",false) { openTab("Settings") })
+    }
+    private fun myResources() {
+        section("My resources","Keep the things you find helpful in one place.")
+        val items=ResourceShelf.read(data)
+        if(items.size<ResourceShelf.MAX_ITEMS) content.addView(button("+ Save a resource") { resourceEditor(null) })
+        else content.addView(text("Your shelf is full. You can remove something before adding more.",15f,muted))
+        content.addView(button(if(resourceFavorites) "Show everything" else "Show favorites",false) { resourceFavorites=!resourceFavorites;render() })
+        val visible=items.filter { !resourceFavorites||it.favorite }.sortedByDescending { it.favorite }
+        if(visible.isEmpty()) {
+            val empty=card()
+            empty.addView(text(if(resourceFavorites) "No favorites yet" else "Start your own shelf",19f,ink,true))
+            empty.addView(text("A book you want to read, a helpful article, something from therapy, or a tool you want to try.",15f,muted))
+        }
+        visible.forEach { item ->
+            val panel=card()
+            panel.addView(text(item.kind.label+(if(item.favorite) " • Favorite" else ""),13f,accent,true))
+            panel.addView(text(item.title,19f,ink,true))
+            val url=ResourceShelf.webUri(item.url)
+            if(url!=null) panel.addView(text(url.host,14f,muted))
+            if(item.note.isNotBlank()) panel.addView(text(item.note,15f,ink).apply {maxLines=4;ellipsize=android.text.TextUtils.TruncateAt.END})
+            if(url!=null) panel.addView(button("Open link",false) {
+                AlertDialog.Builder(this).setTitle("Open this website?")
+                    .setMessage("This opens "+url.host+" outside Anchor.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Open") { _,_ ->
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url.toASCIIString())).addCategory(Intent.CATEGORY_BROWSABLE))
+                        } catch (_:Exception) { Toast.makeText(this,"Couldn't open this link. You can edit or copy it from your resource.",Toast.LENGTH_LONG).show() }
+                    }.show()
+            })
+            panel.addView(button("Open resource",false) { resourceEditor(item) })
+        }
+        content.addView(button("Back to my plan",false) { openTab("Plan") })
+    }
+    private fun resourceEditor(existing:SavedResource?) {
+        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10)) }
+        val kinds=ResourceKind.entries
+        val initial=existing?.kind?:ResourceKind.ARTICLE
+        val selector=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,kinds.map { it.label })
+            setSelection(initial.ordinal);minimumHeight=dp(48);contentDescription="Kind of resource"
+        }
+        wrap.addView(text("What are you saving?",15f,ink,true));wrap.addView(selector)
+        val title=edit("Name of the book, article or tool",existing?.title.orEmpty())
+        val url=edit("HTTPS link (optional)",existing?.url.orEmpty()).apply { inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
+        val note=edit("Author, notes, or why this matters to you",existing?.note.orEmpty(),true)
+        val favorite=CheckBox(this).apply {text="Keep in my favorites";isChecked=existing?.favorite?:false;setTextColor(ink);minHeight=dp(48)}
+        wrap.addView(title);wrap.addView(url);wrap.addView(note);wrap.addView(favorite)
+        val builder=AlertDialog.Builder(this).setTitle(if(existing==null) "Save a resource" else "My resource")
+            .setView(ScrollView(this).apply { addView(wrap) }).setNegativeButton("Cancel",null).setPositiveButton("Save",null)
+        if(existing!=null) builder.setNeutralButton("Remove",null)
+        val dialog=builder.create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val item=SavedResource(existing?.id?:UUID.randomUUID().toString(),kinds.getOrElse(selector.selectedItemPosition){initial},
+                    title.text.toString().trim(),url.text.toString().trim(),note.text.toString().trim(),favorite.isChecked)
+                if(item.title.isBlank()||item.title.length>ResourceShelf.MAX_TITLE) {title.error="Use 1–120 characters";return@setOnClickListener}
+                if(item.url.isNotEmpty()&&ResourceShelf.webUri(item.url)==null) {url.error="Use a valid https:// link, or leave it blank";return@setOnClickListener}
+                if(item.note.length>ResourceShelf.MAX_NOTE) {note.error="Use up to 3000 characters";return@setOnClickListener}
+                if(persist { ResourceShelf.write(it,item) }) {dialog.dismiss();resourceFavorites=false;render()}
+            }
+            if(existing!=null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                AlertDialog.Builder(this).setTitle("Remove this resource?")
+                    .setNegativeButton("Keep it",null).setPositiveButton("Remove") { _,_ ->
+                        if(persist {ResourceShelf.remove(it,existing.id)}) {dialog.dismiss();render()}
+                    }.show()
+            }
+        }
+        dialog.show()
     }
     private fun myAnchors() {
         section("My Anchors","The things that matter to you, on good days and hard days.")
