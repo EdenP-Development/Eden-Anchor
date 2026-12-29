@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private var lastExact: Boolean? = null
     private var showRecorded = false
     private var moodDays = 7
+    private var supportSituation:SupportSituation? = null
     private var scheduledCheckIn: Pair<String,LocalDate>? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,7 +44,7 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people") } ?: requestedTab(intent) ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
             val date=savedInstanceState?.getString("scheduled_day")
             if(tab=="Check-in" && taskId!=null && date!=null) scheduledCheckIn=taskId to LocalDate.parse(date)
@@ -155,7 +156,7 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(5),dp(8),dp(5)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
-            val selected=tab==label || (tab=="Mood history" && label=="History")
+            val selected=tab==label || (tab=="Mood history" && label=="History") || (tab=="Support people" && label=="Plan")
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=13f; setPadding(dp(2),dp(8),dp(2),dp(8))
                 background=RippleDrawable(ColorStateList.valueOf(Color.argb(42,38,100,86)),surface(if(selected) accent else paper,12),null)
@@ -165,7 +166,7 @@ class MainActivity : Activity() {
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) })
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
@@ -455,28 +456,116 @@ class MainActivity : Activity() {
             }
             dialog.show()
         }
+        val people=SupportPeople.read(data)
         val support=card(fill=Color.rgb(223,239,231))
         support.addView(text("Reach out",20f,ink,true))
-        val number=previous.optString("supportPhone","").trim()
-        val valid=number.matches(Regex("[+0-9 ()-]{3,32}"))
-        support.addView(text(if(valid) "Ask your saved contact to check in. You decide whether to send the message." else "Add a trusted contact to make reaching out easier.",15f,muted))
-        if(valid) support.addView(button("Ask for a check-in") {
-            val message=Intent(Intent.ACTION_SENDTO,android.net.Uri.fromParts("smsto",number,null))
-                .putExtra("sms_body","Could you check in with me when you have a moment?")
-            try { startActivity(message) } catch (_: android.content.ActivityNotFoundException) {
-                Toast.makeText(this,"No text messaging app available.",Toast.LENGTH_LONG).show()
-            }
-        }) else support.addView(button("Add trusted contact") { editField(3) })
+        support.addView(text("Choose someone who fits what you need right now.",15f,muted))
+        support.addView(button("Who I can reach out to") { supportSituation=null;openTab("Support people") })
+        support.addView(text(if(people.isEmpty()) "No support profiles yet" else "${people.size} saved support profiles",14f,muted))
         fields.forEachIndexed { i,(key,label) ->
+            val value=previous.optString(key,"").trim()
+            if(i>=2 && value.isEmpty()) return@forEachIndexed
             val panel=card()
             val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
-            row.addView(text(label,18f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
+            val heading=when(i) { 2 -> "Previously saved contact notes"; 3 -> "Previously saved phone"; else -> label }
+            row.addView(text(heading,18f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
             row.addView(button("Edit",false) { editField(i) }.apply { contentDescription=labels[i]; textSize=14f },LinearLayout.LayoutParams(-2,-2))
             panel.addView(row)
-            val value=previous.optString(key,"").trim()
             panel.addView(text(if(value.isEmpty()) "Not added yet" else value,15f,if(value.isEmpty()) muted else ink))
+            if(i>=2) panel.addView(text("Kept from your earlier plan. You can add this person to your support profiles.",14f,muted))
+            if(i==3 && SupportPeople.validPhone(value) && value.isNotBlank()) panel.addView(button("Open message draft",false) { draftSupportMessage(value) })
         }
         content.addView(text("Anchor does not monitor emergencies. Keep your care plan and urgent contacts accessible outside the app.",14f,muted))
+    }
+    private fun draftSupportMessage(number:String) {
+        val message=Intent(Intent.ACTION_SENDTO,android.net.Uri.fromParts("smsto",number,null))
+            .putExtra("sms_body","Could you check in with me when you have a moment?")
+        try { startActivity(message) } catch (_:android.content.ActivityNotFoundException) {
+            Toast.makeText(this,"No text messaging app available.",Toast.LENGTH_LONG).show()
+        }
+    }
+    private fun supportPeople() {
+        section("Support people","Choose people based on what you need and what works for you.")
+        val people=SupportPeople.read(data)
+        val filter=card(fill=Color.rgb(223,239,231))
+        filter.addView(text("What would help right now?",19f,ink,true))
+        filter.addView(button(supportSituation?.label ?: "All situations",false) {
+            val choices=listOf("All situations")+SupportSituation.entries.map { it.label }
+            AlertDialog.Builder(this).setTitle("Choose a situation")
+                .setItems(choices.toTypedArray()) { _,i ->
+                    supportSituation=if(i==0) null else SupportSituation.entries[i-1];render()
+                }.setNegativeButton("Cancel",null).show()
+        })
+        filter.addView(text("Matches are based only on the situations you assign. You can always view everyone.",14f,muted))
+        val matches=SupportPeople.matching(people,supportSituation)
+        if(matches.isEmpty()) {
+            val empty=card()
+            empty.addView(text(if(people.isEmpty()) "Build your support circle" else "No profiles for this situation",19f,ink,true))
+            empty.addView(text(if(people.isEmpty()) "Add someone you trust and note what they can help with." else "Choose All situations to see everyone or add another profile.",15f,muted))
+        }
+        matches.forEach { person ->
+            val panel=card()
+            panel.addView(text(person.name,20f,ink,true))
+            if(person.relationship.isNotBlank()) panel.addView(text(person.relationship,15f,muted))
+            fun detail(label:String,value:String) {
+                if(value.isNotBlank()) {
+                    panel.addView(text(label,14f,accent,true))
+                    panel.addView(text(value,15f,ink))
+                }
+            }
+            detail("Good for",person.situations.joinToString(" • ") { it.label })
+            detail("Strengths / what helps",person.strengths)
+            detail("Boundaries / when to choose someone else",person.boundaries)
+            detail("Availability / preferences",person.availability)
+            if(person.phone.isNotBlank()) panel.addView(button("Open message draft") { draftSupportMessage(person.phone) })
+            panel.addView(button("Edit profile",false) { supportPersonEditor(person) })
+        }
+        content.addView(button("+ Add support person") { supportPersonEditor(null) })
+        content.addView(button("Back to my plan",false) { openTab("Plan") })
+        content.addView(text("Your notes are private. Messages only open as a draft; nothing is sent automatically.",14f,muted))
+        content.addView(text("Anchor does not monitor emergencies. Keep urgent contacts and your care plan available outside the app.",14f,muted))
+    }
+    private fun supportPersonEditor(existing:SupportPerson?) {
+        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10)) }
+        fun field(label:String,prompt:String,value:String,multi:Boolean=false):EditText {
+            wrap.addView(text(label,15f,ink,true))
+            return edit(prompt,value,multi).also { wrap.addView(it) }
+        }
+        val name=field("Name","Name or nickname",existing?.name.orEmpty())
+        val relation=field("Relationship (optional)","Friend, family, therapist…",existing?.relationship.orEmpty())
+        val phone=field("Phone (optional)","Number for text drafts",existing?.phone.orEmpty()).apply { inputType=InputType.TYPE_CLASS_PHONE }
+        wrap.addView(text("What can I reach out about?",17f,ink,true))
+        val selected=SupportSituation.entries.associateWith { situation ->
+            CheckBox(this).apply {
+                text=situation.label;isChecked=existing?.situations?.contains(situation)==true
+                minHeight=dp(48);setTextColor(ink);wrap.addView(this)
+            }
+        }
+        val strengths=field("Strengths / what helps","How do I feel supported by this person?",existing?.strengths.orEmpty(),true)
+        val boundaries=field("Boundaries / limitations","When might another person be a better fit?",existing?.boundaries.orEmpty(),true)
+        val availability=field("Availability / preferences","When and how do they prefer to be contacted?",existing?.availability.orEmpty(),true)
+        val scroll=ScrollView(this).apply { addView(wrap) }
+        val builder=AlertDialog.Builder(this).setTitle(if(existing==null) "Add support person" else "Edit support person")
+            .setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Save",null)
+        if(existing!=null) builder.setNeutralButton("Remove") { _,_ ->
+            AlertDialog.Builder(this).setTitle("Remove this profile?").setMessage("This removes only this person's profile from your plan.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
+                    if(persist { SupportPeople.remove(it,existing.id) }) render()
+                }.show()
+        }
+        val dialog=builder.create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val n=name.text.toString().trim()
+                val p=phone.text.toString().trim()
+                if(n.isBlank()) { name.error="Enter a name";name.requestFocus();return@setOnClickListener }
+                if(!SupportPeople.validPhone(p)) { phone.error="Enter a valid phone number";phone.requestFocus();return@setOnClickListener }
+                val person=SupportPerson(existing?.id ?: UUID.randomUUID().toString(),n,relation.text.toString(),p,
+                    selected.filterValues { it.isChecked }.keys,strengths.text.toString(),boundaries.text.toString(),availability.text.toString())
+                if(persist { SupportPeople.write(it,person) }) { dialog.dismiss();supportSituation=null;render() }
+            }
+        }
+        dialog.show()
     }
     private fun moodHistory() {
         section("Mood over time","Your recorded feelings, not a diagnosis.")
