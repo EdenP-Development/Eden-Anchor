@@ -752,8 +752,19 @@ class MainActivity : Activity() {
             panel.addView(row)
         }
         mood?.let { chooseMood(it-1) }
-        panel.addView(text("Notes (optional)",15f,ink,true))
-        val note=edit("Anything you want to remember?",previous?.optString("note").orEmpty(),multiline=true);panel.addView(note)
+        val note=edit("Anything you want to remember?",previous?.optString("note").orEmpty(),multiline=true)
+        val noteLabel=text("Notes (optional)",15f,ink,true)
+        val hasNote=note.text.isNotBlank()
+        note.visibility=if(hasNote) View.VISIBLE else View.GONE
+        noteLabel.visibility=note.visibility
+        lateinit var reveal:Button
+        reveal=button("Add a note (optional)",false) {
+            reveal.visibility=View.GONE
+            noteLabel.visibility=View.VISIBLE;note.visibility=View.VISIBLE
+            note.requestFocus()
+        }
+        reveal.visibility=if(hasNote) View.GONE else View.VISIBLE
+        panel.addView(reveal);panel.addView(noteLabel);panel.addView(note)
         panel.addView(button("Save check-in") {
             val selected=mood
             if(selected==null){Toast.makeText(this,"Choose a feeling",Toast.LENGTH_SHORT).show();return@button}
