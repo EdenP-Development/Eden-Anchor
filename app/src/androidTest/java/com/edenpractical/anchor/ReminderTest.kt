@@ -33,7 +33,9 @@ class ReminderTest {
             Reminders.receive(context,Intent(Reminders.TEST_ACTION).putExtra(ReminderTestReceipt.EXTRA_ID,id))
             val notification=waitFor(manager,Reminders.TEST_TAG)
             assertNotNull(notification)
-            assertTrue(notification!!.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("No routine or medication record was changed"))
+            assertEquals(R.drawable.anchor_notification,notification!!.notification.smallIcon.resId)
+            assertTrue(context.getDrawable(context.applicationInfo.icon) is android.graphics.drawable.AdaptiveIconDrawable)
+            assertTrue(notification.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("No routine or medication record was changed"))
             assertEquals(before,PrivateStore(context).read().toString())
             assertEquals(ReminderTestReceipt.State.POST_REQUESTED,ReminderTestReceipt.read(context)?.state)
         } finally { manager.cancel(Reminders.TEST_TAG,1);ReminderTestReceipt.clear(context) }
@@ -97,7 +99,8 @@ class ReminderTest {
             Reminders.receive(context,intent)
             val visible=waitFor(manager,task.id)
             assertNotNull(visible)
-            assertFalse(visible!!.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains(task.title))
+            assertEquals(R.drawable.anchor_notification,visible!!.notification.smallIcon.resId)
+            assertFalse(visible.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains(task.title))
             manager.cancel(task.id,1)
             repeat(30) { if(manager.activeNotifications.any{it.tag==task.id}) Thread.sleep(100) }
             fixture.put("responses",JSONObject().put(task.key(day),JSONObject().put("status","COMPLETE")))

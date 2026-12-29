@@ -72,7 +72,7 @@ object Reminders {
         if(!notificationsAvailable(context)) return false
         val open=PendingIntent.getActivity(context,if(focus) 1 else 0,Intent(context,MainActivity::class.java).putExtra("anchor_tab",if(focus) "Focus" else "Today"),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val notification=Notification.Builder(context,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
+        val notification=Notification.Builder(context,CHANNEL).setSmallIcon(R.drawable.anchor_notification).setColor(0xFF126D70.toInt())
             .setContentTitle("Eden Anchor").setContentText(message)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build()
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
