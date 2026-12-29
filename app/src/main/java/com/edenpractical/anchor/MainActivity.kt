@@ -42,10 +42,18 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help") } ?: requestedTab(intent) ?: "Today"
+            val taskId=savedInstanceState?.getString("scheduled_task")
+            val date=savedInstanceState?.getString("scheduled_day")
+            if(tab=="Check-in" && taskId!=null && date!=null) scheduledCheckIn=taskId to LocalDate.parse(date)
             render()
         }
         catch (_: Exception) { setContentView(TextView(this).apply { text = "Your records could not be opened. No data was reset. Please seek help before reinstalling."; setPadding(24,48,24,24) }) }
+    }
+    override fun onSaveInstanceState(outState:Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("anchor_tab",tab)
+        scheduledCheckIn?.let { outState.putString("scheduled_task",it.first);outState.putString("scheduled_day",it.second.toString()) }
     }
     private fun requestedTab(intent: Intent): String? =
         intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders") }
