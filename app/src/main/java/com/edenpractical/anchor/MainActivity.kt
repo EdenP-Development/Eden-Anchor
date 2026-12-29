@@ -88,7 +88,7 @@ class MainActivity : Activity() {
                     Reminders.rebuild(this)
                     lastExact=exact
                 }
-                if (tab in listOf("Today","Reminders","Focus")) render()
+                if (tab in listOf("Today","Reminders","Focus","Help")) render()
             }
             catch (_: Exception) { ready = false; setContentView(TextView(this).apply { text = "Records unavailable. No data was reset." }) }
         }
@@ -291,7 +291,10 @@ class MainActivity : Activity() {
             })
             if(showRecorded) recordedTasks.forEach { taskCard(it) }
         }
-        if(tasks.isEmpty()) shortcuts()
+        if(tasks.isEmpty()) {
+            shortcuts()
+            content.addView(button("Setup & help",false) { openTab("Help") })
+        }
         if(data.optBoolean("showConsistency",true)) {
             val streak=consistencySummary(false)
             val label=if(streak.current==0) "Start a fresh streak" else "${streak.current} day recording streak"
@@ -555,23 +558,56 @@ class MainActivity : Activity() {
             }.setNegativeButton("Cancel",null).show()
     }
     private fun guide() {
-        content.addView(text("Start with one small step",24f))
-        content.addView(text("Anchor is your private place to organize your day. You can change or remove tasks any time. Nothing is automatically sent to anyone."))
+        section("Help & setup","Start with one small step. You can change everything later.")
         content.addView(button("Go to my schedule") {
-            if(persist{it.put("guideSeen",true)}) {tab="Today";render()}
+            if(persist{it.put("guideSeen",true)}) openTab("Today")
         })
-        content.addView(text("1. Set up your schedule",20f))
-        content.addView(text("On Today, tap Add task and choose a routine, medication reminder, mood check-in, or example. Choose a time that works for you. Use your care team's instructions for medication reminders."))
-        content.addView(text("2. Turn on reminders",20f))
-        content.addView(text("On Today, open Reminder settings. If a permission is off, follow its button. Tap Test a reminder and lock your screen to check it before relying on it. Phone settings can delay or silence alarms."))
-        content.addView(text("3. Record and reflect",20f))
-        content.addView(text("Tap Record status or Correct status. Medication responses include taken, not taken, unsure and skipped. Don't guess if you're unsure. A scheduled mood check-in opens the feelings screen and is recorded when you save. Quick check-in is also available any time."))
-        content.addView(text("4. Create your support plan",20f))
-        content.addView(text("Plan saves your own warning signs and agreed actions. Add an optional trusted phone number to open a text draft when you want a check-in. You choose whether to send it."))
-        content.addView(text("5. Add the home screen shortcut",20f))
-        content.addView(text("Touch and hold an empty area of your Android home screen, open Widgets, find Eden Anchor, then add it. It opens Today, Check-in or Plan. Steps may vary by launcher."))
+        content.addView(text("Get started",20f,ink,true))
+        val taskCount=PrivateStore.tasks(data).size
+        val people=SupportPeople.read(data).size
+        val notification=Reminders.notificationsAvailable(this)
+        val precise=Reminders.exactAvailable(this)
+        fun setupItem(title:String,state:String,description:String,actionLabel:String,needsAttention:Boolean=false,action:()->Unit) {
+            val item=card()
+            item.addView(text(title,18f,ink,true))
+            item.addView(text(state,14f,if(needsAttention) warningInk else accent,true))
+            item.addView(text(description,14f,muted))
+            item.addView(button(actionLabel,false,action))
+        }
+        setupItem("Your schedule",if(taskCount==0) "No tasks yet" else "$taskCount scheduled",
+            "Start with one routine, a medication reminder or a mood check-in.",
+            if(taskCount==0) "Add a task" else "Review schedule",taskCount==0) {
+            if(taskCount==0) addTask() else openTab("Today")
+        }
+        setupItem("Reminders",when { !notification -> "Notifications off"; !precise -> "Alerts may be delayed"; else -> "Notifications and precise alarms allowed" },
+            "Open settings and test an alert with your phone locked. Check sound and vibration before relying on reminders.",
+            "Reminder settings",!notification || !precise) { openTab("Reminders") }
+        setupItem("Support plan",if(people==0) "Optional • no support profiles" else "$people saved support profiles",
+            "Add your warning signs, helpful steps and people you can reach out to.",
+            "Open support plan") { openTab("Plan") }
+        content.addView(text("How to use Anchor",20f,ink,true))
+        fun topic(title:String,description:String,actionLabel:String?=null,action:(()->Unit)?=null) {
+            val panel=card()
+            val details=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;visibility=View.GONE }
+            details.addView(text(description,15f,muted))
+            if(actionLabel!=null && action!=null) details.addView(button(actionLabel,false,action))
+            lateinit var toggle:Button
+            toggle=button(title+" +",false) {
+                val opening=details.visibility!=View.VISIBLE
+                details.visibility=if(opening) View.VISIBLE else View.GONE
+                toggle.text=if(opening) title+" −" else title+" +"
+                toggle.contentDescription=title+", "+if(opening) "expanded" else "collapsed"
+            }.apply { contentDescription=title+", collapsed";textSize=15f }
+            panel.addView(toggle);panel.addView(details)
+        }
+        topic("Record a task or feeling","On Today, choose Record status or Correct status. Medication responses include taken, not taken, unsure and skipped. Use the status that describes what happened. A scheduled check-in saves only when you tap Save check-in. Quick check-ins are available any time.","Open check-in") { openTab("Check-in") }
+        topic("Use NFC tags","For a routine or medication task, open Manage > NFC tag, pair a tag and use Scan NFC tag from Today. Scanning opens your choices. You can always record manually; a tag does not prove completion.")
+        topic("Add or share a photo","On a routine or medication task, tap Record status, then Add photo. Review it, choose Use photo and record your status. View, remove or share from History. You choose the app and recipient; nothing is sent automatically.")
+        topic("Focus mode","From Today, open Focus mode, choose tasks and turn it on. Focus reminders lead to the next unconfirmed task. Pause or turn it off any time. Calls and other apps remain available.","Open focus mode") { openTab("Focus") }
+        topic("Support check-ins","On a task, open Manage > Support check-in reminder. Set an optional prompt with someone you choose. A message opens as a draft; you decide whether to send it. Live automatic delivery is not available.")
         val widgetPanel=card()
-        widgetPanel.addView(text("Home screen privacy",18f,ink,true))
+        widgetPanel.addView(text("Home screen widget",18f,ink,true))
+        widgetPanel.addView(text("Touch and hold an empty area of Android Home, open Widgets, find Eden Anchor and add it. Steps may vary by launcher.",14f,muted))
         val showCounts=CheckBox(this).apply {
             text="Show daily recording counts on widget";isChecked=data.optBoolean(AnchorWidget.PROGRESS_KEY,false);setTextColor(ink);minHeight=dp(48)
         }
@@ -579,18 +615,8 @@ class MainActivity : Activity() {
             if(!persist { it.put(AnchorWidget.PROGRESS_KEY,checked) }) render()
         }
         widgetPanel.addView(showCounts)
-        widgetPanel.addView(text("Off by default. If enabled, anyone looking at your home screen can see dated counts, never names, medications, feelings or notes. The launcher may delay refreshing.",14f,muted))
-        content.addView(button("Go to my schedule") {
-            if(persist{it.put("guideSeen",true)}) {tab="Today";render()}
-        })
-        content.addView(text("6. Optional NFC tags",20f))
-        content.addView(text("For a routine or medication task, open Manage > NFC tag, pair a tag and use Scan NFC tag from Today. Scanning opens the response choices. You can always record manually; a tag does not prove completion."))
-        content.addView(text("7. Optional photo attachments",20f))
-        content.addView(text("On a routine or medication task, tap Record status, then Add photo. Review the thumbnail, choose Use photo, then record your status. View, remove or deliberately share the photo in History. Sharing opens your phone’s share menu so you choose an app and recipient. Nothing is sent automatically."))
-        content.addView(text("8. Optional focus mode",20f))
-        content.addView(text("From Today, open Focus mode, select your tasks and turn it on. Open a focus reminder to review the next unconfirmed task. Pause or turn it off at any time. Calls and other apps remain available."))
-        content.addView(button("Open focus mode",false) { openTab("Focus") })
-        content.addView(text("You can reopen these instructions from Help. Anchor is not an emergency monitoring service."))
+        widgetPanel.addView(text("Off by default. When enabled, anyone looking at your home screen can see dated counts, never names, medications, feelings or notes. The launcher may delay refreshing.",14f,muted))
+        content.addView(text("Your records are private on this device. Anchor does not monitor emergencies or replace your care plan. Keep urgent contacts and backup reminders available.",14f,muted))
     }
     private fun recordResponse(t:DailyTask,day:LocalDate,response:Response,nfcFingerprint:String?=null,photo:ByteArray?=null):Boolean {
         if(!t.allows(response) || (t.kind==TaskKind.CHECK_IN && response!=Response.SKIPPED)) return false
