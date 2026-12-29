@@ -67,6 +67,6 @@ class AnchorPhotoProvider:FileProvider() {
     override fun openFile(uri:Uri,mode:String):ParcelFileDescriptor {
         val app=context ?: throw FileNotFoundException("Unavailable")
         if(mode!="r" || PhotoShare.currentFile(app,uri)==null)throw FileNotFoundException("Unavailable")
-        return super.openFile(uri,mode)
+        return super.openFile(uri,mode) ?: throw FileNotFoundException("Unavailable")
     }
 }
