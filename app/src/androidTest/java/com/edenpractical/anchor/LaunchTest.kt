@@ -33,7 +33,8 @@ class LaunchTest {
                     target!!.performClick()
                 }
                 assertEquals(0,activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
-                assertTrue(hasText(activity.window.decorView,"Your progress"))
+                assertTrue("Daily schedule remains the main destination",hasText(activity.window.decorView,"Daily schedule"))
+                assertNotNull("Quick check-in remains accessible",button(activity.window.decorView,"Quick check-in"))
                 tap("Reminder settings")
                 assertTrue(hasText(activity.window.decorView,"Test a reminder"))
                 tap("Back to Today")
