@@ -53,7 +53,7 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task") } ?: requestedTab(intent) ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
             val date=savedInstanceState?.getString("scheduled_day")
             if(tab=="Check-in" && taskId!=null && date!=null) scheduledCheckIn=taskId to LocalDate.parse(date)
@@ -71,7 +71,7 @@ class MainActivity : Activity() {
         pendingPhoto?.let { outState.putString("photo_task",it.first);outState.putString("photo_day",it.second.toString()) }
     }
     private fun requestedTab(intent: Intent): String? =
-        intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Focus") }
+        intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Focus","Add task") }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); nfcScanner.cancel(); pendingPhoto=null; setIntent(intent)
         if(ready) { requestedTab(intent)?.let { openTab(it) } ?: render() }
@@ -88,7 +88,7 @@ class MainActivity : Activity() {
                     Reminders.rebuild(this)
                     lastExact=exact
                 }
-                if (tab in listOf("Today","Reminders","Focus")) render()
+                if (tab in listOf("Today","Reminders","Focus","Help")) render()
             }
             catch (_: Exception) { ready = false; setContentView(TextView(this).apply { text = "Records unavailable. No data was reset." }) }
         }
@@ -177,7 +177,7 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(4),dp(8),dp(4)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
-            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab=="Support people" && label=="Plan") || (tab=="Focus" && label=="Today")
+            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab=="Support people" && label=="Plan") || (tab in listOf("Focus","Add task","Reminders") && label=="Today")
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=12f; minHeight=dp(56); setPadding(dp(2),dp(4),dp(2),dp(4))
                 val icon=AnchorIcon(label,if(selected) accent else muted,dp(23)); icon.setBounds(0,0,dp(23),dp(23))
@@ -191,7 +191,7 @@ class MainActivity : Activity() {
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) })
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
@@ -291,7 +291,10 @@ class MainActivity : Activity() {
             })
             if(showRecorded) recordedTasks.forEach { taskCard(it) }
         }
-        if(tasks.isEmpty()) shortcuts()
+        if(tasks.isEmpty()) {
+            shortcuts()
+            content.addView(button("Setup & help",false) { openTab("Help") })
+        }
         if(data.optBoolean("showConsistency",true)) {
             val streak=consistencySummary(false)
             val label=if(streak.current==0) "Start a fresh streak" else "${streak.current} day recording streak"
@@ -346,10 +349,23 @@ class MainActivity : Activity() {
         }
         content.addView(button("Back to today",false) { openTab("Today") })
     }
-    private fun addTask() {
-        AlertDialog.Builder(this).setTitle("Add to your day").setItems(arrayOf("Daily routine","Medication reminder","Mood check-in","Choose an example")) { _,which ->
-            when(which) { 0 -> taskDialog(); 1 -> taskDialog(suggestedKind=TaskKind.MEDICATION); 2 -> taskDialog(suggested="Mood check-in",suggestedKind=TaskKind.CHECK_IN); else -> examples() }
-        }.setNegativeButton("Cancel",null).show()
+    private fun addTask() { openTab("Add task") }
+    private fun taskSetup() {
+        section("Add to your day","Choose what you want to remember.")
+        val routine=card()
+        routine.addView(text("Daily routine",19f,ink,true))
+        routine.addView(text("Self-care, meals, bedtime, or anything you want to do regularly.",14f,muted))
+        routine.addView(button("Add routine") { taskDialog() })
+        val medication=card()
+        medication.addView(text("Medication reminder",19f,ink,true))
+        medication.addView(text("A reminder to follow your existing medication schedule.",14f,muted))
+        medication.addView(button("Add medication") { taskDialog(suggestedKind=TaskKind.MEDICATION) })
+        val check=card()
+        check.addView(text("Mood check-in",19f,ink,true))
+        check.addView(text("A quick moment to record how you feel.",14f,muted))
+        check.addView(button("Add check-in") { taskDialog(suggested="Mood check-in",suggestedKind=TaskKind.CHECK_IN) })
+        content.addView(button("Choose an example",false) { examples() })
+        content.addView(button("Back to Today",false) { openTab("Today") })
     }
     private fun manageTask(t:DailyTask) {
         val options=mutableListOf("Edit schedule","Support check-in reminder")
@@ -504,17 +520,20 @@ class MainActivity : Activity() {
     private fun taskDialog(existing: DailyTask? = null, suggested: String = "", suggestedHour: Int = 8, suggestedKind:TaskKind=TaskKind.ROUTINE) {
         val layout = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(8)) }
         val kind=existing?.kind ?: suggestedKind
-        val name = edit("Task name",existing?.title ?: suggested)
+        val name = edit(when(kind) { TaskKind.MEDICATION -> "Medication name or reminder label"; TaskKind.CHECK_IN -> "e.g. Evening check-in"; else -> "e.g. Brush teeth" },existing?.title ?: suggested)
         var hour=existing?.hour?:suggestedHour
         var minute=existing?.minute?:0
         val clock=button(localTime(hour,minute),false) {}
         clock.setOnClickListener {
             TimePickerDialog(this,{ _,h,m -> hour=h;minute=m;clock.text=localTime(h,m) },hour,minute,android.text.format.DateFormat.is24HourFormat(this)).show()
         }
-        val follow=CheckBox(this).apply { text="Remind again after 15 and 30 minutes if unconfirmed"; isChecked=existing?.followUps?:false }
+        val follow=CheckBox(this).apply { text="Follow-up reminders"; isChecked=existing?.followUps?:false;setTextColor(ink);minHeight=dp(48) }
         layout.addView(text(kindLabel(kind),14f,accent,true))
         layout.addView(text("Name",15f,ink,true));layout.addView(name)
-        layout.addView(text("Daily time",15f,ink,true));layout.addView(clock);layout.addView(follow)
+        layout.addView(text("Daily time",15f,ink,true));layout.addView(clock)
+        layout.addView(text(if(kind==TaskKind.MEDICATION) "Use the time from your care plan." else "Tap the time to change it.",14f,muted))
+        layout.addView(follow)
+        layout.addView(text("Repeat after 15 and 30 minutes if you haven’t recorded a response.",14f,muted))
         val dialog=AlertDialog.Builder(this).setTitle(if(existing==null)"Add to your schedule" else "Edit schedule")
             .setView(ScrollView(this).apply { addView(layout) })
             .setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
@@ -524,14 +543,14 @@ class MainActivity : Activity() {
             val t=DailyTask(existing?.id?:UUID.randomUUID().toString(),title,hour,minute,kind,follow.isChecked)
             if(persist { PrivateStore.putTasks(it,PrivateStore.tasks(it).filterNot{x->x.id==t.id}+t) }) {
                 try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Saved, but reminder setup failed. Reopen Anchor to retry.",Toast.LENGTH_LONG).show() }
-                dialog.dismiss();render()
+                dialog.dismiss();openTab("Today")
             }
         } };dialog.show()
     }
     private fun examples() {
         val suggestions=listOf(
-            Triple("Morning check-in",8,TaskKind.CHECK_IN),Triple("Drink water",9,TaskKind.ROUTINE),Triple("Lunch",12,TaskKind.ROUTINE),
-            Triple("Afternoon check-in",15,TaskKind.CHECK_IN),Triple("Evening reflection",20,TaskKind.CHECK_IN),Triple("Prepare for tomorrow",21,TaskKind.ROUTINE)
+            Triple("Morning check-in",8,TaskKind.CHECK_IN),Triple("Brush teeth",8,TaskKind.ROUTINE),Triple("Drink water",9,TaskKind.ROUTINE),Triple("Lunch",12,TaskKind.ROUTINE),
+            Triple("Afternoon check-in",15,TaskKind.CHECK_IN),Triple("Evening reflection",20,TaskKind.CHECK_IN),Triple("Journal",20,TaskKind.ROUTINE),Triple("Prepare for tomorrow",21,TaskKind.ROUTINE)
         )
         AlertDialog.Builder(this).setTitle("Choose an example")
             .setItems(suggestions.map{it.first}.toTypedArray()){_,index->
@@ -539,23 +558,56 @@ class MainActivity : Activity() {
             }.setNegativeButton("Cancel",null).show()
     }
     private fun guide() {
-        content.addView(text("Start with one small step",24f))
-        content.addView(text("Anchor is your private place to organize your day. You can change or remove tasks any time. Nothing is automatically sent to anyone."))
+        section("Help & setup","Start with one small step. You can change everything later.")
         content.addView(button("Go to my schedule") {
-            if(persist{it.put("guideSeen",true)}) {tab="Today";render()}
+            if(persist{it.put("guideSeen",true)}) openTab("Today")
         })
-        content.addView(text("1. Set up your schedule",20f))
-        content.addView(text("On Today, tap Add task and choose a routine, medication reminder, mood check-in, or example. Choose a time that works for you. Use your care team's instructions for medication reminders."))
-        content.addView(text("2. Turn on reminders",20f))
-        content.addView(text("On Today, open Reminder settings. If a permission is off, follow its button. Tap Test a reminder and lock your screen to check it before relying on it. Phone settings can delay or silence alarms."))
-        content.addView(text("3. Record and reflect",20f))
-        content.addView(text("Tap Record status or Correct status. Medication responses include taken, not taken, unsure and skipped. Don't guess if you're unsure. A scheduled mood check-in opens the feelings screen and is recorded when you save. Quick check-in is also available any time."))
-        content.addView(text("4. Create your support plan",20f))
-        content.addView(text("Plan saves your own warning signs and agreed actions. Add an optional trusted phone number to open a text draft when you want a check-in. You choose whether to send it."))
-        content.addView(text("5. Add the home screen shortcut",20f))
-        content.addView(text("Touch and hold an empty area of your Android home screen, open Widgets, find Eden Anchor, then add it. It opens Today, Check-in or Plan. Steps may vary by launcher."))
+        content.addView(text("Get started",20f,ink,true))
+        val taskCount=PrivateStore.tasks(data).size
+        val people=SupportPeople.read(data).size
+        val notification=Reminders.notificationsAvailable(this)
+        val precise=Reminders.exactAvailable(this)
+        fun setupItem(title:String,state:String,description:String,actionLabel:String,needsAttention:Boolean=false,action:()->Unit) {
+            val item=card()
+            item.addView(text(title,18f,ink,true))
+            item.addView(text(state,14f,if(needsAttention) warningInk else accent,true))
+            item.addView(text(description,14f,muted))
+            item.addView(button(actionLabel,false,action))
+        }
+        setupItem("Your schedule",if(taskCount==0) "No tasks yet" else "$taskCount scheduled",
+            "Start with one routine, a medication reminder or a mood check-in.",
+            if(taskCount==0) "Add a task" else "Review schedule",taskCount==0) {
+            if(taskCount==0) addTask() else openTab("Today")
+        }
+        setupItem("Reminders",when { !notification -> "Notifications off"; !precise -> "Alerts may be delayed"; else -> "Notifications and precise alarms allowed" },
+            "Open settings and test an alert with your phone locked. Check sound and vibration before relying on reminders.",
+            "Reminder settings",!notification || !precise) { openTab("Reminders") }
+        setupItem("Support plan",if(people==0) "Optional • no support profiles" else "$people saved support profiles",
+            "Add your warning signs, helpful steps and people you can reach out to.",
+            "Open support plan") { openTab("Plan") }
+        content.addView(text("How to use Anchor",20f,ink,true))
+        fun topic(title:String,description:String,actionLabel:String?=null,action:(()->Unit)?=null) {
+            val panel=card()
+            val details=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;visibility=View.GONE }
+            details.addView(text(description,15f,muted))
+            if(actionLabel!=null && action!=null) details.addView(button(actionLabel,false,action))
+            lateinit var toggle:Button
+            toggle=button(title+" +",false) {
+                val opening=details.visibility!=View.VISIBLE
+                details.visibility=if(opening) View.VISIBLE else View.GONE
+                toggle.text=if(opening) title+" −" else title+" +"
+                toggle.contentDescription=title+", "+if(opening) "expanded" else "collapsed"
+            }.apply { contentDescription=title+", collapsed";textSize=15f }
+            panel.addView(toggle);panel.addView(details)
+        }
+        topic("Record a task or feeling","On Today, choose Record status or Correct status. Medication responses include taken, not taken, unsure and skipped. Use the status that describes what happened. A scheduled check-in saves only when you tap Save check-in. Quick check-ins are available any time.","Open check-in") { openTab("Check-in") }
+        topic("Use NFC tags","For a routine or medication task, open Manage > NFC tag, pair a tag and use Scan NFC tag from Today. Scanning opens your choices. You can always record manually; a tag does not prove completion.")
+        topic("Add or share a photo","On a routine or medication task, tap Record status, then Add photo. Review it, choose Use photo and record your status. View, remove or share from History. You choose the app and recipient; nothing is sent automatically.")
+        topic("Focus mode","From Today, open Focus mode, choose tasks and turn it on. Focus reminders lead to the next unconfirmed task. Pause or turn it off any time. Calls and other apps remain available.","Open focus mode") { openTab("Focus") }
+        topic("Support check-ins","On a task, open Manage > Support check-in reminder. Set an optional prompt with someone you choose. A message opens as a draft; you decide whether to send it. Live automatic delivery is not available.")
         val widgetPanel=card()
-        widgetPanel.addView(text("Home screen privacy",18f,ink,true))
+        widgetPanel.addView(text("Home screen widget",18f,ink,true))
+        widgetPanel.addView(text("Touch and hold an empty area of Android Home, open Widgets, find Eden Anchor and add it. Steps may vary by launcher.",14f,muted))
         val showCounts=CheckBox(this).apply {
             text="Show daily recording counts on widget";isChecked=data.optBoolean(AnchorWidget.PROGRESS_KEY,false);setTextColor(ink);minHeight=dp(48)
         }
@@ -563,18 +615,8 @@ class MainActivity : Activity() {
             if(!persist { it.put(AnchorWidget.PROGRESS_KEY,checked) }) render()
         }
         widgetPanel.addView(showCounts)
-        widgetPanel.addView(text("Off by default. If enabled, anyone looking at your home screen can see dated counts, never names, medications, feelings or notes. The launcher may delay refreshing.",14f,muted))
-        content.addView(button("Go to my schedule") {
-            if(persist{it.put("guideSeen",true)}) {tab="Today";render()}
-        })
-        content.addView(text("6. Optional NFC tags",20f))
-        content.addView(text("For a routine or medication task, open Manage > NFC tag, pair a tag and use Scan NFC tag from Today. Scanning opens the response choices. You can always record manually; a tag does not prove completion."))
-        content.addView(text("7. Optional photo attachments",20f))
-        content.addView(text("On a routine or medication task, tap Record status, then Add photo. Review the thumbnail, choose Use photo, then record your status. View, remove or deliberately share the photo in History. Sharing opens your phone’s share menu so you choose an app and recipient. Nothing is sent automatically."))
-        content.addView(text("8. Optional focus mode",20f))
-        content.addView(text("From Today, open Focus mode, select your tasks and turn it on. Open a focus reminder to review the next unconfirmed task. Pause or turn it off at any time. Calls and other apps remain available."))
-        content.addView(button("Open focus mode",false) { openTab("Focus") })
-        content.addView(text("You can reopen these instructions from Help. Anchor is not an emergency monitoring service."))
+        widgetPanel.addView(text("Off by default. When enabled, anyone looking at your home screen can see dated counts, never names, medications, feelings or notes. The launcher may delay refreshing.",14f,muted))
+        content.addView(text("Your records are private on this device. Anchor does not monitor emergencies or replace your care plan. Keep urgent contacts and backup reminders available.",14f,muted))
     }
     private fun recordResponse(t:DailyTask,day:LocalDate,response:Response,nfcFingerprint:String?=null,photo:ByteArray?=null):Boolean {
         if(!t.allows(response) || (t.kind==TaskKind.CHECK_IN && response!=Response.SKIPPED)) return false
@@ -606,7 +648,14 @@ class MainActivity : Activity() {
         if(t.kind==TaskKind.CHECK_IN) { openScheduledCheckIn(t,day);return }
         val options = Response.entries.filter(t::allows)
         val title=when { photo!=null -> "Photo attached — record your response"; nfcFingerprint!=null -> "Tag matched — record your response"; else -> "Record your response" }
-        val builder=AlertDialog.Builder(this).setTitle(title)
+        val heading=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(22),dp(20),dp(22),dp(8)) }
+        heading.addView(text(title,18f,ink,true))
+        heading.addView(text(t.title,20f,ink,true))
+        heading.addView(text(day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))+" • "+localTime(t.hour,t.minute)+" • "+kindLabel(t.kind),14f,muted))
+        val existing=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status")
+        if(!existing.isNullOrBlank()) heading.addView(text("Previously recorded: "+statusLabel(existing),14f,muted))
+        heading.addView(text("Choose what actually happened.",14f,muted))
+        val builder=AlertDialog.Builder(this).setCustomTitle(heading)
             .setItems(options.map { it.name.replace('_',' ').lowercase().replaceFirstChar { c -> c.uppercase() } }.toTypedArray()) { _,which ->
                 if(recordResponse(t,day,options[which],nfcFingerprint,photo)) render()
             }.setNegativeButton("Cancel",null)
@@ -736,8 +785,19 @@ class MainActivity : Activity() {
             panel.addView(row)
         }
         mood?.let { chooseMood(it-1) }
-        panel.addView(text("Notes (optional)",15f,ink,true))
-        val note=edit("Anything you want to remember?",previous?.optString("note").orEmpty(),multiline=true);panel.addView(note)
+        val note=edit("Anything you want to remember?",previous?.optString("note").orEmpty(),multiline=true)
+        val noteLabel=text("Notes (optional)",15f,ink,true)
+        val hasNote=note.text.isNotBlank()
+        note.visibility=if(hasNote) View.VISIBLE else View.GONE
+        noteLabel.visibility=note.visibility
+        lateinit var reveal:Button
+        reveal=button("Add a note (optional)",false) {
+            reveal.visibility=View.GONE
+            noteLabel.visibility=View.VISIBLE;note.visibility=View.VISIBLE
+            note.requestFocus()
+        }
+        reveal.visibility=if(hasNote) View.GONE else View.VISIBLE
+        panel.addView(reveal);panel.addView(noteLabel);panel.addView(note)
         panel.addView(button("Save check-in") {
             val selected=mood
             if(selected==null){Toast.makeText(this,"Choose a feeling",Toast.LENGTH_SHORT).show();return@button}
@@ -799,7 +859,12 @@ class MainActivity : Activity() {
             row.addView(text(heading,18f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
             row.addView(button("Edit",false) { editField(i) }.apply { contentDescription=labels[i]; textSize=14f },LinearLayout.LayoutParams(-2,-2))
             panel.addView(row)
-            panel.addView(text(if(value.isEmpty()) "Not added yet" else value,15f,if(value.isEmpty()) muted else ink))
+            val emptyHint=when(i) {
+                0 -> "Add changes you notice when you might need extra support."
+                1 -> "Add the steps that help you, including steps from your care plan."
+                else -> "Not added yet"
+            }
+            panel.addView(text(if(value.isEmpty()) emptyHint else value,15f,if(value.isEmpty()) muted else ink))
             if(i>=2) panel.addView(text("Kept from your earlier plan. You can add this person to your support profiles.",14f,muted))
             if(i==3 && SupportPeople.validPhone(value) && value.isNotBlank()) panel.addView(button("Open message draft",false) { draftSupportMessage(value) })
         }
@@ -815,7 +880,8 @@ class MainActivity : Activity() {
     private fun supportPeople() {
         section("Support people","Choose people based on what you need and what works for you.")
         val people=SupportPeople.read(data)
-        val filter=card(fill=Color.rgb(223,239,231))
+        content.addView(button("+ Add support person") { supportPersonEditor(null) })
+        val filter=card(fill=soft)
         filter.addView(text("What would help right now?",19f,ink,true))
         filter.addView(button(supportSituation?.label ?: "All situations",false) {
             val choices=listOf("All situations")+SupportSituation.entries.map { it.label }
@@ -824,7 +890,7 @@ class MainActivity : Activity() {
                     supportSituation=if(i==0) null else SupportSituation.entries[i-1];render()
                 }.setNegativeButton("Cancel",null).show()
         })
-        filter.addView(text("Matches are based only on the situations you assign. You can always view everyone.",14f,muted))
+        filter.addView(text("Your choices determine the matches. Choose All situations to see everyone.",13f,muted))
         val matches=SupportPeople.matching(people,supportSituation)
         if(matches.isEmpty()) {
             val empty=card()
@@ -837,8 +903,14 @@ class MainActivity : Activity() {
             if(person.relationship.isNotBlank()) panel.addView(text(person.relationship,15f,muted))
             fun detail(label:String,value:String) {
                 if(value.isNotBlank()) {
-                    panel.addView(text(label,14f,accent,true))
-                    panel.addView(text(value,15f,ink))
+                    val boundary=label.startsWith("Boundaries")
+                    val block=LinearLayout(this).apply {
+                        orientation=LinearLayout.VERTICAL;setPadding(dp(10),dp(7),dp(10),dp(7))
+                        background=surface(if(boundary) warningFill else canvas,10)
+                    }
+                    block.addView(text(label,13f,if(boundary) warningInk else accent,true))
+                    block.addView(text(value,15f,ink))
+                    panel.addView(block,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(6)})
                 }
             }
             detail("Good for",person.situations.joinToString(" • ") { it.label })
@@ -848,7 +920,6 @@ class MainActivity : Activity() {
             if(person.phone.isNotBlank()) panel.addView(button("Open message draft") { draftSupportMessage(person.phone) })
             panel.addView(button("Edit profile",false) { supportPersonEditor(person) })
         }
-        content.addView(button("+ Add support person") { supportPersonEditor(null) })
         content.addView(button("Back to my plan",false) { openTab("Plan") })
         content.addView(text("Your notes are private. Messages only open as a draft; nothing is sent automatically.",14f,muted))
         content.addView(text("Anchor does not monitor emergencies. Keep urgent contacts and your care plan available outside the app.",14f,muted))
@@ -918,6 +989,48 @@ class MainActivity : Activity() {
         if(days.none { it.total>0 }) {
             summary.addView(text("No check-ins in this period. Start whenever you're ready.",15f,muted))
             summary.addView(button("Start a check-in",false){openTab("Check-in")})
+        }
+        if(days.any { it.total>0 }) {
+            val calendar=card()
+            calendar.addView(text("Mood calendar",20f,ink,true))
+            calendar.addView(text("Each number counts a recorded feeling. Blank cells are not a mood rating.",14f,muted))
+            val labels=MoodHistory.labels
+            val weeks=days.asReversed().chunked(7).map { it.asReversed() }
+            val shortDate=DateTimeFormatter.ofPattern("MMM d")
+            for(week in weeks) {
+                calendar.addView(text(week.first().date.format(shortDate)+" – "+week.last().date.format(shortDate),14f,accent,true).apply {
+                    setPadding(0,dp(10),0,dp(4))
+                })
+                val headings=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+                headings.addView(text("Feeling",12f,muted,true),LinearLayout.LayoutParams(dp(76),-2))
+                for(day in week) {
+                    val dateLabel=text(day.date.dayOfMonth.toString(),12f,ink,true).apply { gravity=Gravity.CENTER;contentDescription=day.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)) }
+                    headings.addView(dateLabel,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(1);marginEnd=dp(1) })
+                }
+                calendar.addView(headings)
+                for(mood in 4 downTo 0) {
+                    val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+                    row.addView(text(labels[mood],12f,ink),LinearLayout.LayoutParams(dp(76),-2))
+                    week.forEach { day ->
+                        val count=day.counts[mood]
+                        val cell=text(if(count==0) "·" else if(count>99) "99+" else count.toString(),12f,if(count==0) muted else accent,true).apply {
+                            gravity=Gravity.CENTER;minHeight=dp(30)
+                            background=surface(if(count==0) canvas else soft,6)
+                            contentDescription=day.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))+", "+labels[mood]+": $count check-ins"
+                        }
+                        row.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply {marginStart=dp(1);marginEnd=dp(1);topMargin=dp(2)})
+                    }
+                    calendar.addView(row)
+                }
+                val totals=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+                totals.addView(text("Recorded",12f,muted,true),LinearLayout.LayoutParams(dp(76),-2))
+                week.forEach { day ->
+                    totals.addView(text(if(day.total==0) "–" else if(day.total>99) "99+" else day.total.toString(),12f,ink,true).apply {
+                        gravity=Gravity.CENTER; contentDescription=day.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))+", ${day.total} total check-ins"
+                    },LinearLayout.LayoutParams(0,-2,1f))
+                }
+                calendar.addView(totals)
+            }
         }
         val panel=card()
         panel.addView(text("Daily feelings",19f,ink,true))
