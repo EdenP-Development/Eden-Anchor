@@ -105,7 +105,10 @@ object Reminders {
         if (now.toInstant().toEpochMilli() - millis > 60 * 60 * 1000L) return
         val support=Accountability.slot(data,task,day,now.zone)?.toInstant()?.toEpochMilli()==millis
         val focus=!support && FocusMode.due(data,now).any { it.id==task.id }
-        show(context,task.id,PersonalAnchors.reminder(PersonalAnchors.tone(data),support,focus),focus)
+        val preferences=context.getSharedPreferences("anchor_phrase_rotation",Context.MODE_PRIVATE)
+        ReminderPhraseRotation.post(preferences,PersonalAnchors.tone(data),ReminderPhrases.context(support,focus)) { message ->
+            show(context,task.id,message,focus)
+        }
     }
 }
 class ReminderReceiver : BroadcastReceiver() {
