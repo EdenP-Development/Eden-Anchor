@@ -98,6 +98,15 @@ class MainActivity : Activity() {
         super.onPause()
     }
     private fun dp(n: Int) = (n*resources.displayMetrics.density).toInt()
+    private fun stackRows()=AnchorLayout.stack(resources.configuration.screenWidthDp,resources.configuration.fontScale)
+    private fun flexibleRow()=LinearLayout(this).apply {
+        orientation=if(stackRows()) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        gravity=Gravity.CENTER_VERTICAL
+    }
+    private fun flexibleSlot(weighted:Boolean=true,second:Boolean=false)=
+        if(stackRows()) LinearLayout.LayoutParams(-1,-2).apply { if(second) topMargin=dp(4) }
+        else if(weighted) LinearLayout.LayoutParams(0,-2,1f).apply { if(second) marginStart=dp(4) else marginEnd=dp(4) }
+        else LinearLayout.LayoutParams(-2,-2)
     private fun surface(color: Int, radius: Int = 16, border: Int? = null) = GradientDrawable().apply {
         setColor(color); cornerRadius=dp(radius).toFloat()
         border?.let { setStroke(dp(1),it) }
@@ -107,7 +116,7 @@ class MainActivity : Activity() {
         if(bold) setTypeface(typeface,Typeface.BOLD)
     }
     private fun button(label: String, primary: Boolean = true, action: () -> Unit) = Button(this).apply {
-        text=label; isAllCaps=false; textSize=15f; minHeight=dp(48)
+        text=label; isAllCaps=false; textSize=15f; minHeight=dp(48);minWidth=0;minimumWidth=0
         setTextColor(if(primary) Color.WHITE else accent)
         stateListAnimator=null; elevation=0f
         background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,38,100,86)),surface(if(primary) accent else Color.rgb(229,240,234),12),null)
@@ -132,7 +141,7 @@ class MainActivity : Activity() {
         return view
     }
     private fun section(title:String, subtitle:String?=null) {
-        content.addView(text(title,23f,ink,true))
+        content.addView(text(title,23f,ink,true).apply { if(Build.VERSION.SDK_INT>=28) isAccessibilityHeading=true })
         if(subtitle!=null) content.addView(text(subtitle,15f,muted))
     }
     private fun openTab(next:String) { scheduledCheckIn=null; tab=next; render() }
@@ -167,7 +176,11 @@ class MainActivity : Activity() {
         brandGroup.addView(text("Eden Anchor",19f,ink,true))
         if(packageName.endsWith(".qa")) brandGroup.addView(text("QA • test data only",11f,muted))
         heading.addView(brandGroup,LinearLayout.LayoutParams(0,-2,1f))
-        val help=button("Help",false) { openTab("Help") }.apply { background=surface(Color.TRANSPARENT,12); textSize=14f }
+        val parentTab=AnchorLayout.parent(tab,scheduledCheckIn!=null)
+        val help=button(if(parentTab==null) "Help" else "Back",false) { openTab(parentTab ?: "Help") }.apply {
+            background=surface(Color.TRANSPARENT,12);textSize=14f
+            if(parentTab!=null) contentDescription="Back to "+parentTab
+        }
         heading.addView(help,LinearLayout.LayoutParams(-2,-2))
         root.addView(heading)
         content = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(14),dp(6),dp(14),dp(12)) }
@@ -203,9 +216,9 @@ class MainActivity : Activity() {
         val dueCount=tasks.count { status(it)=="UNCONFIRMED" && !it.occurrence(day,now.zone).isAfter(now) }
         if(tasks.isNotEmpty()) {
             val progress=card(fill=soft)
-            val summary=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
-            summary.addView(text("$recorded of ${tasks.size} recorded",18f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
-            summary.addView(text(if(dueCount>0) "$dueCount to review" else "No tasks due",13f,accent,true))
+            val summary=flexibleRow()
+            summary.addView(text("$recorded of ${tasks.size} recorded",18f,ink,true),flexibleSlot())
+            summary.addView(text(if(dueCount>0) "$dueCount to review" else "No tasks due",13f,accent,true),flexibleSlot(false,true))
             progress.addView(summary)
             progress.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {
                 max=tasks.size; this.progress=recorded; progressTintList=ColorStateList.valueOf(accent)
@@ -216,28 +229,28 @@ class MainActivity : Activity() {
         val exact=Reminders.exactAvailable(this)
         if(!allowed || !exact) {
             val warning=card(fill=warningFill)
-            val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
-            row.addView(text(if(!allowed) "Notifications off" else "Alerts may be delayed",14f,warningInk,true),LinearLayout.LayoutParams(0,-2,1f))
+            val row=flexibleRow()
+            row.addView(text(if(!allowed) "Notifications off" else "Alerts may be delayed",14f,warningInk,true),flexibleSlot())
             row.addView(button("Reminder settings",false) { openTab("Reminders") }.apply {
-                textSize=12f;setTextColor(warningInk);background=surface(paper,12)
-            },LinearLayout.LayoutParams(-2,-2))
+                textSize=if(stackRows()) 15f else 12f;setTextColor(warningInk);background=surface(paper,12)
+            },flexibleSlot(false,true))
             warning.addView(row)
         }
         val focusDue=FocusMode.due(data,now).size
         val focusLabel=when { !FocusMode.enabled(data) -> "Focus mode"; FocusMode.paused(data,now) -> "Focus paused"; focusDue>0 -> "Focus • $focusDue to review"; else -> "Focus active" }
         fun shortcuts() {
-            val row=LinearLayout(this)
-            row.addView(button("Quick check-in",false) { openTab("Check-in") },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd=dp(4) })
-            row.addView(button(focusLabel,false) { openTab("Focus") },LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(4) })
+            val row=flexibleRow()
+            row.addView(button("Quick check-in",false) { openTab("Check-in") },flexibleSlot())
+            row.addView(button(focusLabel,false) { openTab("Focus") },flexibleSlot(true,true))
             content.addView(row,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(2);bottomMargin=dp(10) })
         }
         if(tasks.isNotEmpty()) shortcuts()
         val pending=tasks.filter { status(it)=="UNCONFIRMED" }
         val recordedTasks=tasks.filter { status(it)!="UNCONFIRMED" }
         val next=pending.firstOrNull()
-        val actions=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
-        actions.addView(text("Daily schedule",20f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
-        if(tasks.isNotEmpty()) actions.addView(button("+ Add task") { addTask() },LinearLayout.LayoutParams(-2,-2))
+        val actions=flexibleRow()
+        actions.addView(text("Daily schedule",20f,ink,true),flexibleSlot())
+        if(tasks.isNotEmpty()) actions.addView(button("+ Add task") { addTask() },flexibleSlot(false,true))
         content.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
         if(tasks.isEmpty()) {
             val empty=card()
@@ -251,12 +264,12 @@ class MainActivity : Activity() {
             val tile=card(fill=paper)
             if(highlight) tile.background=surface(paper,18,accent)
             if(highlight) tile.addView(text(if(due.isAfter(now)) "Next up" else "Needs review",13f,if(due.isAfter(now)) accent else warningInk,true))
-            val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+            val row=flexibleRow()
             val labels=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
             labels.addView(text(localTime(t.hour,t.minute)+" • "+kindLabel(t.kind),14f,muted))
             labels.addView(text(t.title,18f,ink,true))
-            row.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
-            row.addView(button("Manage",false) { manageTask(t) }.apply { textSize=13f; background=surface(canvas,12) },LinearLayout.LayoutParams(-2,-2))
+            row.addView(labels,flexibleSlot())
+            row.addView(button("Manage",false) { manageTask(t) }.apply { textSize=if(stackRows()) 15f else 13f; background=surface(canvas,12) },flexibleSlot(false,true))
             tile.addView(row)
             val display=if(state=="UNCONFIRMED") { if(due.isAfter(now)) "Upcoming" else "Due • unconfirmed" } else statusLabel(state)
             if(!highlight || state!="UNCONFIRMED") tile.addView(text(display,15f,if(state in listOf("COMPLETE","TAKEN")) accent else muted,true))
@@ -772,7 +785,7 @@ class MainActivity : Activity() {
                 val icon=AnchorIcon("mood",if(selected) Color.WHITE else accent,dp(28),i+1);icon.setBounds(0,0,dp(28),dp(28));item.setCompoundDrawables(null,icon,null,null)
             }
         }
-        listOf(0..2,3..4).forEach { indices ->
+        (if(stackRows()) listOf(0..1,2..3,4..4) else listOf(0..2,3..4)).forEach { indices ->
             val row=LinearLayout(this)
             indices.forEach { i ->
                 val item=button(moods[i],false) { chooseMood(i) }.apply {
@@ -854,10 +867,10 @@ class MainActivity : Activity() {
             val value=previous.optString(key,"").trim()
             if(i>=2 && value.isEmpty()) return@forEachIndexed
             val panel=card()
-            val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+            val row=flexibleRow()
             val heading=when(i) { 2 -> "Previously saved contact notes"; 3 -> "Previously saved phone"; else -> label }
-            row.addView(text(heading,18f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
-            row.addView(button("Edit",false) { editField(i) }.apply { contentDescription=labels[i]; textSize=14f },LinearLayout.LayoutParams(-2,-2))
+            row.addView(text(heading,18f,ink,true),flexibleSlot())
+            row.addView(button("Edit",false) { editField(i) }.apply { contentDescription=labels[i]; textSize=14f },flexibleSlot(false,true))
             panel.addView(row)
             val emptyHint=when(i) {
                 0 -> "Add changes you notice when you might need extra support."
@@ -995,14 +1008,16 @@ class MainActivity : Activity() {
             calendar.addView(text("Mood calendar",20f,ink,true))
             calendar.addView(text("Each number counts a recorded feeling. Blank cells are not a mood rating.",14f,muted))
             val labels=MoodHistory.labels
-            val weeks=days.asReversed().chunked(7).map { it.asReversed() }
+            val columns=AnchorLayout.calendarColumns(resources.configuration.screenWidthDp,resources.configuration.fontScale)
+            val labelWidth=if(stackRows()) dp(96) else dp(76)
+            val weeks=days.asReversed().chunked(columns).map { it.asReversed() }
             val shortDate=DateTimeFormatter.ofPattern("MMM d")
             for(week in weeks) {
                 calendar.addView(text(week.first().date.format(shortDate)+" – "+week.last().date.format(shortDate),14f,accent,true).apply {
                     setPadding(0,dp(10),0,dp(4))
                 })
                 val headings=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
-                headings.addView(text("Feeling",12f,muted,true),LinearLayout.LayoutParams(dp(76),-2))
+                headings.addView(text("Feeling",12f,muted,true),LinearLayout.LayoutParams(labelWidth,-2))
                 for(day in week) {
                     val dateLabel=text(day.date.dayOfMonth.toString(),12f,ink,true).apply { gravity=Gravity.CENTER;contentDescription=day.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)) }
                     headings.addView(dateLabel,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(1);marginEnd=dp(1) })
@@ -1010,7 +1025,7 @@ class MainActivity : Activity() {
                 calendar.addView(headings)
                 for(mood in 4 downTo 0) {
                     val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
-                    row.addView(text(labels[mood],12f,ink),LinearLayout.LayoutParams(dp(76),-2))
+                    row.addView(text(labels[mood],12f,ink),LinearLayout.LayoutParams(labelWidth,-2))
                     week.forEach { day ->
                         val count=day.counts[mood]
                         val cell=text(if(count==0) "·" else if(count>99) "99+" else count.toString(),12f,if(count==0) muted else accent,true).apply {
@@ -1023,7 +1038,7 @@ class MainActivity : Activity() {
                     calendar.addView(row)
                 }
                 val totals=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
-                totals.addView(text("Recorded",12f,muted,true),LinearLayout.LayoutParams(dp(76),-2))
+                totals.addView(text("Recorded",12f,muted,true),LinearLayout.LayoutParams(labelWidth,-2))
                 week.forEach { day ->
                     totals.addView(text(if(day.total==0) "–" else if(day.total>99) "99+" else day.total.toString(),12f,ink,true).apply {
                         gravity=Gravity.CENTER; contentDescription=day.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))+", ${day.total} total check-ins"
@@ -1119,9 +1134,9 @@ class MainActivity : Activity() {
     }
     private fun history() {
         section("History","Your private record, newest first.")
-        val insights=LinearLayout(this)
-        insights.addView(button("Mood over time",false) { openTab("Mood history") },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd=dp(4) })
-        insights.addView(button("My consistency",false) { openTab("Consistency") },LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(4) })
+        val insights=flexibleRow()
+        insights.addView(button("Mood over time",false) { openTab("Mood history") },flexibleSlot())
+        insights.addView(button("My consistency",false) { openTab("Consistency") },flexibleSlot(true,true))
         content.addView(insights,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
         val log=data.optJSONArray("responseLog")?:JSONArray()
         val checks=data.optJSONArray("checkIns")?:JSONArray()

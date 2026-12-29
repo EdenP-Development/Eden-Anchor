@@ -1,0 +1,19 @@
+package com.edenpractical.anchor
+
+/** Keep large-font and compact layouts readable without overriding system text scaling. */
+object AnchorLayout {
+    fun stack(widthDp:Int,fontScale:Float):Boolean =
+        (widthDp in 1..359) || fontScale>=1.3f
+    fun calendarColumns(widthDp:Int,fontScale:Float):Int = when {
+        widthDp in 1..339 || fontScale>=1.7f -> 3
+        stack(widthDp,fontScale) -> 4
+        else -> 7
+    }
+    fun parent(tab:String,scheduled:Boolean=false):String? = when(tab) {
+        "Help","Reminders","Focus","Add task" -> "Today"
+        "Support people" -> "Plan"
+        "Mood history","Consistency" -> "History"
+        "Check-in" -> if(scheduled) "Today" else null
+        else -> null
+    }
+}
