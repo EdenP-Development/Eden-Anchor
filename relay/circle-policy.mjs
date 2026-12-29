@@ -2,7 +2,16 @@
 // authenticatedSender and pair MUST come from verified server-side identity/storage,
 // never from event JSON. Integrate with an atomic grant/replay claim before delivery.
 const ID=/^[a-f0-9]{64}$/;
-const KINDS=new Set(["thinking_of_you","love","hug","here_for_you","talk_when_free"]);
+// A label is rendered only for a signal chosen by the sending person. Not a generated personal note.
+const LABELS=Object.freeze({
+  thinking_of_you:"I'm thinking of you",
+  love:"I love you",
+  hug:"Sending you a hug",
+  here_for_you:"I'm here for you",
+  talk_when_free:"Let's talk when we're free"
+});
+const KINDS=new Set(Object.keys(LABELS));
+export const connectionText=kind=>KINDS.has(kind)?LABELS[kind]:null;
 const sentKeys="createdAt,eventId,kind,pairId,revision";
 const ttl=24*60*60*1000, skew=5*60*1000;
 const id=x=>typeof x==="string"&&ID.test(x);

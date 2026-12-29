@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {authorizeConnection} from "./circle-policy.mjs";
+import {authorizeConnection,connectionText} from "./circle-policy.mjs";
 const a="a".repeat(64),b="b".repeat(64),outsider="c".repeat(64),pairId="d".repeat(64);
 const now=1800000000000;
 const event={pairId,eventId:"e".repeat(64),kind:"thinking_of_you",createdAt:now,revision:1};
@@ -8,6 +8,12 @@ const fixture=()=>({authenticatedSender:a,now,event:{...event},pair:{id:pairId,r
   {id:a,accepted:true,connectionEnabled:true,paused:false},
   {id:b,accepted:true,connectionEnabled:true,paused:false}
 ]}});
+test("chosen connection signals have exact natural wording",()=>{
+  assert.equal(connectionText("love"),"I love you");
+  assert.equal(connectionText("thinking_of_you"),"I'm thinking of you");
+  assert.equal(connectionText("unsupported"),null);
+  assert.equal(connectionText("constructor"),null);
+});
 test("both adults can send the same supported manual signals to each other",()=>{
   for(const kind of ["thinking_of_you","love","hug","here_for_you","talk_when_free"]){
     const f=fixture();f.event.kind=kind;
