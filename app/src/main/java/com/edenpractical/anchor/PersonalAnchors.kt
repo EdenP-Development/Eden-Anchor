@@ -61,22 +61,7 @@ object PersonalAnchors {
     }
     fun tone(data:JSONObject)=ReminderTone.entries.firstOrNull { it.name==data.optString(TONE) }?:ReminderTone.BALANCED
     fun setTone(data:JSONObject,tone:ReminderTone) { data.put(TONE,tone.name) }
-    // Fixed generic copy only: never include personal notes, contacts, task names, mood or medication.
-    fun reminder(tone:ReminderTone,support:Boolean,focus:Boolean):String = when(tone) {
-        ReminderTone.GENTLE -> when {
-            support -> "If you need someone, take a moment to reach out."
-            focus -> "Let's make a little space for something you wanted to do."
-            else -> "Take a moment for yourself when you're ready. It's time to check in."
-        }
-        ReminderTone.BALANCED -> when {
-            support -> "You don't have to handle everything alone. Time to reach out if you need to."
-            focus -> "Let's check in on what you planned before moving on."
-            else -> "Hey, time to check in. Let's see how things are going."
-        }
-        ReminderTone.DIRECT -> when {
-            support -> "Time to review your reach-out plan. Choose the next step."
-            focus -> "Time to check in on your chosen task before moving on."
-            else -> "It's time to check in. Open your routine and tell us what happened."
-        }
-    }
+    // Generic copy only: never include personal notes, contacts, task names, mood or medication.
+    fun reminder(tone:ReminderTone,support:Boolean,focus:Boolean):String =
+        ReminderPhrases.phrase(tone,ReminderPhrases.context(support,focus),0)
 }
