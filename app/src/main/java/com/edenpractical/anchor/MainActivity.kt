@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private var ready = false
     private var lastExact: Boolean? = null
     private var showRecorded = false
+    private var scheduledCheckIn: Pair<String,LocalDate>? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // QA must remain screenshot-friendly for owner visual feedback. Persistent records stay protected.
@@ -50,7 +51,7 @@ class MainActivity : Activity() {
         intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders") }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent)
-        if(ready) { requestedTab(intent)?.let { tab=it }; render() }
+        if(ready) { requestedTab(intent)?.let { openTab(it) } ?: render() }
     }
     override fun onResume() {
         super.onResume()
@@ -105,7 +106,9 @@ class MainActivity : Activity() {
         content.addView(text(title,23f,ink,true))
         if(subtitle!=null) content.addView(text(subtitle,15f,muted))
     }
-    private fun openTab(next:String) { tab=next; render() }
+    private fun openTab(next:String) { scheduledCheckIn=null; tab=next; render() }
+    private fun openScheduledCheckIn(task:DailyTask,day:LocalDate) { scheduledCheckIn=task.id to day; tab="Check-in"; render() }
+    private fun kindLabel(kind:TaskKind)=when(kind) { TaskKind.ROUTINE -> "Routine"; TaskKind.MEDICATION -> "Medication"; TaskKind.CHECK_IN -> "Mood check-in" }
     private fun localTime(hour:Int,minute:Int)=LocalTime.of(hour,minute).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
     private fun readableTime(value:String):String = try {
         Instant.parse(value).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM,FormatStyle.SHORT))
@@ -212,7 +215,7 @@ class MainActivity : Activity() {
             if(highlight) tile.addView(text(if(due.isAfter(now)) "Next up" else "Needs review",13f,accent,true))
             val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
             val labels=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-            labels.addView(text(localTime(t.hour,t.minute)+" • "+(if(t.kind==TaskKind.MEDICATION) "Medication" else "Routine"),14f,muted))
+            labels.addView(text(localTime(t.hour,t.minute)+" • "+kindLabel(t.kind),14f,muted))
             labels.addView(text(t.title,20f,ink,true))
             row.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
             row.addView(button("Manage",false) { manageTask(t) },LinearLayout.LayoutParams(-2,-2))
@@ -220,7 +223,9 @@ class MainActivity : Activity() {
             val display=if(state=="UNCONFIRMED") { if(due.isAfter(now)) "Upcoming" else "Due • unconfirmed" } else statusLabel(state)
             if(!highlight || state!="UNCONFIRMED") tile.addView(text(display,15f,if(state in listOf("COMPLETE","TAKEN")) accent else muted,true))
             if(t.followUps) tile.addView(text("Follow-ups at 15 and 30 min",13f,muted))
-            tile.addView(button(if(state=="UNCONFIRMED") "Record status" else "Correct status",highlight) { respond(t,day) })
+            if(t.kind==TaskKind.CHECK_IN) {
+                tile.addView(button(if(state=="COMPLETE") "Update check-in" else "Record check-in",highlight) { openScheduledCheckIn(t,day) })
+            } else tile.addView(button(if(state=="UNCONFIRMED") "Record status" else "Correct status",highlight) { respond(t,day) })
         }
         pending.forEach { t -> taskCard(t,t==next) }
         if(tasks.isNotEmpty() && pending.isEmpty()) {
@@ -237,8 +242,8 @@ class MainActivity : Activity() {
         if(allowed && exact) reminderRow()
     }
     private fun addTask() {
-        AlertDialog.Builder(this).setTitle("Add to your day").setItems(arrayOf("Daily routine","Medication reminder","Choose an example")) { _,which ->
-            when(which) { 0 -> taskDialog(); 1 -> taskDialog(suggestedMedication=true); else -> examples() }
+        AlertDialog.Builder(this).setTitle("Add to your day").setItems(arrayOf("Daily routine","Medication reminder","Mood check-in","Choose an example")) { _,which ->
+            when(which) { 0 -> taskDialog(); 1 -> taskDialog(suggestedKind=TaskKind.MEDICATION); 2 -> taskDialog(suggested="Mood check-in",suggestedKind=TaskKind.CHECK_IN); else -> examples() }
         }.setNegativeButton("Cancel",null).show()
     }
     private fun manageTask(t:DailyTask) {
@@ -276,19 +281,27 @@ class MainActivity : Activity() {
         settings.addView(text("Phone settings can delay or silence reminders.",14f,muted))
         content.addView(button("Back to Today",false) { openTab("Today") })
     }
-    private fun taskDialog(existing: DailyTask? = null, suggested: String = "", suggestedHour: Int = 8, suggestedMedication: Boolean = false) {
-        val layout = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),0,dp(20),0) }
+    private fun taskDialog(existing: DailyTask? = null, suggested: String = "", suggestedHour: Int = 8, suggestedKind:TaskKind=TaskKind.ROUTINE) {
+        val layout = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(8)) }
+        val kind=existing?.kind ?: suggestedKind
         val name = edit("Task name",existing?.title ?: suggested)
-        val med = CheckBox(this).apply { text="Medication reminder"; isChecked=existing?.let { it.kind==TaskKind.MEDICATION } ?: suggestedMedication; isEnabled=existing==null }
-        val clock=TimePicker(this).apply { setIs24HourView(android.text.format.DateFormat.is24HourFormat(this@MainActivity)); hour=existing?.hour?:suggestedHour; minute=existing?.minute?:0 }
-        val follow=CheckBox(this).apply { text="Repeat unconfirmed reminder after 15 and 30 minutes"; isChecked=existing?.followUps?:false }
-        layout.addView(name);layout.addView(med);layout.addView(clock);layout.addView(follow)
-        val dialog=AlertDialog.Builder(this).setTitle(if(existing==null)"Daily schedule" else "Edit schedule").setView(layout)
+        var hour=existing?.hour?:suggestedHour
+        var minute=existing?.minute?:0
+        val clock=button(localTime(hour,minute),false) {}
+        clock.setOnClickListener {
+            TimePickerDialog(this,{ _,h,m -> hour=h;minute=m;clock.text=localTime(h,m) },hour,minute,android.text.format.DateFormat.is24HourFormat(this)).show()
+        }
+        val follow=CheckBox(this).apply { text="Remind again after 15 and 30 minutes if unconfirmed"; isChecked=existing?.followUps?:false }
+        layout.addView(text(kindLabel(kind),14f,accent,true))
+        layout.addView(text("Name",15f,ink,true));layout.addView(name)
+        layout.addView(text("Daily time",15f,ink,true));layout.addView(clock);layout.addView(follow)
+        val dialog=AlertDialog.Builder(this).setTitle(if(existing==null)"Add to your schedule" else "Edit schedule")
+            .setView(ScrollView(this).apply { addView(layout) })
             .setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val title=name.text.toString().trim()
             if(title.isBlank() || title.length>120) { name.error="Enter a name (1–120 characters)"; return@setOnClickListener }
-            val t=DailyTask(existing?.id?:UUID.randomUUID().toString(),title,clock.hour,clock.minute,if(med.isChecked)TaskKind.MEDICATION else TaskKind.ROUTINE,follow.isChecked)
+            val t=DailyTask(existing?.id?:UUID.randomUUID().toString(),title,hour,minute,kind,follow.isChecked)
             if(persist { PrivateStore.putTasks(it,PrivateStore.tasks(it).filterNot{x->x.id==t.id}+t) }) {
                 try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Saved, but reminder setup failed. Reopen Anchor to retry.",Toast.LENGTH_LONG).show() }
                 dialog.dismiss();render()
@@ -296,10 +309,13 @@ class MainActivity : Activity() {
         } };dialog.show()
     }
     private fun examples() {
-        val suggestions=listOf("Morning check-in" to 8,"Drink water" to 9,"Lunch" to 12,"Afternoon check-in" to 15,"Evening reflection" to 20,"Prepare for tomorrow" to 21)
+        val suggestions=listOf(
+            Triple("Morning check-in",8,TaskKind.CHECK_IN),Triple("Drink water",9,TaskKind.ROUTINE),Triple("Lunch",12,TaskKind.ROUTINE),
+            Triple("Afternoon check-in",15,TaskKind.CHECK_IN),Triple("Evening reflection",20,TaskKind.CHECK_IN),Triple("Prepare for tomorrow",21,TaskKind.ROUTINE)
+        )
         AlertDialog.Builder(this).setTitle("Choose an example")
             .setItems(suggestions.map{it.first}.toTypedArray()){_,index->
-                val example=suggestions[index];taskDialog(suggested=example.first,suggestedHour=example.second)
+                val example=suggestions[index];taskDialog(suggested=example.first,suggestedHour=example.second,suggestedKind=example.third)
             }.setNegativeButton("Cancel",null).show()
     }
     private fun guide() {
@@ -309,11 +325,11 @@ class MainActivity : Activity() {
             if(persist{it.put("guideSeen",true)}) {tab="Today";render()}
         })
         content.addView(text("1. Set up your schedule",20f))
-        content.addView(text("On Today, tap Add task and choose a routine, medication reminder, or example. Choose a time that works for you. Use your care team's instructions for medication reminders."))
+        content.addView(text("On Today, tap Add task and choose a routine, medication reminder, mood check-in, or example. Choose a time that works for you. Use your care team's instructions for medication reminders."))
         content.addView(text("2. Turn on reminders",20f))
         content.addView(text("On Today, open Reminder settings. If a permission is off, follow its button. Tap Test a reminder and lock your screen to check it before relying on it. Phone settings can delay or silence alarms."))
         content.addView(text("3. Record and reflect",20f))
-        content.addView(text("Tap Record status or Correct status. Medication responses include taken, not taken, unsure and skipped. Don't guess if you're unsure. Check-in and History let you record and review your day."))
+        content.addView(text("Tap Record status or Correct status. Medication responses include taken, not taken, unsure and skipped. Don't guess if you're unsure. A scheduled mood check-in opens the feelings screen and is recorded when you save. Quick check-in is also available any time."))
         content.addView(text("4. Create your support plan",20f))
         content.addView(text("Plan saves your own warning signs and agreed actions. Add an optional trusted phone number to open a text draft when you want a check-in. You choose whether to send it."))
         content.addView(text("5. Add the home screen shortcut",20f))
@@ -323,29 +339,43 @@ class MainActivity : Activity() {
         })
         content.addView(text("You can reopen these instructions from Help. Anchor is not an emergency monitoring service."))
     }
+    private fun recordResponse(t:DailyTask,day:LocalDate,response:Response):Boolean {
+        if(!t.allows(response) || (t.kind==TaskKind.CHECK_IN && response!=Response.SKIPPED)) return false
+        val saved=persist { copy ->
+            val all=copy.optJSONObject("responses")?:JSONObject().also { copy.put("responses",it) }
+            val event=JSONObject().put("status",response.name).put("time",Instant.now().toString()).put("title",t.title)
+            val log=copy.optJSONArray("responseLog")?:JSONArray().also{copy.put("responseLog",it)}
+            log.put(JSONObject(event.toString()).put("occurrence",t.key(day)))
+            all.put(t.key(day),event)
+        }
+        if(saved) finishReminder(t)
+        return saved
+    }
+    private fun finishReminder(t:DailyTask) {
+        getSystemService(NotificationManager::class.java).cancel(t.id,1)
+        try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Response saved; reminder rescheduling failed.",Toast.LENGTH_LONG).show() }
+    }
     private fun respond(t:DailyTask,day:LocalDate) {
+        if(t.kind==TaskKind.CHECK_IN) { openScheduledCheckIn(t,day);return }
         val options = Response.entries.filter(t::allows)
         AlertDialog.Builder(this).setTitle("Record your response")
             .setItems(options.map { it.name.replace('_',' ').lowercase().replaceFirstChar { c -> c.uppercase() } }.toTypedArray()) { _,which ->
-                val response=options[which]
-                if(persist { copy ->
-                    val all=copy.optJSONObject("responses")?:JSONObject().also { copy.put("responses",it) }
-                    val event=JSONObject().put("status",response.name).put("time",Instant.now().toString()).put("title",t.title)
-                    val log=copy.optJSONArray("responseLog")?:JSONArray().also{copy.put("responseLog",it)}
-                    log.put(JSONObject(event.toString()).put("occurrence",t.key(day)))
-                    all.put(t.key(day),event)
-                }) {
-                    getSystemService(NotificationManager::class.java).cancel(t.id,1)
-                    try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Response saved; reminder rescheduling failed.",Toast.LENGTH_LONG).show() }
-                    render()
-                }
+                if(recordResponse(t,day,options[which])) render()
             }.setNegativeButton("Cancel",null).show()
     }
     private fun checkIn() {
-        section("Check-in","Take a moment for yourself.")
+        val scheduled=scheduledCheckIn
+        val task=scheduled?.let { pair -> PrivateStore.tasks(data).find { it.id==pair.first && it.kind==TaskKind.CHECK_IN } }
+        val day=scheduled?.second
+        if(scheduled!=null && (task==null || day!=LocalDate.now())) {
+            section("Check-in","This scheduled occurrence is no longer available today.")
+            content.addView(button("Back to Today"){openTab("Today")});return
+        }
+        val previous=if(task!=null && day!=null) CheckInRecords.forOccurrence(data,task.key(day)) else null
+        section("Check-in",if(task==null) "Take a moment for yourself." else task.title+" • "+localTime(task.hour,task.minute))
         val panel=card()
         panel.addView(text("How are you feeling right now?",20f,ink,true))
-        var mood:Int?=null
+        var mood:Int?=previous?.optInt("mood")?.takeIf { it in 1..5 }
         val moods=listOf("Very low","Low","Okay","Good","Very good")
         val moodButtons=mutableListOf<Button>()
         fun chooseMood(index:Int) {
@@ -367,17 +397,26 @@ class MainActivity : Activity() {
             }
             panel.addView(row)
         }
+        mood?.let { chooseMood(it-1) }
         panel.addView(text("Notes (optional)",15f,ink,true))
-        val note=edit("Anything you want to remember?",multiline=true);panel.addView(note)
+        val note=edit("Anything you want to remember?",previous?.optString("note").orEmpty(),multiline=true);panel.addView(note)
         panel.addView(button("Save check-in") {
             val selected=mood
             if(selected==null){Toast.makeText(this,"Choose a feeling",Toast.LENGTH_SHORT).show();return@button}
-            if(persist{ copy -> val arr=copy.optJSONArray("checkIns")?:JSONArray().also{copy.put("checkIns",it)}
-                arr.put(JSONObject().put("mood",selected).put("note",note.text.toString()).put("time",Instant.now().toString())) }) {
+            if(task!=null && day!=LocalDate.now()) { Toast.makeText(this,"Open today's schedule to record this check-in.",Toast.LENGTH_LONG).show();return@button }
+            if(persist { copy -> CheckInRecords.save(copy,selected,note.text.toString(),Instant.now(),task,day) }) {
+                if(task!=null) finishReminder(task)
                 Toast.makeText(this,"Check-in saved",Toast.LENGTH_SHORT).show();openTab("Today")
             }
         })
-        content.addView(button("View past check-ins",false) { openTab("History") })
+        if(task!=null && day!=null && previous==null) content.addView(button("Skip this check-in",false) {
+            AlertDialog.Builder(this).setMessage("Skip this scheduled check-in? You can still record it later today.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Skip"){_,_->
+                    if(day==LocalDate.now() && recordResponse(task,day,Response.SKIPPED)) openTab("Today")
+                }.show()
+        })
+        if(task!=null) content.addView(button("Back to Today",false){openTab("Today")})
+        else content.addView(button("View past check-ins",false) { openTab("History") })
     }
     private fun plan() {
         section("My support plan","Review your own signs, steps and trusted people.")
@@ -447,7 +486,7 @@ class MainActivity : Activity() {
         all.sortedByDescending { it.second.optString("time") }.forEach { (check,x) ->
             val entry=card()
             entry.addView(text(readableTime(x.optString("time")),13f,muted))
-            entry.addView(text(if(check) "Check-in" else x.optString("title"),19f,ink,true))
+            entry.addView(text(if(check) x.optString("title","Check-in") else x.optString("title"),19f,ink,true))
             entry.addView(text(if(check) feelings.getOrNull(x.optInt("mood")-1) ?: "Recorded feeling" else statusLabel(x.optString("status")),16f,accent,true))
             if(check && x.optString("note").isNotBlank()) entry.addView(text(x.optString("note")))
         }
