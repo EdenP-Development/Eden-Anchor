@@ -28,11 +28,14 @@ class MainActivity : Activity() {
     private lateinit var data: JSONObject
     private lateinit var content: LinearLayout
     private var tab = "Today"
+    private val notebookTabs = listOf("Today","Check-in","History","Plan")
+    private var settingsReturn = "Today"
+    private var remindersReturn = "Today"
     private val ink = Color.rgb(24,43,47)
     private val accent = Color.rgb(18,109,112)
     private val muted = Color.rgb(71,96,99)
-    private val paper = Color.rgb(255,255,255)
-    private val canvas = Color.rgb(245,250,249)
+    private val paper = Color.rgb(255,254,250)
+    private val canvas = Color.rgb(244,249,247)
     private val soft = Color.rgb(223,240,238)
     private val warningInk = Color.rgb(111,66,18)
     private val warningFill = Color.rgb(255,242,219)
@@ -53,7 +56,9 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About","Settings","Personal preferences") } ?: requestedTab(intent) ?: "Today"
+            settingsReturn=savedInstanceState?.getString("settings_return")?.takeIf { it in notebookTabs } ?: "Today"
+            remindersReturn=savedInstanceState?.getString("reminders_return")?.takeIf { it in listOf("Today","Settings","Help") } ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
             val date=savedInstanceState?.getString("scheduled_day")
             if(tab=="Check-in" && taskId!=null && date!=null) scheduledCheckIn=taskId to LocalDate.parse(date)
@@ -67,6 +72,8 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState:Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("anchor_tab",tab)
+        outState.putString("settings_return",settingsReturn)
+        outState.putString("reminders_return",remindersReturn)
         scheduledCheckIn?.let { outState.putString("scheduled_task",it.first);outState.putString("scheduled_day",it.second.toString()) }
         pendingPhoto?.let { outState.putString("photo_task",it.first);outState.putString("photo_day",it.second.toString()) }
     }
@@ -88,7 +95,7 @@ class MainActivity : Activity() {
                     Reminders.rebuild(this)
                     lastExact=exact
                 }
-                if (tab in listOf("Today","Reminders","Focus","Help")) render()
+                if (tab in listOf("Today","Reminders","Focus","Help","Settings","Personal preferences")) render()
             }
             catch (_: Exception) { ready = false; setContentView(TextView(this).apply { text = "Records unavailable. No data was reset." }) }
         }
@@ -134,17 +141,27 @@ class MainActivity : Activity() {
     }
     private fun card(parent: LinearLayout = content, fill: Int = paper): LinearLayout {
         val view=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL; background=surface(fill,18)
+            orientation=LinearLayout.VERTICAL; background=surface(fill,16,if(fill==paper) Color.rgb(218,232,226) else null)
             setPadding(dp(14),dp(10),dp(14),dp(10))
         }
         parent.addView(view,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
         return view
     }
     private fun section(title:String, subtitle:String?=null) {
-        content.addView(text(title,23f,ink,true).apply { if(Build.VERSION.SDK_INT>=28) isAccessibilityHeading=true })
+        val notebook=tab !in listOf("Settings","Help","About","Reminders","Personal preferences")
+        content.addView(text(title,if(notebook) 25f else 23f,ink,true).apply {
+            if(notebook) typeface=Typeface.create("serif",Typeface.BOLD)
+            if(Build.VERSION.SDK_INT>=28) isAccessibilityHeading=true
+        })
         if(subtitle!=null) content.addView(text(subtitle,15f,muted))
+        if(notebook) content.addView(View(this).apply { setBackgroundColor(Color.rgb(208,226,221)) },
+            LinearLayout.LayoutParams(-1,dp(1)).apply { topMargin=dp(4);bottomMargin=dp(8) })
     }
-    private fun openTab(next:String) { scheduledCheckIn=null; tab=next; render() }
+    private fun openTab(next:String) {
+        if(next=="Settings" && tab in notebookTabs) settingsReturn=tab
+        if(next=="Reminders" && tab!="Reminders") remindersReturn=if(tab in listOf("Settings","Help")) tab else "Today"
+        scheduledCheckIn=null; tab=next; render()
+    }
     private fun openScheduledCheckIn(task:DailyTask,day:LocalDate) { scheduledCheckIn=task.id to day; tab="Check-in"; render() }
     private fun kindLabel(kind:TaskKind)=when(kind) { TaskKind.ROUTINE -> "Routine"; TaskKind.MEDICATION -> "Medication"; TaskKind.CHECK_IN -> "Mood check-in" }
     private fun localTime(hour:Int,minute:Int)=LocalTime.of(hour,minute).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
@@ -182,10 +199,14 @@ class MainActivity : Activity() {
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
         },LinearLayout.LayoutParams(dp(32),dp(32)).apply { marginEnd=dp(8) })
         heading.addView(brandGroup,LinearLayout.LayoutParams(0,-2,1f))
-        val parentTab=AnchorLayout.parent(tab,scheduledCheckIn!=null)
-        val help=button(if(parentTab==null) "Help" else "Back",false) { openTab(parentTab ?: "Help") }.apply {
+        val parentTab=when(tab) { "Settings" -> settingsReturn; "Reminders" -> remindersReturn; else -> AnchorLayout.parent(tab,scheduledCheckIn!=null) }
+        val help=button(if(parentTab==null) "Settings" else "Back",false) { openTab(parentTab ?: "Settings") }.apply {
             background=surface(Color.TRANSPARENT,12);textSize=14f
             if(parentTab!=null) contentDescription="Back to "+parentTab
+            else if(!stackRows()) {
+                val icon=AnchorIcon("Settings",accent,dp(18));icon.setBounds(0,0,dp(18),dp(18))
+                setCompoundDrawables(icon,null,null,null);compoundDrawablePadding=dp(4)
+            }
         }
         heading.addView(help,LinearLayout.LayoutParams(-2,-2))
         root.addView(heading)
@@ -196,7 +217,7 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(4),dp(8),dp(4)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
-            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab in listOf("Support people","My Anchors") && label=="Plan") || (tab in listOf("Focus","Add task","Reminders","Help","About") && label=="Today")
+            val selected=tab==label || (tab in listOf("Mood history","Consistency") && label=="History") || (tab in listOf("Support people","My Anchors") && label=="Plan") || (tab in listOf("Focus","Add task") && label=="Today") || (tab in listOf("Settings","Help","About","Personal preferences") && label==settingsReturn) || (tab=="Reminders" && label==(if(remindersReturn=="Today") "Today" else settingsReturn))
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=12f; minHeight=dp(56); setPadding(dp(2),dp(4),dp(2),dp(4))
                 val icon=AnchorIcon(label,if(selected) accent else muted,dp(23)); icon.setBounds(0,0,dp(23),dp(23))
@@ -210,7 +231,7 @@ class MainActivity : Activity() {
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) })
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "About" -> aboutUpdates(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Settings" -> settingsMenu(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "About" -> aboutUpdates(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
@@ -290,11 +311,9 @@ class MainActivity : Activity() {
             tile.addView(row)
             val display=if(state=="UNCONFIRMED") { if(due.isAfter(now)) "Upcoming" else "Waiting for your answer" } else statusLabel(state)
             if(!highlight || state!="UNCONFIRMED") tile.addView(text(display,15f,if(state in listOf("COMPLETE","TAKEN")) accent else muted,true))
-            if(t.followUps) tile.addView(text("Extra reminders 15 and 30 min after the scheduled time",13f,muted))
             val rule=Accountability.read(data,t.id)
             val supporter=rule?.let { Accountability.recipient(data,it) }
             if(rule!=null && supporter!=null && state=="UNCONFIRMED") {
-                tile.addView(text("Reach-out reminder after ${rule.minutes} min",13f,muted))
                 if(Accountability.promptDue(data,t,now)) tile.addView(button("Ask ${supporter.name} to check in",false) {
                     val current=Accountability.read(data,t.id)
                     val recipient=current?.let { Accountability.recipient(data,it) }
@@ -323,7 +342,6 @@ class MainActivity : Activity() {
         }
         if(tasks.isEmpty()) {
             shortcuts()
-            content.addView(button("Setup & help",false) { openTab("Help") })
         }
         if(data.optBoolean("showConsistency",true)) {
             val streak=consistencySummary(false)
@@ -338,7 +356,6 @@ class MainActivity : Activity() {
             if(note.from.isNotBlank()) panel.addView(text("From: "+note.from,13f,muted).apply { maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END })
             panel.addView(button("My Anchors",false) { openTab("My Anchors") })
         }
-        if(allowed && exact) content.addView(button("Reminder settings",false) { openTab("Reminders") })
     }
     private fun focus() {
         val now=ZonedDateTime.now()
@@ -576,7 +593,7 @@ class MainActivity : Activity() {
             render()
         })
         test.addView(text("If reminders aren't reaching you, please keep a backup, especially for medication. Your phone may not deliver every alert.",14f,muted))
-        content.addView(button("Back to Today",false) { openTab("Today") })
+        content.addView(button("Back to "+remindersReturn,false) { openTab(remindersReturn) })
     }
     private fun taskDialog(existing: DailyTask? = null, suggested: String = "", suggestedHour: Int = 8, suggestedKind:TaskKind=TaskKind.ROUTINE) {
         val layout = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(8)) }
@@ -618,6 +635,15 @@ class MainActivity : Activity() {
                 val example=suggestions[index];taskDialog(suggested=example.first,suggestedHour=example.second,suggestedKind=example.third)
             }.setNegativeButton("Cancel",null).show()
     }
+    private fun settingsMenu() {
+        section("Settings")
+        val menu=card()
+        menu.addView(button("Reminder settings",false) { openTab("Reminders") })
+        menu.addView(button("Personal preferences",false) { openTab("Personal preferences") })
+        menu.addView(button("Help & setup",false) { openTab("Help") })
+        menu.addView(button("About & updates",false) { openTab("About") })
+        content.addView(button("Back to my notebook",false) { openTab(settingsReturn) })
+    }
     private fun guide() {
         section("Help & setup","You don't have to set everything up today. One small step is enough.")
         content.addView(button("Go to my schedule") {
@@ -646,7 +672,6 @@ class MainActivity : Activity() {
         setupItem("Support plan",if(people==0) "No support people added yet" else "$people people in your circle",
             "Add your warning signs, helpful steps and people you can reach out to.",
             "Open support plan") { openTab("Plan") }
-        content.addView(button("About & updates",false) { openTab("About") })
         content.addView(text("How to use Anchor",20f,ink,true))
         fun topic(title:String,description:String,actionLabel:String?=null,action:(()->Unit)?=null) {
             val panel=card()
@@ -696,7 +721,7 @@ class MainActivity : Activity() {
         update.addView(text("Keep your existing app installed. Only use a verified update for your current channel. If it won't install, stop and ask for help instead of uninstalling or clearing your records.",15f,ink))
         update.addView(text("A private portable backup and restore option isn't ready yet. Don't rely on this build as your only copy of important information.",14f,muted))
         update.addView(text("There is no official in-app update check yet.",14f,muted))
-        content.addView(button("Back to help",false) { openTab("Help") })
+        content.addView(button("Back to settings",false) { openTab("Settings") })
     }
     private fun recordResponse(t:DailyTask,day:LocalDate,response:Response,nfcFingerprint:String?=null,photo:ByteArray?=null):Boolean {
         if(!t.allows(response) || (t.kind==TaskKind.CHECK_IN && response!=Response.SKIPPED)) return false
@@ -954,10 +979,8 @@ class MainActivity : Activity() {
         personal.addView(button("Open My Anchors") { openTab("My Anchors") })
         content.addView(text("Anchor does not monitor emergencies. Keep your care plan and urgent contacts accessible outside the app.",14f,muted))
     }
-    private fun myAnchors() {
-        section("My Anchors","The things that matter to you, on good days and hard days.")
-        val items=PersonalAnchors.read(data)
-        if(items.size<PersonalAnchors.MAX_ITEMS) content.addView(button("+ Add something personal") { personalAnchorEditor(null) })
+    private fun personalPreferences() {
+        section("Personal preferences")
         val settings=card(fill=soft)
         settings.addView(text("Make it yours",19f,ink,true))
         val tone=PersonalAnchors.tone(data)
@@ -982,6 +1005,12 @@ class MainActivity : Activity() {
         }
         settings.addView(daily)
         settings.addView(text("Only the notes you select can appear there. They are never tied to whether you complete a task.",14f,muted))
+        content.addView(button("Back to settings",false) { openTab("Settings") })
+    }
+    private fun myAnchors() {
+        section("My Anchors","The things that matter to you, on good days and hard days.")
+        val items=PersonalAnchors.read(data)
+        if(items.size<PersonalAnchors.MAX_ITEMS) content.addView(button("+ Add something personal") { personalAnchorEditor(null) })
         if(items.isEmpty()) {
             val empty=card()
             empty.addView(text("Start with something that feels like you",19f,ink,true))
@@ -1305,7 +1334,7 @@ class MainActivity : Activity() {
         content.addView(button("Back to History",false){openTab("History")})
     }
     private fun history() {
-        section("History","A private place to look back on your days.")
+        section("My journal","A private place to look back on your days.")
         val insights=flexibleRow()
         insights.addView(button("Mood over time",false) { openTab("Mood history") },flexibleSlot())
         insights.addView(button("My progress",false) { openTab("Consistency") },flexibleSlot(true,true))

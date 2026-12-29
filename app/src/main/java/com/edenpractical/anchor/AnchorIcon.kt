@@ -27,8 +27,13 @@ class AnchorIcon(private val kind:String, color:Int, private val size:Int, priva
         }
         when(kind) {
             "Today" -> {
-                path(3f,10f,12f,3f,21f,10f);path(5f,9f,5f,21f,19f,21f,19f,9f)
-                path(10f,21f,10f,15f,14f,15f,14f,21f)
+                canvas.drawRoundRect(4f,5f,20f,21f,2f,2f,paint)
+                path(4f,10f,20f,10f);path(8f,3f,8f,7f);path(16f,3f,16f,7f)
+                path(8f,15f,10f,17f,15f,13f)
+            }
+            "Settings" -> {
+                path(4f,6f,20f,6f);path(4f,12f,20f,12f);path(4f,18f,20f,18f)
+                path(8f,3f,8f,9f);path(16f,9f,16f,15f);path(10f,15f,10f,21f)
             }
             "History" -> {
                 canvas.drawRoundRect(4f,3f,20f,21f,3f,3f,paint)
