@@ -114,5 +114,68 @@ internal object PortableNotebookValidation {
                 }
             }
         }
+        validateScheduleAndPlan(data)
+    }
+
+    // Older schedule/plan writers did not cap all text and collection sizes. Use generous
+    // archive-safety bounds instead of the narrower starter-profile limits. Never truncate.
+    private const val LEGACY_TEXT_LIMIT=1024*1024
+    private const val COLLECTION_LIMIT=10000
+
+    private fun validateScheduleAndPlan(data:JSONObject) {
+        val tasks=array(data,"tasks",COLLECTION_LIMIT)
+        val ids=mutableSetOf<String>()
+        val medicationIds=mutableSetOf<String>()
+        for(i in 0 until tasks.length()) {
+            val o=row(tasks.opt(i))
+            keys(o,setOf("id","title","kind","hour","minute"),setOf("followUps"))
+            val id=string(o,"id",256,true)
+            require(ids.add(id)) { "Duplicate scheduled task ID" }
+            val kind=enumValue<TaskKind>(string(o,"kind",30,true))
+            val title=string(o,"title",120,true)
+            val hour=o.opt("hour")
+            val minute=o.opt("minute")
+            require(hour is Int && hour in 0..23 && minute is Int && minute in 0..59) { "Invalid scheduled time" }
+            DailyTask(id,title,hour,minute,kind,bool(o,"followUps",true))
+            if(kind==TaskKind.MEDICATION) medicationIds.add(id)
+        }
+        val medications=obj(data,"medicationDetails",COLLECTION_LIMIT)
+        medications.keys().asSequence().forEach { id ->
+            require(id in medicationIds) { "Invalid medication reference" }
+            val o=row(medications.opt(id))
+            keys(o,setOf("dose","directions"))
+            val info=MedicationInformation(string(o,"dose",80),string(o,"directions",500))
+            require(MedicationDetails.valid(info)) { "Invalid medication text" }
+        }
+        val plan=obj(data,"plan",SafetyField.entries.size+3)
+        val fields=SafetyField.entries.map { it.key }.toSet()
+        keys(plan,emptySet(),fields+setOf("contacts","supportPhone","people"))
+        fields.forEach { key ->
+            // warning/actions are also editable through the older uncapped plan editor.
+            val max=if(key in setOf("warning","actions")) LEGACY_TEXT_LIMIT else SafetyPlan.MAX_LENGTH
+            string(plan,key,max,optional=true)
+        }
+        string(plan,"contacts",LEGACY_TEXT_LIMIT,optional=true)
+        val legacyPhone=string(plan,"supportPhone",32,optional=true)
+        require(legacyPhone.isBlank() || legacyPhone.matches(Regex("[+0-9 ()-]{3,32}"))) { "Invalid legacy contact" }
+        val people=array(plan,"people",COLLECTION_LIMIT)
+        val personIds=mutableSetOf<String>()
+        for(i in 0 until people.length()) {
+            val o=row(people.opt(i))
+            keys(o,setOf("id","name"),setOf("relationship","phone","situations","strengths","boundaries","availability"))
+            require(personIds.add(string(o,"id",256,true))) { "Duplicate support person ID" }
+            string(o,"name",LEGACY_TEXT_LIMIT,true)
+            string(o,"relationship",LEGACY_TEXT_LIMIT,optional=true)
+            val phone=string(o,"phone",32,optional=true)
+            require(SupportPeople.validPhone(phone)) { "Invalid contact" }
+            listOf("strengths","boundaries","availability").forEach { string(o,it,LEGACY_TEXT_LIMIT,optional=true) }
+            val situations=array(o,"situations",SupportSituation.entries.size)
+            val seen=mutableSetOf<SupportSituation>()
+            for(n in 0 until situations.length()) {
+                val raw=situations.opt(n)
+                require(raw is String) { "Invalid support situation" }
+                require(seen.add(enumValue<SupportSituation>(raw))) { "Duplicate support situation" }
+            }
+        }
     }
 }
