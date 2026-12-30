@@ -1,0 +1,80 @@
+// EA-CIRCLE-01A.3. Synthetic install identity, not human identity verification.
+// No routes, network calls, or automatic enrollment. Only explicitly approved
+// internal enrollment may call issue(); never expose this as an unrestricted API.
+const HEX=/^[0-9a-f]{64}$/;
+const TTL=90*86400000;
+const time=x=>Number.isSafeInteger(x)&&x>=0&&x<=Number.MAX_SAFE_INTEGER-TTL;
+const isCredential=x=>typeof x==="string"&&HEX.test(x);
+function hex(bytes){return Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");}
+function randomHex(){
+  const bytes=crypto.getRandomValues(new Uint8Array(32));
+  try{return hex(bytes);}finally{bytes.fill(0);}
+}
+async function digest(token){
+  const bytes=new TextEncoder().encode(token);
+  try{return hex(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)));}
+  finally{bytes.fill(0);}
+}
+export const credentialLifetimeMs=TTL;
+
+export class CircleDeviceRegistry {
+  constructor(db){
+    this.db=db;
+    db.transaction(()=>db.run(`CREATE TABLE IF NOT EXISTS circle_devices (
+      id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
+      issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+      generation INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0,
+      CHECK(generation>=1), CHECK(revoked IN (0,1)))`));
+  }
+  async issue(now){
+    if(!time(now))throw new TypeError("Invalid server time");
+    const deviceId=randomHex(),token=randomHex(),hash=await digest(token);
+    this.db.transaction(()=>this.db.run(
+      "INSERT INTO circle_devices(id,token_hash,issued_at,expires_at,generation) VALUES (?,?,?,?,1)",
+      deviceId,hash,now,now+TTL));
+    // Token returned ONCE. Never store plaintext, expose in logs or include in notebook backup.
+    return {deviceId,token,generation:1,expiresAt:now+TTL};
+  }
+  #verified(hash,now){
+    const row=this.db.get("SELECT id,issued_at,expires_at,generation,revoked FROM circle_devices WHERE token_hash=?",hash);
+    if(!row||row.revoked!==0||now<row.issued_at||now>=row.expires_at)return null;
+    return Object.freeze({deviceId:row.id,generation:row.generation,expiresAt:row.expires_at});
+  }
+  // For eventual integration: caller runs a synchronous server-owned action in
+  // the same transaction, with a fresh verified install principal. No caller-supplied IDs.
+  // A principal returned earlier is never an authorization proof for a later action.
+  async withCredential(token,now,action){
+    if(!isCredential(token)||!time(now)||typeof action!=="function")return null;
+    const hash=await digest(token);
+    return this.db.transaction(()=>{
+      const principal=this.#verified(hash,now);
+      if(!principal)return null;
+      const result=action(principal);
+      if(result&&typeof result.then==="function")throw new TypeError("Action must be synchronous");
+      return result;
+    });
+  }
+  async rotate(token,now){
+    if(!isCredential(token)||!time(now))return null;
+    const previous=await digest(token);
+    const next=randomHex(),hash=await digest(next);
+    return this.db.transaction(()=>{
+      const p=this.#verified(previous,now);
+      if(!p||!Number.isSafeInteger(p.generation+1))return null;
+      const generation=p.generation+1;
+      this.db.run("UPDATE circle_devices SET token_hash=?,issued_at=?,expires_at=?,generation=? WHERE id=?",
+        hash,now,now+TTL,generation,p.deviceId);
+      return {deviceId:p.deviceId,token:next,generation,expiresAt:now+TTL};
+    });
+  }
+  async revoke(token,now){
+    if(!isCredential(token)||!time(now))return false;
+    const hash=await digest(token);
+    return this.db.transaction(()=>{
+      const p=this.#verified(hash,now);
+      if(!p)return false;
+      this.db.run("UPDATE circle_devices SET revoked=1 WHERE id=?",p.deviceId);
+      return true;
+    });
+  }
+}
