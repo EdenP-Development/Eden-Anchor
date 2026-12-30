@@ -81,7 +81,7 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
           script: |
             gradle --no-daemon :app:connectedDebugAndroidTest
-            python -c "import glob,xml.etree.ElementTree as E; roots=[E.parse(p).getroot() for p in glob.glob('app/build/outputs/androidTest-results/connected/debug/**/TEST-*.xml',recursive=True)]; assert sum(int(r.attrib['tests']) for r in roots)>=74; assert all(int(r.attrib.get(k,'0'))==0 for r in roots for k in ('failures','errors','skipped'))"
+            python -c "import glob,xml.etree.ElementTree as E; roots=[E.parse(p).getroot() for p in glob.glob('app/build/outputs/androidTest-results/connected/debug/**/TEST-*.xml',recursive=True)]; assert sum(int(r.attrib['tests']) for r in roots)>=80; assert all(int(r.attrib.get(k,'0'))==0 for r in roots for k in ('failures','errors','skipped'))"
             adb -s "$ANDROID_SERIAL" install -r app/build/outputs/apk/debug/app-debug.apk
             adb -s "$ANDROID_SERIAL" shell am force-stop com.edenpractical.anchor.qa
             adb -s "$ANDROID_SERIAL" shell am start -W -n com.edenpractical.anchor.qa/com.edenpractical.anchor.MainActivity
@@ -102,6 +102,8 @@ jobs:
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-quick-reach.png qa-output/screens/Quick-reach.png
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-grounding.png qa-output/screens/Take-a-moment.png
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-safety-plan.png qa-output/screens/My-safety-plan.png
+            adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-appointments.png qa-output/screens/Appointments.png
+            adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-starter-drafts.png qa-output/screens/Starter-drafts.png
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-memory.png qa-output/screens/Little-memory.png
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-journal.png qa-output/screens/My-notebooks.png
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-resources.png qa-output/screens/My-resources.png

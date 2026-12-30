@@ -54,6 +54,7 @@ class MainActivity : Activity() {
     private val photoRequest=2201
     private val memoryPhotoRequest=2202
     private val saveGuideRequest=2203
+    private val starterProfileRequest=2204
     private var importingMemory=false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,7 +64,7 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About","Settings","Personal preferences","My Balance","Balance settings","My notebooks","My resources","My safety plan") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About","Settings","Personal preferences","My Balance","Balance settings","My notebooks","My resources","My safety plan","Appointments") } ?: requestedTab(intent) ?: "Today"
             settingsReturn=savedInstanceState?.getString("settings_return")?.takeIf { it in notebookTabs } ?: "Today"
             remindersReturn=savedInstanceState?.getString("reminders_return")?.takeIf { it in listOf("Today","Settings","Help") } ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
@@ -225,7 +226,7 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(4),dp(8),dp(4)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
-            val selected=tab==label || (tab in listOf("Mood history","Consistency","My notebooks") && label=="History") || (tab in listOf("Support people","My Anchors","My resources","My safety plan") && label=="Plan") || (tab in listOf("Focus","Add task","My Balance") && label=="Today") || (tab in listOf("Settings","Help","About","Personal preferences","Balance settings") && label==settingsReturn) || (tab=="Reminders" && label==(if(remindersReturn=="Today") "Today" else settingsReturn))
+            val selected=tab==label || (tab in listOf("Mood history","Consistency","My notebooks") && label=="History") || (tab in listOf("Support people","My Anchors","My resources","My safety plan","Appointments") && label=="Plan") || (tab in listOf("Focus","Add task","My Balance") && label=="Today") || (tab in listOf("Settings","Help","About","Personal preferences","Balance settings") && label==settingsReturn) || (tab=="Reminders" && label==(if(remindersReturn=="Today") "Today" else settingsReturn))
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=12f; minHeight=dp(56); setPadding(dp(2),dp(4),dp(2),dp(4))
                 val icon=AnchorIcon(label,if(selected) accent else muted,dp(23)); icon.setBounds(0,0,dp(23),dp(23))
@@ -239,13 +240,20 @@ class MainActivity : Activity() {
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) })
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "My safety plan" -> safetyPlan(); "Settings" -> settingsMenu(); "Balance settings" -> balanceSettings(); "My Balance" -> myBalance(); "My notebooks" -> myNotebooks(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "My resources" -> myResources(); "About" -> aboutUpdates(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "My safety plan" -> safetyPlan(); "Appointments" -> appointments(); "Settings" -> settingsMenu(); "Balance settings" -> balanceSettings(); "My Balance" -> myBalance(); "My notebooks" -> myNotebooks(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "My resources" -> myResources(); "About" -> aboutUpdates(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
         val now=ZonedDateTime.now()
         section("Today",day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)))
         supportShortcuts()
+        AppointmentNotebook.next(data,now.toLocalDateTime())?.let { upcoming ->
+            val panel=card()
+            panel.addView(text("Coming up",14f,accent,true))
+            panel.addView(text(upcoming.title,18f,ink,true))
+            panel.addView(text(appointmentTime(upcoming),15f,muted))
+            panel.addView(button("Appointments & refills",false) { openTab("Appointments") })
+        }
         val tasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
         fun status(t:DailyTask)=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
         val recorded=tasks.count { status(it)!="UNCONFIRMED" }
@@ -435,6 +443,22 @@ class MainActivity : Activity() {
     private fun addTask() { openTab("Add task") }
     private fun taskSetup() {
         section("Add to your day","What's something you'd like a little help with?")
+        val drafts=StarterDrafts.read(data)
+        if(drafts.isNotEmpty()) {
+            val panel=card(fill=soft)
+            panel.addView(text("Your starter suggestions",19f,ink,true))
+            panel.addView(text("Nothing here is scheduled yet. Choose what you want and confirm the time.",14f,muted))
+            drafts.forEach { draft ->
+                val label=draft.title+if(draft.dose.isBlank()) "" else " • "+draft.dose
+                panel.addView(button(label,false) { taskDialog(suggested=draft.title,suggestedKind=draft.kind,starter=draft) })
+                panel.addView(button("Remove suggestion",false) {
+                    AlertDialog.Builder(this).setTitle("Remove this suggestion?")
+                        .setNegativeButton("Keep",null).setPositiveButton("Remove") { _,_ ->
+                            if(persist { StarterDrafts.remove(it,draft.id) }) render()
+                        }.show()
+                }.apply { contentDescription="Remove suggestion: "+draft.title })
+            }
+        }
         val routine=card()
         routine.addView(text("Daily routine",19f,ink,true))
         routine.addView(text("A meal, brushing your teeth, rest, or anything that helps you care for yourself.",14f,muted))
@@ -623,15 +647,15 @@ class MainActivity : Activity() {
         test.addView(text("If reminders aren't reaching you, please keep a backup, especially for medication. Your phone may not deliver every alert.",14f,muted))
         content.addView(button("Back to "+remindersReturn,false) { openTab(remindersReturn) })
     }
-    private fun taskDialog(existing: DailyTask? = null, suggested: String = "", suggestedHour: Int = 8, suggestedKind:TaskKind=TaskKind.ROUTINE) {
+    private fun taskDialog(existing: DailyTask? = null, suggested: String = "", suggestedHour: Int = 8, suggestedKind:TaskKind=TaskKind.ROUTINE, starter:StarterTask?=null) {
         val layout = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(8)) }
         val kind=existing?.kind ?: suggestedKind
         val name = edit(when(kind) { TaskKind.MEDICATION -> "Medication name or reminder label"; TaskKind.CHECK_IN -> "e.g. Evening check-in"; else -> "e.g. Brush teeth" },existing?.title ?: suggested)
-        var hour=existing?.hour?:suggestedHour
-        var minute=existing?.minute?:0
-        var timeChosen=kind!=TaskKind.MEDICATION || existing!=null
-        val clock=button(if(timeChosen) localTime(hour,minute) else "Choose the prescribed time",false) {}
-        val details=existing?.let { MedicationDetails.read(data,it.id) } ?: MedicationInformation()
+        var hour=existing?.hour?:starter?.hour?:suggestedHour
+        var minute=existing?.minute?:starter?.minute?:0
+        var timeChosen=starter==null && (kind!=TaskKind.MEDICATION || existing!=null)
+        val clock=button(if(timeChosen) localTime(hour,minute) else if(kind==TaskKind.MEDICATION) "Choose the prescribed time" else if(starter?.hour!=null) "Confirm "+localTime(hour,minute) else "Choose a time",false) {}
+        val details=existing?.let { MedicationDetails.read(data,it.id) } ?: starter?.let { MedicationInformation(it.dose,it.directions) } ?: MedicationInformation()
         val dose=edit("e.g. exactly as on the prescription label",details.dose)
         val directions=edit("Optional: instructions from your care team",details.directions,multiline=true)
         clock.setOnClickListener {
@@ -655,13 +679,14 @@ class MainActivity : Activity() {
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val title=name.text.toString().trim()
             if(title.isBlank() || title.length>120) { name.error="Enter a name (1–120 characters)"; return@setOnClickListener }
-            if(!timeChosen) {Toast.makeText(this,"Choose the time agreed with your care team.",Toast.LENGTH_LONG).show();return@setOnClickListener}
+            if(!timeChosen) {Toast.makeText(this,if(kind==TaskKind.MEDICATION) "Choose the time agreed with your care team." else "Choose the time you want.",Toast.LENGTH_LONG).show();return@setOnClickListener}
             val info=MedicationInformation(dose.text.toString().trim(),directions.text.toString().trim())
             if(kind==TaskKind.MEDICATION && !MedicationDetails.valid(info)) {Toast.makeText(this,"Keep dose and instructions short (80 and 500 characters).",Toast.LENGTH_LONG).show();return@setOnClickListener}
             val t=DailyTask(existing?.id?:UUID.randomUUID().toString(),title,hour,minute,kind,follow.isChecked)
             if(persist { copy ->
                 PrivateStore.putTasks(copy,PrivateStore.tasks(copy).filterNot{x->x.id==t.id}+t)
                 if(kind==TaskKind.MEDICATION) MedicationDetails.write(copy,t.id,info)
+                if(starter!=null) StarterDrafts.remove(copy,starter.id)
             }) {
                 try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Saved, but reminder setup failed. Reopen Anchor to retry.",Toast.LENGTH_LONG).show() }
                 dialog.dismiss();openTab("Today")
@@ -683,11 +708,71 @@ class MainActivity : Activity() {
         val menu=card()
         menu.addView(button("Reminder settings",false) { openTab("Reminders") })
         menu.addView(button("Personal preferences",false) { openTab("Personal preferences") })
+        menu.addView(button("Import a starter profile",false) { chooseStarterProfile() })
         menu.addView(button("Phone time & balance",false) { openTab("Balance settings") })
         menu.addView(button("Help & setup",false) { openTab("Help") })
         menu.addView(button("A little guide to Anchor",false) { showGuide() })
         menu.addView(button("Updates",false) { showUpdateDetails=false;openTab("About") })
         content.addView(button("Back to my notebook",false) { openTab(settingsReturn) })
+    }
+    private fun chooseStarterProfile() {
+        AlertDialog.Builder(this).setTitle("Make this notebook yours")
+            .setMessage("A starter file can suggest a name, safety notes, support people, personal anchors, resources, journal prompts and routine or medication drafts. Review everything before adding it. It won't overwrite your existing notes, start reminders or contact anyone.")
+            .setNegativeButton("Not now",null).setPositiveButton("Choose file") { _,_ ->
+                try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    type="*/*";addCategory(Intent.CATEGORY_OPENABLE)
+                },starterProfileRequest) } catch (_:Exception) {
+                    Toast.makeText(this,"Couldn't open files.",Toast.LENGTH_LONG).show()
+                }
+            }.show()
+    }
+    private fun readStarterProfile(uri:android.net.Uri) {
+        if(uri.scheme!="content")return
+        Thread({
+            val profile=runCatching {
+                contentResolver.openInputStream(uri)?.use { StarterProfiles.read(it) } ?: error("No file")
+            }.getOrNull()
+            runOnUiThread {
+                if(!isFinishing && !isDestroyed && ready) {
+                    if(profile==null) Toast.makeText(this,"That isn't a supported starter file. Nothing was added.",Toast.LENGTH_LONG).show()
+                    else reviewStarterProfile(profile)
+                }
+            }
+        },"anchor-starter-read").start()
+    }
+    private fun reviewStarterProfile(profile:StarterProfile) {
+        val wrap=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
+        wrap.addView(text("Only add what feels right for you. Existing entries stay as they are. These are suggestions, not a diagnosis or medication order.",15f,ink))
+        val selected=mutableMapOf<StarterSection,CheckBox>()
+        fun group(section:StarterSection,label:String,body:String) {
+            if(body.isBlank())return
+            val toggle=CheckBox(this).apply {text=label;isChecked=true;setTextColor(ink);minHeight=dp(48)}
+            selected[section]=toggle;wrap.addView(toggle);wrap.addView(text(body,14f,muted))
+        }
+        group(StarterSection.NAME,"Name",profile.name)
+        group(StarterSection.PLAN,"Safety plan",profile.plan.entries.joinToString("\n\n") { it.key.label+": "+it.value })
+        group(StarterSection.PEOPLE,"Support people (no phone numbers or sharing)",profile.people.joinToString("\n\n") { listOf(it.name+" — "+it.relationship,it.situations.joinToString { s -> s.label },it.strengths,it.boundaries,it.availability).filter { v -> v.isNotBlank() }.joinToString("\n") })
+        group(StarterSection.ANCHORS,"Personal anchors",profile.anchors.joinToString("\n\n") { it.title+": "+it.body })
+        group(StarterSection.TASKS,"Unscheduled draft reminders",profile.tasks.joinToString("\n\n") { d ->
+            listOf(d.title,kindLabel(d.kind),d.dose,d.directions,if(d.hour!=null && d.minute!=null) "Suggested: "+localTime(d.hour,d.minute) else "").filter { it.isNotBlank() }.joinToString(" • ")
+        })
+        group(StarterSection.RESOURCES,"Resources",profile.resources.joinToString("\n\n") { listOf(it.title,it.url,it.note).filter { v -> v.isNotBlank() }.joinToString("\n") })
+        group(StarterSection.JOURNAL,"Notebook writing prompts",profile.prompts.joinToString("\n\n") { it.title+": "+it.prompt })
+        wrap.addView(text("Nothing is scheduled until you choose a time. Confirm prescriptions with your care team. Keep this file private; it can contain sensitive information.",14f,muted))
+        val dialog=AlertDialog.Builder(this).setTitle("Review starter profile")
+            .setView(ScrollView(this).apply { addView(wrap) })
+            .setNegativeButton("Cancel",null).setPositiveButton("Add selected",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val chosen=selected.filterValues { it.isChecked }.keys
+                if(chosen.isEmpty()) { dialog.dismiss();return@setOnClickListener }
+                if(persist { StarterProfiles.apply(it,profile,chosen) }) {
+                    dialog.dismiss()
+                    Toast.makeText(this,"Starter suggestions added where there was room. Existing entries stayed.",Toast.LENGTH_LONG).show()
+                    openTab("Add task")
+                }
+            }
+        };dialog.show()
     }
     private fun showGuide() {
         AlertDialog.Builder(this).setTitle("A little guide to Anchor")
@@ -966,6 +1051,10 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode:Int,resultCode:Int,result:Intent?) {
         super.onActivityResult(requestCode,resultCode,result)
+        if(requestCode==starterProfileRequest) {
+            if(resultCode==RESULT_OK && ready) result?.data?.let { readStarterProfile(it) }
+            return
+        }
         if(requestCode==saveGuideRequest) {
             if(resultCode==RESULT_OK) result?.data?.let { destination ->
                 Thread({
@@ -1118,6 +1207,7 @@ class MainActivity : Activity() {
     private fun plan() {
         section("My support plan","Let's have a plan for the days that feel harder.")
         content.addView(button("My safety plan",false) { openTab("My safety plan") })
+        content.addView(button("Appointments & refills",false) { openTab("Appointments") })
         val previous=data.optJSONObject("plan")?:JSONObject()
         val fields=listOf("warning" to "My warning signs","actions" to "What helps me","contacts" to "Who I can reach out to","supportPhone" to "Trusted contact phone")
         val prompts=listOf("What changes tell me I may need support?","What steps have I agreed to take?","Names or ways to reach people","Optional phone number")
@@ -1176,6 +1266,116 @@ class MainActivity : Activity() {
         personal.addView(button("Open My Anchors") { openTab("My Anchors") })
         personal.addView(button("My resources",false) { resourceFavorites=false;openTab("My resources") })
         content.addView(text("Anchor does not monitor emergencies. Keep your care plan and urgent contacts accessible outside the app.",14f,muted))
+    }
+    private fun appointmentTime(item:NotebookAppointment):String =
+        item.whenLocal.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM,FormatStyle.SHORT))
+    private fun appointments() {
+        section("Appointments & refills","A little space for the things coming up.")
+        val items=AppointmentNotebook.read(data)
+        if(items.size<AppointmentNotebook.LIMIT) content.addView(button("+ Add appointment or refill") { appointmentEditor(null) })
+        else content.addView(text("Your notebook is full. Remove an old entry before adding more.",14f,muted))
+        if(items.isEmpty()) {
+            val panel=card()
+            panel.addView(text("Nothing scheduled yet",19f,ink,true))
+            panel.addView(text("Add an appointment or a refill date you've confirmed.",15f,muted))
+        }
+        val now=LocalDateTime.now()
+        items.forEach { item ->
+            val panel=card()
+            panel.addView(text(item.kind.label+" • "+when(item.status) {
+                AppointmentStatus.PLANNED -> if(item.whenLocal.isBefore(now)) "Past date — review" else "Coming up"
+                AppointmentStatus.DONE -> "Done"
+                AppointmentStatus.CANCELLED -> "Cancelled"
+            },14f,accent,true))
+            panel.addView(text(item.title,19f,ink,true))
+            panel.addView(text(appointmentTime(item),15f,muted))
+            if(item.place.isNotBlank()) panel.addView(text(item.place,15f,ink))
+            if(item.note.isNotBlank()) panel.addView(text(item.note,15f,ink))
+            if(item.status==AppointmentStatus.PLANNED) {
+                panel.addView(button("Open in my calendar",false) { calendarAppointment(item) })
+                val row=flexibleRow()
+                row.addView(button("Done",false) {
+                    if(persist { AppointmentNotebook.write(it,item.copy(status=AppointmentStatus.DONE)) }) render()
+                },flexibleSlot())
+                row.addView(button("Cancel appointment",false) {
+                    AlertDialog.Builder(this).setTitle("Mark as cancelled?")
+                        .setMessage("This changes your notebook only. Contact the provider separately if needed.")
+                        .setNegativeButton("Keep",null).setPositiveButton("Mark cancelled") { _,_ ->
+                            if(persist { AppointmentNotebook.write(it,item.copy(status=AppointmentStatus.CANCELLED)) }) render()
+                        }.show()
+                },flexibleSlot(true,true))
+                panel.addView(row)
+            }
+            panel.addView(button("Edit",false) { appointmentEditor(item) })
+            panel.addView(button("Remove from notebook",false) {
+                AlertDialog.Builder(this).setTitle("Remove this entry?")
+                    .setNegativeButton("Keep",null).setPositiveButton("Remove") { _,_ ->
+                        if(persist { AppointmentNotebook.remove(it,item.id) }) render()
+                    }.show()
+            })
+        }
+        content.addView(text("You can set a reminder in your phone calendar. Anchor doesn't send appointment or refill alerts yet.",14f,muted))
+        content.addView(button("Back to my plan",false) { openTab("Plan") })
+    }
+    private fun calendarAppointment(item:NotebookAppointment) {
+        val intent=AppointmentCalendar.intent(item,ZoneId.systemDefault())
+        if(intent==null) {
+            Toast.makeText(this,"This local time is ambiguous or unavailable. Set it in your calendar manually.",Toast.LENGTH_LONG).show();return
+        }
+        AlertDialog.Builder(this).setTitle("Open your calendar?")
+            .setMessage("I'll pass only the date and time and a generic appointment title. Choose a reminder and save it there if you want. Your calendar may sync with your account. Changes here won't change that calendar event.")
+            .setNegativeButton("Not now",null).setPositiveButton("Open calendar") { _,_ ->
+                try { startActivity(intent) } catch (_:android.content.ActivityNotFoundException) {
+                    Toast.makeText(this,"No calendar app found. You can set a reminder separately.",Toast.LENGTH_LONG).show()
+                }
+            }.show()
+    }
+    private fun appointmentEditor(old:NotebookAppointment?) {
+        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8)) }
+        val kind=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,AppointmentKind.entries.map { it.label })
+            setSelection((old?.kind?:AppointmentKind.CARE).ordinal)
+        }
+        val title=edit("Name",old?.title.orEmpty())
+        val place=edit("Place or contact (optional)",old?.place.orEmpty())
+        val note=edit("Questions or notes (optional)",old?.note.orEmpty(),multiline=true)
+        var day:LocalDate?=old?.whenLocal?.toLocalDate()
+        var time:LocalTime?=old?.whenLocal?.toLocalTime()
+        val dateButton=button(day?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))?:"Choose date",false) {}
+        val timeButton=button(time?.let { localTime(it.hour,it.minute) }?:"Choose time",false) {}
+        dateButton.setOnClickListener {
+            val initial=day?:LocalDate.now()
+            DatePickerDialog(this,{ _,y,m,d ->
+                day=LocalDate.of(y,m+1,d);dateButton.text=day!!.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+            },initial.year,initial.monthValue-1,initial.dayOfMonth).show()
+        }
+        timeButton.setOnClickListener {
+            val initial=time?:LocalTime.of(9,0)
+            TimePickerDialog(this,{ _,h,m -> time=LocalTime.of(h,m);timeButton.text=localTime(h,m) },
+                initial.hour,initial.minute,android.text.format.DateFormat.is24HourFormat(this)).show()
+        }
+        val state=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,AppointmentStatus.entries.map { it.label })
+            setSelection((old?.status?:AppointmentStatus.PLANNED).ordinal)
+        }
+        wrap.addView(text("Kind",15f,ink,true));wrap.addView(kind);wrap.addView(title)
+        wrap.addView(dateButton);wrap.addView(timeButton);wrap.addView(place);wrap.addView(note)
+        if(old!=null) {wrap.addView(text("Status",15f,ink,true));wrap.addView(state)}
+        wrap.addView(text("Confirm the date and time with the provider or pharmacy. This doesn't send a reminder by itself.",14f,muted))
+        val dialog=AlertDialog.Builder(this).setTitle(if(old==null) "Add to my calendar notebook" else "Edit entry")
+            .setView(ScrollView(this).apply { addView(wrap) }).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val d=day;val t=time
+                if(d==null||t==null) {Toast.makeText(this,"Choose the confirmed date and time.",Toast.LENGTH_LONG).show();return@setOnClickListener}
+                val item=NotebookAppointment(old?.id?:UUID.randomUUID().toString(),title.text.toString().trim(),
+                    AppointmentKind.entries[kind.selectedItemPosition],LocalDateTime.of(d,t),place.text.toString().trim(),
+                    note.text.toString().trim(),if(old==null) AppointmentStatus.PLANNED else AppointmentStatus.entries[state.selectedItemPosition])
+                if(!AppointmentNotebook.valid(item)) {title.error="Enter a name and keep notes and contact details short.";return@setOnClickListener}
+                if(persist { AppointmentNotebook.write(it,item) }) {dialog.dismiss();render()}
+            }
+        }
+        dialog.show()
     }
     private fun safetyPlan() {
         section("My safety plan","Keep this close for the hard moments. Make it yours with your care team.")
@@ -1870,6 +2070,21 @@ class MainActivity : Activity() {
     private fun myNotebooks() {
         section("My notebooks","Your paper journal still matters. Catch a thought here when you don't have it with you.")
         val entries=JournalEntries.read(data)
+        val prompts=StarterPrompts.read(data)
+        if(prompts.size<StarterPrompts.LIMIT) content.addView(button("+ Add a writing idea",false) { editStarterPrompt(StarterPrompt(UUID.randomUUID().toString(),NotebookKind.OTHER,"","")) })
+        if(prompts.isNotEmpty()) {
+            val panel=card(fill=soft)
+            panel.addView(text("Ideas to write about",19f,ink,true))
+            panel.addView(text("These are invitations, not things you've written or need to finish.",14f,muted))
+            prompts.forEach { p ->
+                panel.addView(button(p.title,false) {
+                    AlertDialog.Builder(this).setTitle(p.title).setMessage(p.prompt)
+                        .setNegativeButton("Close",null)
+                        .setNeutralButton("Edit idea") { _,_ -> editStarterPrompt(p) }
+                        .setPositiveButton("Write about it") { _,_ -> if(entries.size<JournalEntries.MAX_ENTRIES) journalEditor(null,p) }.show()
+                })
+            }
+        }
         if(entries.size<JournalEntries.MAX_ENTRIES) content.addView(button("+ Write something") { journalEditor(null) })
         else content.addView(text("This notebook is full. You can edit or remove an entry before adding more.",15f,muted))
         val controls=flexibleRow()
@@ -1902,21 +2117,49 @@ class MainActivity : Activity() {
         }
         content.addView(button("Back to my journal",false) { openTab("History") })
     }
-    private fun journalEditor(existing:JournalEntry?) {
+    private fun editStarterPrompt(p:StarterPrompt) {
+        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10)) }
+        val title=edit("Title",p.title)
+        val prompt=edit("Question or idea",p.prompt,true)
+        wrap.addView(title);wrap.addView(prompt)
+        val dialog=AlertDialog.Builder(this).setTitle("Make this idea yours")
+            .setView(ScrollView(this).apply { addView(wrap) }).setNegativeButton("Cancel",null)
+            .setNeutralButton("Remove",null).setPositiveButton("Save",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val t=title.text.toString().trim(); val v=prompt.text.toString().trim()
+                if(t.isBlank()||t.length>JournalEntries.MAX_TITLE||v.isBlank()||v.length>2000) {
+                    prompt.error="Add a title and a short prompt";return@setOnClickListener
+                }
+                if(persist { copy ->
+                    val next=p.copy(title=t,prompt=v)
+                    if(StarterPrompts.read(copy).any { it.id==p.id }) StarterPrompts.update(copy,next) else StarterPrompts.add(copy,next)
+                }) {dialog.dismiss();render()}
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                AlertDialog.Builder(this).setTitle("Remove this writing idea?")
+                    .setNegativeButton("Keep",null).setPositiveButton("Remove") { _,_ ->
+                        if(persist { StarterPrompts.remove(it,p.id) }) {dialog.dismiss();render()}
+                    }.show()
+            }
+        }
+        dialog.show()
+    }
+    private fun journalEditor(existing:JournalEntry?,starterPrompt:StarterPrompt?=null) {
         val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10)) }
         val kinds=NotebookKind.entries
-        val initialKind=existing?.kind ?: notebookFilter ?: NotebookKind.DAILY
+        val initialKind=existing?.kind ?: starterPrompt?.kind ?: notebookFilter ?: NotebookKind.DAILY
         val selector=Spinner(this).apply {
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,kinds.map { it.label })
             setSelection(initialKind.ordinal)
             minimumHeight=dp(48)
         }
         wrap.addView(text("In my notebook",15f,ink,true));wrap.addView(selector)
-        val title=edit("Title (optional)",existing?.title.orEmpty())
+        val title=edit("Title (optional)",existing?.title ?: starterPrompt?.title.orEmpty())
         val body=edit("Write what's on your mind…",existing?.body.orEmpty(),true)
-        val prompt=text(initialKind.prompt,14f,muted)
+        val prompt=text(starterPrompt?.prompt ?: initialKind.prompt,14f,muted)
         selector.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) { prompt.text=kinds[position].prompt }
+            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) { prompt.text=if(starterPrompt!=null && kinds[position]==starterPrompt.kind) starterPrompt.prompt else kinds[position].prompt }
             override fun onNothingSelected(parent:AdapterView<*>?) {}
         }
         wrap.addView(title);wrap.addView(prompt);wrap.addView(body)
