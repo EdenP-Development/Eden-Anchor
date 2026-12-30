@@ -122,6 +122,8 @@ class JournalEntriesTest {
         val ctx=i.targetContext
         val store=PrivateStore(ctx)
         val prior=store.read()
+        val drafts=JournalDraftStore(ctx)
+        val priorDraft=drafts.read()
         val fixture=JSONObject()
         val custom=CustomNotebook("fixture-personal","Example personal notebook")
         CustomNotebooks.write(fixture,custom)
@@ -129,7 +131,7 @@ class JournalEntriesTest {
         val original=JournalEntry("fixture-original",NotebookKind.DAILY,"Other page","Unrelated writing",Instant.parse("2026-01-01T12:00:00Z"))
         JournalEntries.write(fixture,original)
         try {
-            store.write(fixture)
+            drafts.clear();store.write(fixture)
             val activity=i.startActivitySync(Intent(ctx,MainActivity::class.java)
                 .putExtra("anchor_tab","Today").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             fun find(v:View,label:String):Button? {
@@ -166,9 +168,27 @@ class JournalEntriesTest {
                 assertTrue(fields[0].performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{putCharSequence(argument,"Example page")}))
                 assertTrue(fields[1].performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{putCharSequence(argument,"First line\nSecond line")}))
                 i.waitForIdleSync()
+                fun clickDialog(label:String) {
+                    repeat(30) {
+                        val action=rootNode().findAccessibilityNodeInfosByText(label).firstOrNull { it.isClickable && it.text?.toString()==label }
+                        if(action!=null) { assertTrue(action.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));i.waitForIdleSync();return }
+                        android.os.SystemClock.sleep(100)
+                    }
+                    error("Missing dialog action: "+label)
+                }
+                clickDialog("Cancel")
+                clickDialog("Keep draft")
+                assertEquals("First line\nSecond line",drafts.read()?.page?.body)
+                assertEquals(listOf(original),JournalEntries.read(store.read()))
+                i.runOnMainSync {
+                    find(activity.window.decorView,"All notebooks")!!.performClick()
+                    find(activity.window.decorView,"Continue writing")!!.performClick()
+                }
+                i.waitForIdleSync()
                 val save=rootNode().findAccessibilityNodeInfosByText("Save page").first { it.isClickable }
                 assertTrue(save.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
                 i.waitForIdleSync()
+                assertNull(drafts.read())
                 val pages=JournalEntries.read(store.read())
                 assertTrue(pages.contains(original))
                 val written=pages.single { it.notebookId==custom.id }
@@ -180,7 +200,7 @@ class JournalEntriesTest {
                     assertNotNull(find(activity.window.decorView,custom.name))
                 }
             } finally { i.runOnMainSync { activity.finish() } }
-        } finally { store.write(prior) }
+        } finally { store.write(prior);if(priorDraft==null)drafts.clear()else drafts.write(priorDraft) }
     }
 
 }
