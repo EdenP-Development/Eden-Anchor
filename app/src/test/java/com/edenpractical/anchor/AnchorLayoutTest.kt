@@ -23,6 +23,7 @@ class AnchorLayoutTest {
         assertEquals("Settings",AnchorLayout.parent("About"))
         assertEquals("Settings",AnchorLayout.parent("Help"))
         assertEquals("Settings",AnchorLayout.parent("Personal preferences"))
+        assertNull(AnchorLayout.parent("My notebooks"))
         assertNull(AnchorLayout.parent("Today"))
         assertNull(AnchorLayout.parent("Check-in"))
     }
