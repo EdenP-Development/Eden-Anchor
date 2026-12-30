@@ -294,7 +294,8 @@ class MainActivity : Activity() {
         support.addView(button("Reach out",false){quickReachOut()},flexibleSlot())
         support.addView(button("My safety plan",false){openTab("My safety plan")},flexibleSlot(true,true))
         content.addView(support)
-        val tasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
+        val allTasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
+        val tasks=allTasks.filter { it.occursOn(day) }
         fun status(t:DailyTask)=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
         val recorded=tasks.count { status(it)!="UNCONFIRMED" }
         val dueCount=tasks.count { status(it)=="UNCONFIRMED" && !it.occurrence(day,now.zone).isAfter(now) }
@@ -323,7 +324,7 @@ class MainActivity : Activity() {
         val next=pending.firstOrNull()
         val actions=flexibleRow()
         actions.addView(text("My routine",20f,ink,true),flexibleSlot())
-        if(tasks.isNotEmpty()) actions.addView(button("+ Add task",false) { addTask() },flexibleSlot(false,true))
+        if(allTasks.isNotEmpty()) actions.addView(button("+ Add task",false) { addTask() },flexibleSlot(false,true))
         content.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(4) })
         if(tasks.isNotEmpty()) {
             val summary=flexibleRow()
@@ -336,7 +337,12 @@ class MainActivity : Activity() {
                 layoutParams=LinearLayout.LayoutParams(-1,dp(6)).apply { topMargin=dp(4);bottomMargin=dp(10) }
             })
         }
-        if(tasks.isEmpty()) {
+        if(tasks.isEmpty() && allTasks.isNotEmpty()) {
+            val empty=card()
+            empty.addView(text("Nothing scheduled today",18f,ink,true))
+            empty.addView(text("Your other routines are still saved. Enjoy a little room in your day.",15f,muted))
+        }
+        if(allTasks.isEmpty()) {
             val empty=card()
             val introduction=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
             introduction.addView(text("One thing at a time",20f,ink,true))
@@ -410,6 +416,7 @@ class MainActivity : Activity() {
             })
             if(showRecorded) recordedTasks.forEach { taskCard(it) }
         }
+        if(allTasks.isNotEmpty())content.addView(button("Manage schedule",false){scheduleList()})
         // Longer-term tools and appointments remain available without competing with the next task.
         AppointmentNotebook.next(data,now.toLocalDateTime())?.let { upcoming ->
             val panel=card()
@@ -553,6 +560,16 @@ class MainActivity : Activity() {
             }
         }
         dialog.show()
+    }
+    private fun daysLabel(days:Set<DayOfWeek>):String =
+        if(days==DailyTask.ALL_DAYS) "Every day" else days.sortedBy { it.value }.joinToString(", ") {
+            it.getDisplayName(java.time.format.TextStyle.SHORT,resources.configuration.locales[0])
+        }
+    private fun scheduleList() {
+        val tasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
+        AlertDialog.Builder(this).setTitle("My schedule")
+            .setItems(tasks.map { it.title+" • "+localTime(it.hour,it.minute)+" • "+daysLabel(it.days) }.toTypedArray()){_,i->manageTask(tasks[i])}
+            .setNegativeButton("Close",null).show()
     }
     private fun manageTask(t:DailyTask) {
         val options=mutableListOf("Edit schedule","Support check-in reminder")
@@ -750,7 +767,28 @@ class MainActivity : Activity() {
             layout.addView(text("Instructions (optional)",15f,ink,true));layout.addView(directions)
             layout.addView(text("Copy the instructions from your prescription or care team. Anchor does not choose doses or tell you what to do about a missed dose.",14f,muted))
         }
-        layout.addView(text("Daily time",15f,ink,true));layout.addView(clock)
+        layout.addView(text(if(kind==TaskKind.MEDICATION) "Daily time" else "Time",15f,ink,true));layout.addView(clock)
+        var selectedDays=existing?.days ?: DailyTask.ALL_DAYS
+        if(kind!=TaskKind.MEDICATION) {
+            layout.addView(text("Repeat on",15f,ink,true))
+            val dayButton=button(daysLabel(selectedDays),false){}
+            dayButton.setOnClickListener {
+                val weekdays=DayOfWeek.entries
+                val chosen=weekdays.map { it in selectedDays }.toBooleanArray()
+                val picker=AlertDialog.Builder(this).setTitle("Which days?")
+                    .setMultiChoiceItems(weekdays.map { it.getDisplayName(java.time.format.TextStyle.FULL,resources.configuration.locales[0]) }.toTypedArray(),
+                        chosen){_,index,checked->chosen[index]=checked}
+                    .setNegativeButton("Cancel",null).setPositiveButton("Done",null).create()
+                picker.setOnShowListener {
+                    picker.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val next=weekdays.filterIndexed { index,_->chosen[index] }.toSet()
+                        if(next.isEmpty())Toast.makeText(this,"Choose at least one day.",Toast.LENGTH_SHORT).show()
+                        else {selectedDays=next;dayButton.text=daysLabel(next);picker.dismiss()}
+                    }
+                };picker.show()
+            }
+            layout.addView(dayButton)
+        }
         layout.addView(text(if(kind==TaskKind.MEDICATION) "Use the time from your care plan." else "Tap the time to change it.",14f,muted))
         layout.addView(follow)
         layout.addView(text("If you haven't answered, I'll remind you again after 15 and 30 minutes.",14f,muted))
@@ -763,7 +801,7 @@ class MainActivity : Activity() {
             if(!timeChosen) {Toast.makeText(this,if(kind==TaskKind.MEDICATION) "Choose the time agreed with your care team." else "Choose the time you want.",Toast.LENGTH_LONG).show();return@setOnClickListener}
             val info=MedicationInformation(dose.text.toString().trim(),directions.text.toString().trim())
             if(kind==TaskKind.MEDICATION && !MedicationDetails.valid(info)) {Toast.makeText(this,"Keep dose and instructions short (80 and 500 characters).",Toast.LENGTH_LONG).show();return@setOnClickListener}
-            val t=DailyTask(existing?.id?:UUID.randomUUID().toString(),title,hour,minute,kind,follow.isChecked)
+            val t=DailyTask(existing?.id?:UUID.randomUUID().toString(),title,hour,minute,kind,follow.isChecked,selectedDays)
             if(persist { copy ->
                 PrivateStore.putTasks(copy,PrivateStore.tasks(copy).filterNot{x->x.id==t.id}+t)
                 if(kind==TaskKind.MEDICATION) MedicationDetails.write(copy,t.id,info)
@@ -1292,6 +1330,9 @@ class MainActivity : Activity() {
     }
     private fun recordResponse(t:DailyTask,day:LocalDate,response:Response,nfcFingerprint:String?=null,photo:ByteArray?=null):Boolean {
         if(!t.allows(response) || (t.kind==TaskKind.CHECK_IN && response!=Response.SKIPPED)) return false
+        if(day!=LocalDate.now()||PrivateStore.tasks(data).none { it.id==t.id&&it.kind==t.kind&&it.occursOn(day) }) {
+            Toast.makeText(this,"This task is no longer scheduled today.",Toast.LENGTH_LONG).show();return false
+        }
         if(nfcFingerprint!=null && !NfcBindings.canAssist(data,t,day,LocalDate.now(),nfcFingerprint)) {
             Toast.makeText(this,"Tag or task changed. No response recorded.",Toast.LENGTH_LONG).show();return false
         }
@@ -1461,7 +1502,7 @@ class MainActivity : Activity() {
         val scheduled=scheduledCheckIn
         val task=scheduled?.let { pair -> PrivateStore.tasks(data).find { it.id==pair.first && it.kind==TaskKind.CHECK_IN } }
         val day=scheduled?.second
-        if(scheduled!=null && (task==null || day!=LocalDate.now())) {
+        if(scheduled!=null && (task==null || day!=LocalDate.now() || !task.occursOn(requireNotNull(day)))) {
             section("Check-in","This scheduled occurrence is no longer available today.")
             content.addView(button("Back to Today"){openTab("Today")});return
         }
