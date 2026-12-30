@@ -40,6 +40,12 @@ export class CircleDeviceRegistry {
     if(!row||row.revoked!==0||now<row.issued_at||now>=row.expires_at)return null;
     return Object.freeze({deviceId:row.id,generation:row.generation,expiresAt:row.expires_at});
   }
+  // Internal only; called inside the same transaction as credential verification.
+  isActiveDeviceInTransaction(deviceId,now){
+    if(!isCredential(deviceId)||!time(now))return false;
+    const row=this.db.get("SELECT issued_at,expires_at,revoked FROM circle_devices WHERE id=?",deviceId);
+    return !!row&&row.revoked===0&&now>=row.issued_at&&now<row.expires_at;
+  }
   // For eventual integration: caller runs a synchronous server-owned action in
   // the same transaction, with a fresh verified install principal. No caller-supplied IDs.
   // A principal returned earlier is never an authorization proof for a later action.
