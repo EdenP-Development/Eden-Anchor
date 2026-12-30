@@ -1,0 +1,46 @@
+# Eden Anchor — overall product and readiness audit
+
+Date: 2026-12-30. Source baseline: `1eac5117e433b8b3dc0129a8d61ae28236d8a81e` (main); notebook navigation candidate #74 at `275b036a01a0d929ba91bdadc938ce4cfc568052`. Hub guidance rechecked at `d28131ff1a00889a6cd3037d66d4e7e0c60d56c1`. Synthetic data only. No personal profile contents or identifiers belong in this repository.
+
+This is a source and recorded CI audit, not clinical validation, a physical-device acceptance receipt or authorization for public distribution. Keep the private personal-use channel, production package/signing identity and increasing version codes. Do not clear storage or uninstall to resolve update problems. Existing acceptance gates remain in force.
+
+## Feature inventory
+
+| Area | Present in baseline / candidate | Gap / acceptance still required |
+|---|---|---|
+| Daily routine and medication | Daily timed tasks, explicit responses, repeat reminders, Today progress, history; medication uncertainty distinct from completion | Weekday/custom recurrence, multi-step routine, missed/late clarity, physical reminder reliability incl. reboot, clock change, battery restrictions. No dose recommendations or forced confirmation. |
+| Navigation and visual UX | Teal native View UI, large text adaptations, Settings behind menu; #74 promotes Notebooks to primary navigation | Review Today and Plan against task-first flow; verify #74 on narrow/large-text phone, first-time discovery, back navigation, scrolling and keyboard. Keep Help/urgent contacts always reachable. |
+| Notebooks (#34) | Custom and built-in notebooks, entries and prompts; #74 visible custom titles first, direct open and full-page editor with save/discard | Search, optional pin/recent pages, recoverable encrypted draft on interruption/rotation, entry growth/limits and actual keyboard usability. Test imported custom notebooks, not just built-ins. |
+| Check-ins and history | Quick five-point mood, notes, scheduled check-in and mood trend | Optional separately recorded energy, sleep or stress if wanted; no inferred diagnoses or fabricated scores. Test missing days, multiple check-ins/day and readable trends. |
+| Reminders | AlarmManager exact/fallback, permission screen, test notification, repeat prompts, rescheduling | Physical permission/DND/battery/overnight/reboot/clock test, notification sound and reliable fallback. Distinguish unconfirmed from missed medication. |
+| Widget | Generic default; optional aggregate recorded progress; Today, Check-in and Plan shortcuts | Physical launcher sizes, refresh across day change and tap routes; consider explicit Notebooks shortcut without exposing private titles. |
+| Focus and time (#30) | Voluntary in-app prompt, pause; optional selected-app local time estimates | No OS-level app blocking or remote monitoring. Verify access denial/revocation, incomplete usage samples and reflection wording. Never restrict emergency access or make medication a gate. |
+| Support (#36, #41) | Person-specific situations, strengths/limits, contact drafts, task accountability reminder; manual SMS composer | No silent SMS or automated contact delivery. Relay prototype with pairing/consent/event tests exists, but no deployed transport, Android integration or live two-device acceptance. Make scope, pause, disconnect, expiry, delivery and acknowledgment visible. |
+| Plans, grounding, anchors (#35) | Personal plans, grounding prompts, positive anchors/photos and help shortcuts | Review usability, user-controlled reminders and previews; no automatic episode diagnosis; test urgent pathway independent of routine. |
+| Photo/NFC (#38) | Optional local evidence and opaque NFC bindings; confirmation remains self-report | Real camera/tag tests, cancellations, deletion, unavailable hardware. A scan/photo cannot prove ingestion. No automatic sharing. QR/timer not established. |
+| Resources and appointments (#39, #56) | Saved resources; one-time appointment/refill notebook; calendar draft | Appointment reminders are not implemented in Anchor; generic external calendar handoff is manual. Review calendar workflow, optional reminders and resource validity. |
+| Voice and personalization (#31) | Preferred name, varied phrase library, personal starter import, guide | Review tone by context, repetition, stern-but-kind language, no shame; user-defined prompts, no private names/records seeded in public app. |
+| Profile import and reset | Preview and review, unscheduled drafts, protected starter reset before real records | Verify malformed/duplicate imports and preservation of existing records. No general destructive profile reset until recovery and explicit safeguards; private profile content stays outside source. |
+| Backup and storage (#53) | Android Keystore-backed encrypted local AtomicFile; explicit passphrase portable backup and empty-notebook restore; restored reminders paused | Confirm actual export, restore to clean install, install-over, loss/invalidation, photos, cancel and wrong phrase on phones with synthetic data. Update stale in-app About wording. No promise of recovery without verified copy. |
+| Updates (#27) | Permanent signed package/version pipeline and update information screen | In-app update check is not connected. Build/signature/version-validated update manifest and plain-language notice; no forced update or package replacement. Verify data preservation and update failures on phone. |
+| Therapist / shared notebook | Guide and deliberate user-selected sharing possible | No therapist portal or live shared journal. Optional scoped connection only after owner/user consent and real transport acceptance. |
+| Private-data boundary | Automatic Android backup disabled; private providers, no INTERNET/SEND_SMS or accessibility service in baseline manifest; no analytics SDK | Review exported components/external intents, preview disclosures, local deletion, backup retention and future network changes. Do not publish health records or starter profiles. |
+
+## Prioritized continuation
+
+1. **P0 — Verify current notebook navigation**: finish #74 exact PR CI; verify actual screen behavior (custom imported notebook visible, keyboard typing, save/reopen, no accidental loss). Re-run on merged main and sign only through established internal pipeline.
+2. **P0 — Personal-use safety and continuity**: physical signed install-over, reminders in practical phone conditions, private backup/restore using synthetic records then owner-controlled real use; fix misleading backup copy in Updates. Keep medication instructions and real-world reminder/support backups independent of Anchor.
+3. **P1 — Usability pass**: Today starts with next relevant action; group secondary sections in Plan/Settings; direct notebook shelf, recoverable drafts, page search, and accessible navigation. Test large font, touch targets, keyboard, empty/imported/populated states and screen reader labels. Preserve the user's content and existing app identity.
+4. **P1 — Reliable routines**: configurable days and appointment reminders, obvious edit/pause/skip/correct with no duplicate delivery. Define recurrence migration, daylight-saving and midnight cases before implementing.
+5. **P1 — Connected support and updates**: explicit opt-in, narrowly scoped messages and owner-selected sharing; preserve manual contact fallback. Use separate service decision and two-device test before any live delivery claim. Implement signed update check separately; no server or charges implied.
+6. **P2 — Long-term usefulness**: more notebook tools, optional check-in dimensions, rotating words/photos, resource organization, user-owned time reflection, widget improvements. Prioritize actual feedback over feature count.
+
+## Evidence and release gates
+
+- Latest baseline #73 relay workflow [52847883429](https://github.com/EdenP-Development/Eden-Anchor/actions/runs/52847883429) passed (34 relay tests); main Android [52847883420](https://github.com/EdenP-Development/Eden-Anchor/actions/runs/52847883420) build passed, emulator in progress at audit. #74 [52847801239](https://github.com/EdenP-Development/Eden-Anchor/actions/runs/52847801239) build passed, emulator in progress at audit. Previous Android baseline 135 instrumentation tests; candidate raises floor to 135 and adds a test. Neither ongoing run is accepted until actual results.
+- Existing signed artifact evidence is not equivalent to device install-over acceptance. Internal distribution only, no new signing/public deployment authorization implied.
+- All open issues remain open unless their acceptance evidence is recorded. Use CONTINUE_HERE.md and existing roadmap for exact checkpoints. Update this audit as evidence arrives and synchronize relevant hub findings through the established process; never include private profile data.
+
+## Definition of a usable personal notebook
+
+A person can open Anchor, immediately see what needs attention, find any custom notebook without instructions, write a page and safely return to it, reach the right support person, and understand what is local or shared. Technical settings should not dominate the daily experience. Nothing depends on compelled completion, surveillance or a live service without a clear fallback.
