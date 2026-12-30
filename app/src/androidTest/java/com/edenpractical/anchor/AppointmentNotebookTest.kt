@@ -69,6 +69,7 @@ class AppointmentNotebookTest {
                     assertNotNull(find(activity.window.decorView,item.title,false))
                     find(activity.window.decorView,"Appointments & refills",true)!!.performClick()
                     assertNotNull(find(activity.window.decorView,"Open in my calendar",true))
+                    assertNotNull(find(activity.window.decorView,"No Anchor reminder",false))
                     assertNotNull(find(activity.window.decorView,item.note,false))
                     assertEquals(fixture.toString(),store.read().toString())
                 }

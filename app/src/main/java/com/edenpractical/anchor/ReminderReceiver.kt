@@ -41,7 +41,7 @@ object Reminders {
             else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,millis,p)
         } catch (_: SecurityException) { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,millis,p) }
     }
-    fun rebuild(context: Context) { PrivateStore.tasks(PrivateStore(context).read()).forEach { schedule(context,it) } }
+    fun rebuild(context: Context) { PrivateStore.tasks(PrivateStore(context).read()).forEach { schedule(context,it) };AppointmentReminders.rebuild(context) }
     fun notificationsAvailable(context: Context): Boolean {
         channel(context)
         val manager=context.getSystemService(NotificationManager::class.java)
@@ -69,9 +69,9 @@ object Reminders {
             throw e
         }
     }
-    private fun show(context: Context, tag: String, message: String, focus:Boolean=false):Boolean {
+    internal fun show(context: Context, tag: String, message: String, focus:Boolean=false,destination:String?=null):Boolean {
         if(!notificationsAvailable(context)) return false
-        val open=PendingIntent.getActivity(context,if(focus) 1 else 0,Intent(context,MainActivity::class.java).putExtra("anchor_tab",if(focus) "Focus" else "Today"),
+        val open=PendingIntent.getActivity(context,if(destination=="Appointments") 3 else if(focus) 1 else 0,Intent(context,MainActivity::class.java).putExtra("anchor_tab",destination?:if(focus) "Focus" else "Today"),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification=Notification.Builder(context,CHANNEL).setSmallIcon(R.drawable.anchor_notification).setColor(0xFF126D70.toInt())
             .setContentTitle("Eden Anchor").setContentText(message)
@@ -81,6 +81,7 @@ object Reminders {
         return true
     }
     fun receive(context: Context, intent: Intent) {
+        if(intent.action==AppointmentReminders.ACTION) {AppointmentReminders.receive(context,intent);return}
         if(intent.action == TEST_ACTION) {
             val id=intent.getStringExtra(ReminderTestReceipt.EXTRA_ID)?:return
             val receipt=ReminderTestReceipt.read(context)?:return

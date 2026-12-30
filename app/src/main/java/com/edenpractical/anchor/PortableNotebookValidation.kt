@@ -90,12 +90,12 @@ internal object PortableNotebookValidation {
         appointments.keys().asSequence().forEach { id ->
             require(id.isNotBlank() && id.length<=80) { "Invalid appointment ID" }
             val o=row(appointments.opt(id))
-            keys(o,setOf("title","kind","whenLocal","status"),setOf("place","note"))
+            keys(o,setOf("title","kind","whenLocal","status"),setOf("place","note","remindMinutes"))
             val whenLocal=runCatching { LocalDateTime.parse(string(o,"whenLocal",64,true)) }.getOrNull()
                 ?: throw IllegalArgumentException("Invalid appointment date")
             val item=NotebookAppointment(id,string(o,"title",120,true),enumValue<AppointmentKind>(string(o,"kind",30,true)),
                 whenLocal,string(o,"place",300,optional=true),string(o,"note",2000,optional=true),
-                enumValue<AppointmentStatus>(string(o,"status",30,true)))
+                enumValue<AppointmentStatus>(string(o,"status",30,true)),AppointmentNotebook.readReminder(o))
             require(AppointmentNotebook.valid(item)) { "Invalid appointment record" }
         }
         val drafts=obj(data,"starterDrafts",StarterDrafts.LIMIT)

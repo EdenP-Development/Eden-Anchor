@@ -110,7 +110,7 @@ class MainActivity : Activity() {
         pendingPhoto?.let { outState.putString("photo_task",it.first);outState.putString("photo_day",it.second.toString()) }
     }
     private fun requestedTab(intent: Intent): String? =
-        intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Focus","Add task","My notebooks") }
+        intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Focus","Add task","My notebooks","Appointments") }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); nfcScanner.cancel(); pendingPhoto=null; setIntent(intent)
         if(ready) { requestedTab(intent)?.let { openTab(it) } ?: render() }
@@ -969,7 +969,7 @@ class MainActivity : Activity() {
         if(!opened.hasRecords || !NotebookBackupRestore.canRestore(data)) {
             Toast.makeText(this,"Nothing was restored. Your notebook is unchanged.",Toast.LENGTH_LONG).show();return
         }
-        val summary="Scheduled tasks: ${opened.tasks} (${opened.medicationTasks} medication)\nJournal entries: ${opened.journalEntries}\nCheck-ins: ${opened.checkIns}\nRecorded responses: ${opened.responses}\nSaved photos: ${opened.photos+opened.memories}\n\nYour other saved notebook records will also be brought back. Reminders will stay paused until you review them. No automatic support messages or phone permissions will be restored."
+        val summary="Scheduled tasks: ${opened.tasks} (${opened.medicationTasks} medication)\nAppointment reminders: ${opened.appointmentReminders}\nJournal entries: ${opened.journalEntries}\nCheck-ins: ${opened.checkIns}\nRecorded responses: ${opened.responses}\nSaved photos: ${opened.photos+opened.memories}\n\nYour other saved notebook records will also be brought back. Reminders will stay paused until you review them. No automatic support messages or phone permissions will be restored."
         AlertDialog.Builder(this).setTitle("Does this look like your notebook?")
             .setMessage(summary).setNegativeButton("Cancel",null)
             .setPositiveButton("Bring it back") { _,_ ->
@@ -984,7 +984,7 @@ class MainActivity : Activity() {
                     runCatching { AnchorWidget.refresh(this) }
                     openTab("Today")
                     AlertDialog.Builder(this).setTitle("Your notebook is back")
-                        .setMessage(if(opened.tasks>0) "Take a moment to check your routine and medication instructions against your current care plan. When you're ready, review and turn reminders back on. Keep using your usual reminder backup until then." else "Your saved records are back. Check that everything looks right before removing your original copy.")
+                        .setMessage(if(opened.tasks>0||opened.appointmentReminders>0) "Take a moment to check your routine, appointments and medication instructions against your current care plan. When you're ready, review and turn reminders back on. Keep using your usual reminder backup until then." else "Your saved records are back. Check that everything looks right before removing your original copy.")
                         .setPositiveButton("OK",null).show()
                 } else Toast.makeText(this,"Couldn't restore. Existing records were not replaced.",Toast.LENGTH_LONG).show()
             }.show()
@@ -997,7 +997,7 @@ class MainActivity : Activity() {
         if(tab!="Today")panel.addView(button("Look at my schedule",false){openTab("Today")})
         panel.addView(button("I've checked my schedule",false) {
             AlertDialog.Builder(this).setTitle("Ready to turn your reminders on?")
-                .setMessage("Only continue once the times in your schedule match what you need today. This starts local routine alerts, not automatic support messages.")
+                .setMessage("Only continue once the times in your schedule match what you need today. This starts local routine and appointment alerts, not automatic support messages.")
                 .setNegativeButton("Not yet",null)
                 .setPositiveButton("Turn reminders on") { _,_ ->
                     if(persist { it.remove(NotebookBackupRestore.REVIEW_KEY) }) {
@@ -1658,16 +1658,25 @@ class MainActivity : Activity() {
             if(item.place.isNotBlank()) panel.addView(text(item.place,15f,ink))
             if(item.note.isNotBlank()) panel.addView(text(item.note,15f,ink))
             if(item.status==AppointmentStatus.PLANNED) {
+                val slot=AppointmentReminderPlan.slot(item,ZoneId.systemDefault())
+                val reminder=when {
+                    item.remindMinutes==null -> "No Anchor reminder"
+                    NotebookBackupRestore.remindersPaused(data) -> "Reminder paused — review your schedule"
+                    slot==null -> "Reminder time needs review"
+                    !Instant.now().isBefore(slot.latest) -> "Reminder time has passed"
+                    else -> reminderLabel(item.remindMinutes)
+                }
+                panel.addView(text(reminder,14f,muted,true))
                 panel.addView(button("Open in my calendar",false) { calendarAppointment(item) })
                 val row=flexibleRow()
                 row.addView(button("Done",false) {
-                    if(persist { AppointmentNotebook.write(it,item.copy(status=AppointmentStatus.DONE)) }) render()
+                    if(persist { AppointmentNotebook.write(it,item.copy(status=AppointmentStatus.DONE)) }) {refreshAppointmentReminder(item.id);render()}
                 },flexibleSlot())
                 row.addView(button("Cancel appointment",false) {
                     AlertDialog.Builder(this).setTitle("Mark as cancelled?")
                         .setMessage("This changes your notebook only. Contact the provider separately if needed.")
                         .setNegativeButton("Keep",null).setPositiveButton("Mark cancelled") { _,_ ->
-                            if(persist { AppointmentNotebook.write(it,item.copy(status=AppointmentStatus.CANCELLED)) }) render()
+                            if(persist { AppointmentNotebook.write(it,item.copy(status=AppointmentStatus.CANCELLED)) }) {refreshAppointmentReminder(item.id);render()}
                         }.show()
                 },flexibleSlot(true,true))
                 panel.addView(row)
@@ -1676,11 +1685,15 @@ class MainActivity : Activity() {
             panel.addView(button("Remove from notebook",false) {
                 AlertDialog.Builder(this).setTitle("Remove this entry?")
                     .setNegativeButton("Keep",null).setPositiveButton("Remove") { _,_ ->
-                        if(persist { AppointmentNotebook.remove(it,item.id) }) render()
+                        if(persist { AppointmentNotebook.remove(it,item.id) }) {refreshAppointmentReminder(item.id);render()}
                     }.show()
             })
         }
-        content.addView(text("You can set a reminder in your phone calendar. Anchor doesn't send appointment or refill alerts yet.",14f,muted))
+        if(items.any { it.status==AppointmentStatus.PLANNED&&it.remindMinutes!=null } &&
+            (!Reminders.notificationsAvailable(this)||!Reminders.exactAvailable(this))) {
+            content.addView(text("Check your reminder settings so alerts can reach you on time.",14f,warningInk))
+            content.addView(button("Reminder settings",false){openTab("Reminders")})
+        }
         content.addView(button("Back to my plan",false) { openTab("Plan") })
     }
     private fun calendarAppointment(item:NotebookAppointment) {
@@ -1695,6 +1708,14 @@ class MainActivity : Activity() {
                     Toast.makeText(this,"No calendar app found. You can set a reminder separately.",Toast.LENGTH_LONG).show()
                 }
             }.show()
+    }
+    private fun reminderLabel(minutes:Int?)=when(minutes) {
+        0 -> "At the appointment time";15 -> "15 minutes before";60 -> "1 hour before";1440 -> "1 day before";else -> "No reminder"
+    }
+    private fun refreshAppointmentReminder(id:String) {
+        runCatching { AppointmentReminders.refresh(this,id) }.onFailure {
+            Toast.makeText(this,"Saved, but couldn't set your appointment reminder. Check reminder settings.",Toast.LENGTH_LONG).show()
+        }
     }
     private fun appointmentEditor(old:NotebookAppointment?) {
         val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8)) }
@@ -1725,9 +1746,16 @@ class MainActivity : Activity() {
             setSelection((old?.status?:AppointmentStatus.PLANNED).ordinal)
         }
         wrap.addView(text("Kind",15f,ink,true));wrap.addView(kind);wrap.addView(title)
-        wrap.addView(dateButton);wrap.addView(timeButton);wrap.addView(place);wrap.addView(note)
+        wrap.addView(dateButton);wrap.addView(timeButton)
+        val leadOptions=listOf<Int?>(null)+AppointmentNotebook.REMINDER_MINUTES
+        val reminder=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,leadOptions.map { reminderLabel(it) })
+            setSelection(leadOptions.indexOf(old?.remindMinutes).coerceAtLeast(0))
+        }
+        wrap.addView(text("Remind me",15f,ink,true));wrap.addView(reminder)
+        wrap.addView(place);wrap.addView(note)
         if(old!=null) {wrap.addView(text("Status",15f,ink,true));wrap.addView(state)}
-        wrap.addView(text("Confirm the date and time with the provider or pharmacy. This doesn't send a reminder by itself.",14f,muted))
+        wrap.addView(text("Confirm the date and time with the provider or pharmacy. If you choose a reminder, Anchor will show a private message without appointment details.",14f,muted))
         val dialog=AlertDialog.Builder(this).setTitle(if(old==null) "Add to my calendar notebook" else "Edit entry")
             .setView(ScrollView(this).apply { addView(wrap) }).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
         dialog.setOnShowListener {
@@ -1736,9 +1764,16 @@ class MainActivity : Activity() {
                 if(d==null||t==null) {Toast.makeText(this,"Choose the confirmed date and time.",Toast.LENGTH_LONG).show();return@setOnClickListener}
                 val item=NotebookAppointment(old?.id?:UUID.randomUUID().toString(),title.text.toString().trim(),
                     AppointmentKind.entries[kind.selectedItemPosition],LocalDateTime.of(d,t),place.text.toString().trim(),
-                    note.text.toString().trim(),if(old==null) AppointmentStatus.PLANNED else AppointmentStatus.entries[state.selectedItemPosition])
+                    note.text.toString().trim(),if(old==null) AppointmentStatus.PLANNED else AppointmentStatus.entries[state.selectedItemPosition],leadOptions[reminder.selectedItemPosition])
                 if(!AppointmentNotebook.valid(item)) {title.error="Enter a name and keep notes and contact details short.";return@setOnClickListener}
-                if(persist { AppointmentNotebook.write(it,item) }) {dialog.dismiss();render()}
+                if(item.status==AppointmentStatus.PLANNED&&item.remindMinutes!=null &&
+                    (old==null||old.status!=item.status||old.whenLocal!=item.whenLocal||old.remindMinutes!=item.remindMinutes)) {
+                    val slot=AppointmentReminderPlan.slot(item,ZoneId.systemDefault())
+                    if(slot==null||!Instant.now().isBefore(slot.due)) {
+                        Toast.makeText(this,"Choose a future reminder time or choose No reminder.",Toast.LENGTH_LONG).show();return@setOnClickListener
+                    }
+                }
+                if(persist { AppointmentNotebook.write(it,item) }) {refreshAppointmentReminder(item.id);dialog.dismiss();render()}
             }
         }
         dialog.show()
