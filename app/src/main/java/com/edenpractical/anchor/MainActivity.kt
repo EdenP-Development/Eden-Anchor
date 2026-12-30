@@ -54,6 +54,7 @@ class MainActivity : Activity() {
     private val photoRequest=2201
     private val memoryPhotoRequest=2202
     private val saveGuideRequest=2203
+    private val starterProfileRequest=2204
     private var importingMemory=false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -442,6 +443,22 @@ class MainActivity : Activity() {
     private fun addTask() { openTab("Add task") }
     private fun taskSetup() {
         section("Add to your day","What's something you'd like a little help with?")
+        val drafts=StarterDrafts.read(data)
+        if(drafts.isNotEmpty()) {
+            val panel=card(fill=soft)
+            panel.addView(text("Your starter suggestions",19f,ink,true))
+            panel.addView(text("Nothing here is scheduled yet. Choose what you want and confirm the time.",14f,muted))
+            drafts.forEach { draft ->
+                val label=draft.title+if(draft.dose.isBlank()) "" else " • "+draft.dose
+                panel.addView(button(label,false) { taskDialog(suggested=draft.title,suggestedKind=draft.kind,starter=draft) })
+                panel.addView(button("Remove suggestion",false) {
+                    AlertDialog.Builder(this).setTitle("Remove this suggestion?")
+                        .setNegativeButton("Keep",null).setPositiveButton("Remove") { _,_ ->
+                            if(persist { StarterDrafts.remove(it,draft.id) }) render()
+                        }.show()
+                }.apply { contentDescription="Remove suggestion: "+draft.title })
+            }
+        }
         val routine=card()
         routine.addView(text("Daily routine",19f,ink,true))
         routine.addView(text("A meal, brushing your teeth, rest, or anything that helps you care for yourself.",14f,muted))
@@ -630,15 +647,15 @@ class MainActivity : Activity() {
         test.addView(text("If reminders aren't reaching you, please keep a backup, especially for medication. Your phone may not deliver every alert.",14f,muted))
         content.addView(button("Back to "+remindersReturn,false) { openTab(remindersReturn) })
     }
-    private fun taskDialog(existing: DailyTask? = null, suggested: String = "", suggestedHour: Int = 8, suggestedKind:TaskKind=TaskKind.ROUTINE) {
+    private fun taskDialog(existing: DailyTask? = null, suggested: String = "", suggestedHour: Int = 8, suggestedKind:TaskKind=TaskKind.ROUTINE, starter:StarterTask?=null) {
         val layout = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(8)) }
         val kind=existing?.kind ?: suggestedKind
         val name = edit(when(kind) { TaskKind.MEDICATION -> "Medication name or reminder label"; TaskKind.CHECK_IN -> "e.g. Evening check-in"; else -> "e.g. Brush teeth" },existing?.title ?: suggested)
         var hour=existing?.hour?:suggestedHour
         var minute=existing?.minute?:0
-        var timeChosen=kind!=TaskKind.MEDICATION || existing!=null
-        val clock=button(if(timeChosen) localTime(hour,minute) else "Choose the prescribed time",false) {}
-        val details=existing?.let { MedicationDetails.read(data,it.id) } ?: MedicationInformation()
+        var timeChosen=starter==null && (kind!=TaskKind.MEDICATION || existing!=null)
+        val clock=button(if(timeChosen) localTime(hour,minute) else if(kind==TaskKind.MEDICATION) "Choose the prescribed time" else "Choose a time",false) {}
+        val details=existing?.let { MedicationDetails.read(data,it.id) } ?: starter?.let { MedicationInformation(it.dose,it.directions) } ?: MedicationInformation()
         val dose=edit("e.g. exactly as on the prescription label",details.dose)
         val directions=edit("Optional: instructions from your care team",details.directions,multiline=true)
         clock.setOnClickListener {
@@ -662,13 +679,14 @@ class MainActivity : Activity() {
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val title=name.text.toString().trim()
             if(title.isBlank() || title.length>120) { name.error="Enter a name (1–120 characters)"; return@setOnClickListener }
-            if(!timeChosen) {Toast.makeText(this,"Choose the time agreed with your care team.",Toast.LENGTH_LONG).show();return@setOnClickListener}
+            if(!timeChosen) {Toast.makeText(this,if(kind==TaskKind.MEDICATION) "Choose the time agreed with your care team." else "Choose the time you want.",Toast.LENGTH_LONG).show();return@setOnClickListener}
             val info=MedicationInformation(dose.text.toString().trim(),directions.text.toString().trim())
             if(kind==TaskKind.MEDICATION && !MedicationDetails.valid(info)) {Toast.makeText(this,"Keep dose and instructions short (80 and 500 characters).",Toast.LENGTH_LONG).show();return@setOnClickListener}
             val t=DailyTask(existing?.id?:UUID.randomUUID().toString(),title,hour,minute,kind,follow.isChecked)
             if(persist { copy ->
                 PrivateStore.putTasks(copy,PrivateStore.tasks(copy).filterNot{x->x.id==t.id}+t)
                 if(kind==TaskKind.MEDICATION) MedicationDetails.write(copy,t.id,info)
+                if(starter!=null) StarterDrafts.remove(copy,starter.id)
             }) {
                 try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Saved, but reminder setup failed. Reopen Anchor to retry.",Toast.LENGTH_LONG).show() }
                 dialog.dismiss();openTab("Today")
@@ -690,11 +708,69 @@ class MainActivity : Activity() {
         val menu=card()
         menu.addView(button("Reminder settings",false) { openTab("Reminders") })
         menu.addView(button("Personal preferences",false) { openTab("Personal preferences") })
+        menu.addView(button("Import a starter profile",false) { chooseStarterProfile() })
         menu.addView(button("Phone time & balance",false) { openTab("Balance settings") })
         menu.addView(button("Help & setup",false) { openTab("Help") })
         menu.addView(button("A little guide to Anchor",false) { showGuide() })
         menu.addView(button("Updates",false) { showUpdateDetails=false;openTab("About") })
         content.addView(button("Back to my notebook",false) { openTab(settingsReturn) })
+    }
+    private fun chooseStarterProfile() {
+        AlertDialog.Builder(this).setTitle("Make this notebook yours")
+            .setMessage("A starter file can suggest a name, safety notes, support people, personal anchors and routine or medication drafts. Review everything before adding it. It won't overwrite your existing notes, start reminders or contact anyone.")
+            .setNegativeButton("Not now",null).setPositiveButton("Choose file") { _,_ ->
+                try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    type="*/*";addCategory(Intent.CATEGORY_OPENABLE)
+                },starterProfileRequest) } catch (_:Exception) {
+                    Toast.makeText(this,"Couldn't open files.",Toast.LENGTH_LONG).show()
+                }
+            }.show()
+    }
+    private fun readStarterProfile(uri:android.net.Uri) {
+        if(uri.scheme!="content")return
+        Thread({
+            val profile=runCatching {
+                contentResolver.openInputStream(uri)?.use { StarterProfiles.read(it) } ?: error("No file")
+            }.getOrNull()
+            runOnUiThread {
+                if(!isFinishing && !isDestroyed && ready) {
+                    if(profile==null) Toast.makeText(this,"That isn't a supported starter file. Nothing was added.",Toast.LENGTH_LONG).show()
+                    else reviewStarterProfile(profile)
+                }
+            }
+        },"anchor-starter-read").start()
+    }
+    private fun reviewStarterProfile(profile:StarterProfile) {
+        val wrap=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
+        wrap.addView(text("Only add what feels right for you. Existing entries stay as they are. These are suggestions, not a diagnosis or medication order.",15f,ink))
+        val selected=mutableMapOf<StarterSection,CheckBox>()
+        fun group(section:StarterSection,label:String,body:String) {
+            if(body.isBlank())return
+            val toggle=CheckBox(this).apply {text=label;isChecked=true;setTextColor(ink);minHeight=dp(48)}
+            selected[section]=toggle;wrap.addView(toggle);wrap.addView(text(body,14f,muted))
+        }
+        group(StarterSection.NAME,"Name",profile.name)
+        group(StarterSection.PLAN,"Safety plan",profile.plan.entries.joinToString("\n\n") { it.key.label+": "+it.value })
+        group(StarterSection.PEOPLE,"Support people (no phone numbers or sharing)",profile.people.joinToString("\n") { it.name+" — "+it.relationship })
+        group(StarterSection.ANCHORS,"Personal anchors",profile.anchors.joinToString("\n\n") { it.title+": "+it.body })
+        group(StarterSection.TASKS,"Unscheduled draft reminders",profile.tasks.joinToString("\n\n") { d ->
+            listOf(d.title,kindLabel(d.kind),d.dose,d.directions).filter { it.isNotBlank() }.joinToString(" • ")
+        })
+        wrap.addView(text("Nothing is scheduled until you choose a time. Confirm prescriptions with your care team. Keep this file private; it can contain sensitive information.",14f,muted))
+        val dialog=AlertDialog.Builder(this).setTitle("Review starter profile")
+            .setView(ScrollView(this).apply { addView(wrap) })
+            .setNegativeButton("Cancel",null).setPositiveButton("Add selected",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val chosen=selected.filterValues { it.isChecked }.keys
+                if(chosen.isEmpty()) { dialog.dismiss();return@setOnClickListener }
+                if(persist { StarterProfiles.apply(it,profile,chosen) }) {
+                    dialog.dismiss()
+                    Toast.makeText(this,"Starter suggestions added where there was room. Existing entries stayed.",Toast.LENGTH_LONG).show()
+                    openTab("Add task")
+                }
+            }
+        };dialog.show()
     }
     private fun showGuide() {
         AlertDialog.Builder(this).setTitle("A little guide to Anchor")
@@ -973,6 +1049,10 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode:Int,resultCode:Int,result:Intent?) {
         super.onActivityResult(requestCode,resultCode,result)
+        if(requestCode==starterProfileRequest) {
+            if(resultCode==RESULT_OK && ready) result?.data?.let { readStarterProfile(it) }
+            return
+        }
         if(requestCode==saveGuideRequest) {
             if(resultCode==RESULT_OK) result?.data?.let { destination ->
                 Thread({

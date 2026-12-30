@@ -1,0 +1,127 @@
+package com.edenpractical.anchor
+
+import org.json.JSONTokener
+import org.json.JSONObject
+import java.io.InputStream
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+
+enum class StarterSection { NAME, PLAN, PEOPLE, ANCHORS, TASKS }
+data class StarterTask(val id:String,val kind:TaskKind,val title:String,val dose:String="",val directions:String="")
+data class StarterPerson(val id:String,val name:String,val relationship:String)
+data class StarterAnchor(val id:String,val kind:AnchorKind,val title:String,val body:String)
+data class StarterProfile(val name:String,val plan:Map<SafetyField,String>,val people:List<StarterPerson>,
+    val anchors:List<StarterAnchor>,val tasks:List<StarterTask>)
+
+object StarterDrafts {
+    private const val KEY="starterDrafts"
+    const val LIMIT=40
+    fun read(data:JSONObject):List<StarterTask> {
+        val rows=data.optJSONObject(KEY)?:return emptyList()
+        return rows.keys().asSequence().take(LIMIT).mapNotNull { id ->
+            runCatching {
+                val o=rows.getJSONObject(id)
+                StarterTask(id,TaskKind.valueOf(o.getString("kind")),o.getString("title"),o.optString("dose"),o.optString("directions"))
+            }.getOrNull()
+        }.toList()
+    }
+    fun add(data:JSONObject,draft:StarterTask) {
+        if(PrivateStore.tasks(data).any { it.kind==draft.kind && it.title.equals(draft.title,true) })return
+        val rows=data.optJSONObject(KEY)?:JSONObject().also { data.put(KEY,it) }
+        if(rows.has(draft.id)||rows.length()>=LIMIT||read(data).any { it.kind==draft.kind && it.title.equals(draft.title,true) })return
+        rows.put(draft.id,JSONObject().put("kind",draft.kind.name).put("title",draft.title)
+            .put("dose",draft.dose).put("directions",draft.directions))
+    }
+    fun remove(data:JSONObject,id:String) { data.optJSONObject(KEY)?.remove(id) }
+}
+
+/** Narrow, human-reviewed setup format, not a backup/restore, account or medical prescription.
+ * No active schedules, permissions, phone numbers, relay settings or histories are accepted. */
+object StarterProfiles {
+    const val SCHEMA="eden-anchor-starter-v1"
+    const val MAX_BYTES=64*1024
+    private val idPattern=Regex("[a-zA-Z0-9_-]{1,48}")
+    private fun keys(o:JSONObject,allowed:Set<String>) {
+        require(o.keys().asSequence().all { it in allowed })
+    }
+    private fun str(o:JSONObject,k:String,max:Int,required:Boolean=false):String {
+        if(!o.has(k)) { require(!required);return "" }
+        val value=o.get(k)
+        require(value is String && value.length<=max)
+        val clean=value.trim()
+        require(!required||clean.isNotBlank())
+        return clean
+    }
+    private fun id(o:JSONObject)=str(o,"id",48,true).also { require(idPattern.matches(it)) }
+    private fun rows(o:JSONObject,k:String,max:Int):List<JSONObject> {
+        if(!o.has(k))return emptyList()
+        val a=o.getJSONArray(k);require(a.length()<=max)
+        return (0 until a.length()).map { a.getJSONObject(it) }
+    }
+    fun read(input:InputStream):StarterProfile {
+        val output=ByteArrayOutputStream()
+        val bytes=ByteArray(4096)
+        while(true) {
+            val n=input.read(bytes)
+            if(n<0)break
+            require(n>0 && output.size()+n<=MAX_BYTES)
+            output.write(bytes,0,n)
+        }
+        val decoded=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(output.toByteArray())).toString()
+        return parse(decoded)
+    }
+    fun parse(raw:String):StarterProfile {
+        require(raw.toByteArray(Charsets.UTF_8).size<=MAX_BYTES)
+        val tokener=JSONTokener(raw.trim())
+        val root=tokener.nextValue() as? JSONObject ?: error("Invalid starter file")
+        require(!tokener.more())
+        keys(root,setOf("schema","name","plan","people","anchors","tasks"))
+        require(root.get("schema")==SCHEMA)
+        val name=str(root,"name",32);require(PreferredName.valid(name))
+        val plan=linkedMapOf<SafetyField,String>()
+        if(root.has("plan")) {
+            val o=root.getJSONObject("plan")
+            keys(o,SafetyField.entries.map { it.key }.toSet())
+            SafetyField.entries.forEach { f -> str(o,f.key,SafetyPlan.MAX_LENGTH).takeIf { it.isNotBlank() }?.let { plan[f]=it } }
+        }
+        val people=rows(root,"people",10).map { o ->
+            keys(o,setOf("id","name","relationship"))
+            StarterPerson(id(o),str(o,"name",80,true),str(o,"relationship",80))
+        }
+        val anchors=rows(root,"anchors",20).map { o ->
+            keys(o,setOf("id","kind","title","body"))
+            StarterAnchor(id(o),AnchorKind.valueOf(str(o,"kind",40,true)),str(o,"title",PersonalAnchors.MAX_TITLE,true),str(o,"body",PersonalAnchors.MAX_BODY,true))
+        }
+        val tasks=rows(root,"tasks",StarterDrafts.LIMIT).map { o ->
+            keys(o,setOf("id","kind","title","dose","directions"))
+            val task=StarterTask(id(o),TaskKind.valueOf(str(o,"kind",30,true)),str(o,"title",120,true),str(o,"dose",80),str(o,"directions",500))
+            require(task.kind==TaskKind.MEDICATION || (task.dose.isBlank()&&task.directions.isBlank()))
+            task
+        }
+        require(people.map { it.id }.toSet().size==people.size && anchors.map { it.id }.toSet().size==anchors.size && tasks.map { it.id }.toSet().size==tasks.size)
+        require(name.isNotBlank()||plan.isNotEmpty()||people.isNotEmpty()||anchors.isNotEmpty()||tasks.isNotEmpty())
+        return StarterProfile(name,plan,people,anchors,tasks)
+    }
+    /** Modify caller-owned copy only; persistent store transaction is performed by Activity after review. */
+    fun apply(data:JSONObject,p:StarterProfile,selected:Set<StarterSection>) {
+        if(StarterSection.NAME in selected && p.name.isNotBlank() && !data.has("preferredName")) PreferredName.write(data,p.name)
+        if(StarterSection.PLAN in selected) p.plan.forEach { (field,value) ->
+            if(SafetyPlan.read(data,field).isBlank())SafetyPlan.write(data,field,value)
+        }
+        if(StarterSection.PEOPLE in selected) p.people.forEach { person ->
+            val all=SupportPeople.read(data)
+            val id="starter-"+person.id
+            if(all.size<100 && all.none { it.id==id || it.name.equals(person.name,true) })
+                SupportPeople.write(data,SupportPerson(id,person.name,person.relationship))
+        }
+        if(StarterSection.ANCHORS in selected) p.anchors.forEach { item ->
+            val all=PersonalAnchors.read(data)
+            val id="starter-"+item.id
+            if(all.size<PersonalAnchors.MAX_ITEMS && all.none { it.id==id || it.title.equals(item.title,true) })
+                PersonalAnchors.write(data,PersonalAnchor(id,item.kind,item.title,item.body))
+        }
+        if(StarterSection.TASKS in selected) p.tasks.forEach { StarterDrafts.add(data,it) }
+    }
+}
