@@ -7,12 +7,36 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
-enum class StarterSection { NAME, PLAN, PEOPLE, ANCHORS, TASKS }
-data class StarterTask(val id:String,val kind:TaskKind,val title:String,val dose:String="",val directions:String="")
-data class StarterPerson(val id:String,val name:String,val relationship:String)
+enum class StarterSection { NAME, PLAN, PEOPLE, ANCHORS, TASKS, RESOURCES, JOURNAL }
+data class StarterTask(val id:String,val kind:TaskKind,val title:String,val dose:String="",val directions:String="",val hour:Int?=null,val minute:Int?=null)
+data class StarterPerson(val id:String,val name:String,val relationship:String,val situations:Set<SupportSituation> = emptySet(),val strengths:String="",val boundaries:String="",val availability:String="")
 data class StarterAnchor(val id:String,val kind:AnchorKind,val title:String,val body:String)
 data class StarterProfile(val name:String,val plan:Map<SafetyField,String>,val people:List<StarterPerson>,
-    val anchors:List<StarterAnchor>,val tasks:List<StarterTask>)
+    val anchors:List<StarterAnchor>,val tasks:List<StarterTask>,val resources:List<SavedResource> = emptyList(),val prompts:List<StarterPrompt> = emptyList())
+
+data class StarterPrompt(val id:String,val kind:NotebookKind,val title:String,val prompt:String)
+object StarterPrompts {
+    private const val KEY="starterPrompts"
+    const val LIMIT=40
+    fun read(data:JSONObject):List<StarterPrompt> {
+        val rows=data.optJSONObject(KEY)?:return emptyList()
+        return rows.keys().asSequence().take(LIMIT).mapNotNull { id ->
+            runCatching { val o=rows.getJSONObject(id)
+                StarterPrompt(id,NotebookKind.valueOf(o.getString("kind")),o.getString("title"),o.getString("prompt"))
+            }.getOrNull()
+        }.toList()
+    }
+    fun add(data:JSONObject,p:StarterPrompt) {
+        val rows=data.optJSONObject(KEY)?:JSONObject().also { data.put(KEY,it) }
+        if(rows.has(p.id)||rows.length()>=LIMIT||read(data).any { it.title.equals(p.title,true) })return
+        rows.put(p.id,JSONObject().put("kind",p.kind.name).put("title",p.title).put("prompt",p.prompt))
+    }
+    fun update(data:JSONObject,p:StarterPrompt) {
+        val rows=data.optJSONObject(KEY)?:return
+        if(rows.has(p.id)) rows.put(p.id,JSONObject().put("kind",p.kind.name).put("title",p.title).put("prompt",p.prompt))
+    }
+    fun remove(data:JSONObject,id:String) { data.optJSONObject(KEY)?.remove(id) }
+}
 
 object StarterDrafts {
     private const val KEY="starterDrafts"
@@ -22,7 +46,7 @@ object StarterDrafts {
         return rows.keys().asSequence().take(LIMIT).mapNotNull { id ->
             runCatching {
                 val o=rows.getJSONObject(id)
-                StarterTask(id,TaskKind.valueOf(o.getString("kind")),o.getString("title"),o.optString("dose"),o.optString("directions"))
+                StarterTask(id,TaskKind.valueOf(o.getString("kind")),o.getString("title"),o.optString("dose"),o.optString("directions"),if(o.has("hour")) o.getInt("hour") else null,if(o.has("minute")) o.getInt("minute") else null)
             }.getOrNull()
         }.toList()
     }
@@ -31,7 +55,7 @@ object StarterDrafts {
         val rows=data.optJSONObject(KEY)?:JSONObject().also { data.put(KEY,it) }
         if(rows.has(draft.id)||rows.length()>=LIMIT||read(data).any { it.kind==draft.kind && it.title.equals(draft.title,true) })return
         rows.put(draft.id,JSONObject().put("kind",draft.kind.name).put("title",draft.title)
-            .put("dose",draft.dose).put("directions",draft.directions))
+            .put("dose",draft.dose).put("directions",draft.directions).apply { if(draft.hour!=null && draft.minute!=null) { put("hour",draft.hour);put("minute",draft.minute) } })
     }
     fun remove(data:JSONObject,id:String) { data.optJSONObject(KEY)?.remove(id) }
 }
@@ -77,7 +101,7 @@ object StarterProfiles {
         val tokener=JSONTokener(raw.trim())
         val root=tokener.nextValue() as? JSONObject ?: error("Invalid starter file")
         require(!tokener.more())
-        keys(root,setOf("schema","name","plan","people","anchors","tasks"))
+        keys(root,setOf("schema","name","plan","people","anchors","tasks","resources","prompts"))
         require(root.get("schema")==SCHEMA)
         val name=str(root,"name",32);require(PreferredName.valid(name))
         val plan=linkedMapOf<SafetyField,String>()
@@ -87,22 +111,38 @@ object StarterProfiles {
             SafetyField.entries.forEach { f -> str(o,f.key,SafetyPlan.MAX_LENGTH).takeIf { it.isNotBlank() }?.let { plan[f]=it } }
         }
         val people=rows(root,"people",10).map { o ->
-            keys(o,setOf("id","name","relationship"))
-            StarterPerson(id(o),str(o,"name",80,true),str(o,"relationship",80))
+            keys(o,setOf("id","name","relationship","situations","strengths","boundaries","availability"))
+            val tags=if(o.has("situations")) o.getJSONArray("situations") else org.json.JSONArray()
+            require(tags.length()<=SupportSituation.entries.size)
+            val situations=(0 until tags.length()).map { SupportSituation.valueOf(tags.getString(it)) }.toSet()
+            StarterPerson(id(o),str(o,"name",80,true),str(o,"relationship",80),situations,str(o,"strengths",1000),str(o,"boundaries",1000),str(o,"availability",1000))
         }
         val anchors=rows(root,"anchors",20).map { o ->
             keys(o,setOf("id","kind","title","body"))
             StarterAnchor(id(o),AnchorKind.valueOf(str(o,"kind",40,true)),str(o,"title",PersonalAnchors.MAX_TITLE,true),str(o,"body",PersonalAnchors.MAX_BODY,true))
         }
         val tasks=rows(root,"tasks",StarterDrafts.LIMIT).map { o ->
-            keys(o,setOf("id","kind","title","dose","directions"))
-            val task=StarterTask(id(o),TaskKind.valueOf(str(o,"kind",30,true)),str(o,"title",120,true),str(o,"dose",80),str(o,"directions",500))
+            keys(o,setOf("id","kind","title","dose","directions","hour","minute"))
+            require(o.has("hour")==o.has("minute"))
+            val hour=if(o.has("hour")) o.get("hour") as? Int ?: error("Invalid hour") else null
+            val minute=if(o.has("minute")) o.get("minute") as? Int ?: error("Invalid minute") else null
+            val task=StarterTask(id(o),TaskKind.valueOf(str(o,"kind",30,true)),str(o,"title",120,true),str(o,"dose",80),str(o,"directions",500),hour,minute)
+            require(hour==null || (task.kind!=TaskKind.MEDICATION && hour in 0..23 && minute!=null && minute in 0..59))
             require(task.kind==TaskKind.MEDICATION || (task.dose.isBlank()&&task.directions.isBlank()))
             task
         }
+        val resources=rows(root,"resources",30).map { o ->
+            keys(o,setOf("id","kind","title","url","note"))
+            SavedResource("starter-"+id(o),ResourceKind.valueOf(str(o,"kind",30,true)),str(o,"title",ResourceShelf.MAX_TITLE,true),str(o,"url",ResourceShelf.MAX_URL),str(o,"note",ResourceShelf.MAX_NOTE)).also { require(ResourceShelf.valid(it)) }
+        }
+        val prompts=rows(root,"prompts",StarterPrompts.LIMIT).map { o ->
+            keys(o,setOf("id","kind","title","prompt"))
+            StarterPrompt(id(o),NotebookKind.valueOf(str(o,"kind",30,true)),str(o,"title",JournalEntries.MAX_TITLE,true),str(o,"prompt",2000,true))
+        }
+        require(resources.map { it.id }.distinct().size==resources.size && prompts.map { it.id }.distinct().size==prompts.size)
         require(people.map { it.id }.toSet().size==people.size && anchors.map { it.id }.toSet().size==anchors.size && tasks.map { it.id }.toSet().size==tasks.size)
-        require(name.isNotBlank()||plan.isNotEmpty()||people.isNotEmpty()||anchors.isNotEmpty()||tasks.isNotEmpty())
-        return StarterProfile(name,plan,people,anchors,tasks)
+        require(name.isNotBlank()||plan.isNotEmpty()||people.isNotEmpty()||anchors.isNotEmpty()||tasks.isNotEmpty()||resources.isNotEmpty()||prompts.isNotEmpty())
+        return StarterProfile(name,plan,people,anchors,tasks,resources,prompts)
     }
     /** Modify caller-owned copy only; persistent store transaction is performed by Activity after review. */
     fun apply(data:JSONObject,p:StarterProfile,selected:Set<StarterSection>) {
@@ -114,7 +154,7 @@ object StarterProfiles {
             val all=SupportPeople.read(data)
             val id="starter-"+person.id
             if(all.size<100 && all.none { it.id==id || it.name.equals(person.name,true) })
-                SupportPeople.write(data,SupportPerson(id,person.name,person.relationship))
+                SupportPeople.write(data,SupportPerson(id,person.name,person.relationship,situations=person.situations,strengths=person.strengths,boundaries=person.boundaries,availability=person.availability))
         }
         if(StarterSection.ANCHORS in selected) p.anchors.forEach { item ->
             val all=PersonalAnchors.read(data)
@@ -123,5 +163,10 @@ object StarterProfiles {
                 PersonalAnchors.write(data,PersonalAnchor(id,item.kind,item.title,item.body))
         }
         if(StarterSection.TASKS in selected) p.tasks.forEach { StarterDrafts.add(data,it) }
+        if(StarterSection.RESOURCES in selected) p.resources.forEach { item ->
+            val all=ResourceShelf.read(data)
+            if(all.size<ResourceShelf.MAX_ITEMS && all.none { it.id==item.id || it.title.equals(item.title,true) }) ResourceShelf.write(data,item)
+        }
+        if(StarterSection.JOURNAL in selected) p.prompts.forEach { StarterPrompts.add(data,it) }
     }
 }
