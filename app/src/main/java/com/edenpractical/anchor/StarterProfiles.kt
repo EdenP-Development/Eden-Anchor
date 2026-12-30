@@ -12,9 +12,9 @@ data class StarterTask(val id:String,val kind:TaskKind,val title:String,val dose
 data class StarterPerson(val id:String,val name:String,val relationship:String,val situations:Set<SupportSituation> = emptySet(),val strengths:String="",val boundaries:String="",val availability:String="")
 data class StarterAnchor(val id:String,val kind:AnchorKind,val title:String,val body:String)
 data class StarterProfile(val name:String,val plan:Map<SafetyField,String>,val people:List<StarterPerson>,
-    val anchors:List<StarterAnchor>,val tasks:List<StarterTask>,val resources:List<SavedResource> = emptyList(),val prompts:List<StarterPrompt> = emptyList())
+    val anchors:List<StarterAnchor>,val tasks:List<StarterTask>,val resources:List<SavedResource> = emptyList(),val prompts:List<StarterPrompt> = emptyList(),val notebooks:List<CustomNotebook> = emptyList())
 
-data class StarterPrompt(val id:String,val kind:NotebookKind,val title:String,val prompt:String)
+data class StarterPrompt(val id:String,val kind:NotebookKind,val title:String,val prompt:String,val notebookId:String="")
 object StarterPrompts {
     private const val KEY="starterPrompts"
     const val LIMIT=40
@@ -22,18 +22,18 @@ object StarterPrompts {
         val rows=data.optJSONObject(KEY)?:return emptyList()
         return rows.keys().asSequence().take(LIMIT).mapNotNull { id ->
             runCatching { val o=rows.getJSONObject(id)
-                StarterPrompt(id,NotebookKind.valueOf(o.getString("kind")),o.getString("title"),o.getString("prompt"))
+                StarterPrompt(id,NotebookKind.valueOf(o.getString("kind")),o.getString("title"),o.getString("prompt"),o.optString("notebookId"))
             }.getOrNull()
         }.toList()
     }
     fun add(data:JSONObject,p:StarterPrompt) {
         val rows=data.optJSONObject(KEY)?:JSONObject().also { data.put(KEY,it) }
         if(rows.has(p.id)||rows.length()>=LIMIT||read(data).any { it.title.equals(p.title,true) })return
-        rows.put(p.id,JSONObject().put("kind",p.kind.name).put("title",p.title).put("prompt",p.prompt))
+        rows.put(p.id,JSONObject().put("kind",p.kind.name).put("title",p.title).put("prompt",p.prompt).put("notebookId",p.notebookId))
     }
     fun update(data:JSONObject,p:StarterPrompt) {
         val rows=data.optJSONObject(KEY)?:return
-        if(rows.has(p.id)) rows.put(p.id,JSONObject().put("kind",p.kind.name).put("title",p.title).put("prompt",p.prompt))
+        if(rows.has(p.id)) rows.put(p.id,JSONObject().put("kind",p.kind.name).put("title",p.title).put("prompt",p.prompt).put("notebookId",p.notebookId))
     }
     fun remove(data:JSONObject,id:String) { data.optJSONObject(KEY)?.remove(id) }
 }
@@ -101,7 +101,7 @@ object StarterProfiles {
         val tokener=JSONTokener(raw.trim())
         val root=tokener.nextValue() as? JSONObject ?: error("Invalid starter file")
         require(!tokener.more())
-        keys(root,setOf("schema","name","plan","people","anchors","tasks","resources","prompts"))
+        keys(root,setOf("schema","name","plan","people","anchors","tasks","resources","prompts","notebooks"))
         require(root.get("schema")==SCHEMA)
         val name=str(root,"name",32);require(PreferredName.valid(name))
         val plan=linkedMapOf<SafetyField,String>()
@@ -135,14 +135,22 @@ object StarterProfiles {
             keys(o,setOf("id","kind","title","url","note"))
             SavedResource("starter-"+id(o),ResourceKind.valueOf(str(o,"kind",30,true)),str(o,"title",ResourceShelf.MAX_TITLE,true),str(o,"url",ResourceShelf.MAX_URL),str(o,"note",ResourceShelf.MAX_NOTE)).also { require(ResourceShelf.valid(it)) }
         }
+        val notebooks=rows(root,"notebooks",CustomNotebooks.LIMIT).map { o ->
+            keys(o,setOf("id","name"))
+            CustomNotebook("starter-"+id(o),str(o,"name",CustomNotebooks.MAX_NAME,true)).also { require(CustomNotebooks.valid(it) && NotebookKind.entries.none { k -> k.label.equals(it.name,true) }) }
+        }
+        require(notebooks.map { it.id }.distinct().size==notebooks.size && notebooks.map { it.name.lowercase(java.util.Locale.ROOT) }.distinct().size==notebooks.size)
         val prompts=rows(root,"prompts",StarterPrompts.LIMIT).map { o ->
-            keys(o,setOf("id","kind","title","prompt"))
-            StarterPrompt(id(o),NotebookKind.valueOf(str(o,"kind",30,true)),str(o,"title",JournalEntries.MAX_TITLE,true),str(o,"prompt",2000,true))
+            keys(o,setOf("id","kind","title","prompt","notebookId"))
+            val notebookId=str(o,"notebookId",48).takeIf { it.isNotBlank() }?.let { "starter-"+it }.orEmpty()
+            val kind=NotebookKind.valueOf(str(o,"kind",30,true))
+            require(notebookId.isBlank() || (kind==NotebookKind.OTHER && notebooks.any { it.id==notebookId }))
+            StarterPrompt(id(o),kind,str(o,"title",JournalEntries.MAX_TITLE,true),str(o,"prompt",2000,true),notebookId)
         }
         require(resources.map { it.id }.distinct().size==resources.size && prompts.map { it.id }.distinct().size==prompts.size)
         require(people.map { it.id }.toSet().size==people.size && anchors.map { it.id }.toSet().size==anchors.size && tasks.map { it.id }.toSet().size==tasks.size)
-        require(name.isNotBlank()||plan.isNotEmpty()||people.isNotEmpty()||anchors.isNotEmpty()||tasks.isNotEmpty()||resources.isNotEmpty()||prompts.isNotEmpty())
-        return StarterProfile(name,plan,people,anchors,tasks,resources,prompts)
+        require(name.isNotBlank()||plan.isNotEmpty()||people.isNotEmpty()||anchors.isNotEmpty()||tasks.isNotEmpty()||resources.isNotEmpty()||prompts.isNotEmpty()||notebooks.isNotEmpty())
+        return StarterProfile(name,plan,people,anchors,tasks,resources,prompts,notebooks)
     }
     /** Modify caller-owned copy only; persistent store transaction is performed by Activity after review. */
     fun apply(data:JSONObject,p:StarterProfile,selected:Set<StarterSection>) {
@@ -167,6 +175,15 @@ object StarterProfiles {
             val all=ResourceShelf.read(data)
             if(all.size<ResourceShelf.MAX_ITEMS && all.none { it.id==item.id || it.title.equals(item.title,true) }) ResourceShelf.write(data,item)
         }
-        if(StarterSection.JOURNAL in selected) p.prompts.forEach { StarterPrompts.add(data,it) }
+        if(StarterSection.JOURNAL in selected) {
+            val notebookIds=mutableMapOf<String,String>()
+            p.notebooks.forEach { n ->
+                val all=CustomNotebooks.read(data)
+                val existing=all.firstOrNull { it.id==n.id || it.name.equals(n.name,true) }
+                if(existing!=null) notebookIds[n.id]=existing.id
+                else if(all.size<CustomNotebooks.LIMIT) { CustomNotebooks.write(data,n);notebookIds[n.id]=n.id }
+            }
+            p.prompts.forEach { StarterPrompts.add(data,it.copy(notebookId=notebookIds[it.notebookId].orEmpty())) }
+        }
     }
 }
