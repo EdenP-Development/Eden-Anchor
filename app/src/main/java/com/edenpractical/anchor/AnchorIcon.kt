@@ -35,6 +35,10 @@ class AnchorIcon(private val kind:String, color:Int, private val size:Int, priva
                 path(4f,6f,20f,6f);path(4f,12f,20f,12f);path(4f,18f,20f,18f)
                 path(8f,3f,8f,9f);path(16f,9f,16f,15f);path(10f,15f,10f,21f)
             }
+            "Notebooks" -> {
+                canvas.drawRoundRect(4f,3f,20f,21f,2f,2f,paint)
+                path(8f,3f,8f,21f);path(11f,8f,17f,8f);path(11f,12f,17f,12f)
+            }
             "History" -> {
                 canvas.drawRoundRect(4f,3f,20f,21f,3f,3f,paint)
                 path(8f,8f,16f,8f);path(8f,12f,16f,12f);path(8f,16f,13f,16f)
