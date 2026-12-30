@@ -20,7 +20,7 @@ object CheckInRecords {
         require((task==null)==(day==null))
         if(task!=null) {
             require(task.kind==TaskKind.CHECK_IN)
-            require(PrivateStore.tasks(data).any { it.id==task.id && it.kind==TaskKind.CHECK_IN })
+            require(PrivateStore.tasks(data).any { it.id==task.id && it.kind==TaskKind.CHECK_IN && it.occursOn(requireNotNull(day)) })
         }
         val entries=data.optJSONArray("checkIns") ?: JSONArray().also { data.put("checkIns",it) }
         val key=if(task!=null && day!=null) task.key(day) else null
