@@ -19,5 +19,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node --test relay/pilot.test.mjs relay/circle-policy.test.mjs relay/circle-ledger.test.mjs relay/circle-device-registry.test.mjs
-      - run: node --check relay/worker.mjs && node --check relay/circle-policy.mjs && node --check relay/circle-ledger.mjs && node --check relay/circle-device-registry.mjs
+      - run: node --test relay/pilot.test.mjs relay/circle-policy.test.mjs relay/circle-ledger.test.mjs relay/circle-device-registry.test.mjs relay/circle-pairing.test.mjs
+      - run: node --check relay/worker.mjs && node --check relay/circle-policy.mjs && node --check relay/circle-ledger.mjs && node --check relay/circle-device-registry.mjs && node --check relay/circle-pairing.mjs
