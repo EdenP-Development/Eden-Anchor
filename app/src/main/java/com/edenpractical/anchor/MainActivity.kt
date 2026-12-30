@@ -289,30 +289,16 @@ class MainActivity : Activity() {
         val now=ZonedDateTime.now()
         section("Today",day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)))
         restoreReminderNotice()
-        supportShortcuts()
-        AppointmentNotebook.next(data,now.toLocalDateTime())?.let { upcoming ->
-            val panel=card()
-            panel.addView(text("Coming up",14f,accent,true))
-            panel.addView(text(upcoming.title,18f,ink,true))
-            panel.addView(text(appointmentTime(upcoming),15f,muted))
-            panel.addView(button("Appointments & refills",false) { openTab("Appointments") })
-        }
+        // Reach a real person or the safety plan without scrolling through the routine.
+        val support=flexibleRow()
+        support.addView(button("Reach out",false){quickReachOut()},flexibleSlot())
+        support.addView(button("My safety plan",false){openTab("My safety plan")},flexibleSlot(true,true))
+        content.addView(support)
         val tasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
         fun status(t:DailyTask)=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
         val recorded=tasks.count { status(it)!="UNCONFIRMED" }
         val dueCount=tasks.count { status(it)=="UNCONFIRMED" && !it.occurrence(day,now.zone).isAfter(now) }
         PreferredName.todayPrompt(data,dueCount>0)?.let { content.addView(text(it,15f,muted)) }
-        if(tasks.isNotEmpty()) {
-            val progress=card(fill=soft)
-            val summary=flexibleRow()
-            summary.addView(text("$recorded of ${tasks.size} recorded",18f,ink,true),flexibleSlot())
-            summary.addView(text(if(dueCount>0) "$dueCount to review" else "No tasks due",13f,accent,true),flexibleSlot(false,true))
-            progress.addView(summary)
-            progress.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {
-                max=tasks.size; this.progress=recorded; progressTintList=ColorStateList.valueOf(accent)
-                layoutParams=LinearLayout.LayoutParams(-1,dp(7)).apply { topMargin=dp(5);bottomMargin=dp(2) }
-            })
-        }
         val allowed=Reminders.notificationsAvailable(this)
         val exact=Reminders.exactAvailable(this)
         if(!allowed || !exact) {
@@ -326,20 +312,30 @@ class MainActivity : Activity() {
         }
         val focusDue=FocusMode.due(data,now).size
         val focusLabel=when { !FocusMode.enabled(data) -> "Focus mode"; FocusMode.paused(data,now) -> "Focus paused"; focusDue>0 -> "Focus • $focusDue to review"; else -> "Focus active" }
-        fun shortcuts() {
+        fun quickActions() {
             val row=flexibleRow()
             row.addView(button("Quick check-in",false) { openTab("Check-in") },flexibleSlot())
-            row.addView(button(focusLabel,false) { openTab("Focus") },flexibleSlot(true,true))
+            row.addView(button("Take a moment",false) { chooseGrounding() },flexibleSlot(true,true))
             content.addView(row,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(2);bottomMargin=dp(10) })
         }
-        if(tasks.isNotEmpty()) shortcuts()
         val pending=tasks.filter { status(it)=="UNCONFIRMED" }
         val recordedTasks=tasks.filter { status(it)!="UNCONFIRMED" }
         val next=pending.firstOrNull()
         val actions=flexibleRow()
         actions.addView(text("My routine",20f,ink,true),flexibleSlot())
-        if(tasks.isNotEmpty()) actions.addView(button("+ Add task") { addTask() },flexibleSlot(false,true))
-        content.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
+        if(tasks.isNotEmpty()) actions.addView(button("+ Add task",false) { addTask() },flexibleSlot(false,true))
+        content.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(4) })
+        if(tasks.isNotEmpty()) {
+            val summary=flexibleRow()
+            summary.addView(text("$recorded of ${tasks.size} recorded",14f,muted,true),flexibleSlot())
+            summary.addView(text(if(dueCount>0) "$dueCount to review" else "No tasks due",13f,accent,true),flexibleSlot(false,true))
+            content.addView(summary)
+            content.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {
+                max=tasks.size; this.progress=recorded; progressTintList=ColorStateList.valueOf(accent)
+                contentDescription="$recorded of ${tasks.size} recorded"
+                layoutParams=LinearLayout.LayoutParams(-1,dp(6)).apply { topMargin=dp(4);bottomMargin=dp(10) }
+            })
+        }
         if(tasks.isEmpty()) {
             val empty=card()
             val introduction=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
@@ -397,7 +393,12 @@ class MainActivity : Activity() {
                 tile.addView(button(if(state=="UNCONFIRMED") (if(t.kind==TaskKind.MEDICATION) "Did you take it?" else "How did it go?") else "Change my answer",highlight && !paired) { respond(t,day) })
             }
         }
-        pending.forEach { t -> taskCard(t,t==next) }
+        next?.let { taskCard(it,true) }
+        quickActions()
+        if(pending.size>1) {
+            content.addView(text("The rest of today",17f,ink,true))
+            pending.drop(1).forEach { taskCard(it) }
+        }
         if(tasks.isNotEmpty() && pending.isEmpty()) {
             val done=card()
             done.addView(text("You checked in on everything today",18f,ink,true))
@@ -409,9 +410,15 @@ class MainActivity : Activity() {
             })
             if(showRecorded) recordedTasks.forEach { taskCard(it) }
         }
-        if(tasks.isEmpty()) {
-            shortcuts()
+        // Longer-term tools and appointments remain available without competing with the next task.
+        AppointmentNotebook.next(data,now.toLocalDateTime())?.let { upcoming ->
+            val panel=card()
+            panel.addView(text("Coming up",14f,accent,true))
+            panel.addView(text(upcoming.title,18f,ink,true))
+            panel.addView(text(appointmentTime(upcoming),15f,muted))
+            panel.addView(button("Appointments & refills",false) { openTab("Appointments") })
         }
+        content.addView(button(focusLabel,false) { openTab("Focus") })
         if(data.optBoolean("showConsistency",true)) {
             val streak=consistencySummary(false)
             val label=if(streak.current==0) "See my progress" else "${streak.current} day check-in streak"
@@ -1523,8 +1530,6 @@ class MainActivity : Activity() {
     }
     private fun plan() {
         section("My support plan","Let's have a plan for the days that feel harder.")
-        content.addView(button("My safety plan",false) { openTab("My safety plan") })
-        content.addView(button("Appointments & refills",false) { openTab("Appointments") })
         val previous=data.optJSONObject("plan")?:JSONObject()
         val fields=listOf("warning" to "My warning signs","actions" to "What helps me","contacts" to "Who I can reach out to","supportPhone" to "Trusted contact phone")
         val prompts=listOf("What changes tell me I may need support?","What steps have I agreed to take?","Names or ways to reach people","Optional phone number")
@@ -1553,12 +1558,15 @@ class MainActivity : Activity() {
         }
         val people=SupportPeople.read(data)
         val support=card(fill=soft)
-        support.addView(text("Reach out",20f,ink,true))
-        support.addView(text("You don't have to figure everything out alone. Who would be helpful right now?",15f,muted))
-        support.addView(button("Reach out") { quickReachOut() })
-        support.addView(button("Take a moment",false) { chooseGrounding() })
-        support.addView(button("Who I can reach out to",false) { supportSituation=null;openTab("Support people") })
-        support.addView(text(if(people.isEmpty()) "No one added yet" else "${people.size} people in your circle",14f,muted))
+        val immediate=flexibleRow()
+        immediate.addView(button("Reach out") { quickReachOut() },flexibleSlot())
+        immediate.addView(button("My safety plan",false) { openTab("My safety plan") },flexibleSlot(true,true))
+        support.addView(immediate)
+        val tools=flexibleRow()
+        tools.addView(button("Take a moment",false) { chooseGrounding() },flexibleSlot())
+        tools.addView(button("Who I can reach out to",false) { supportSituation=null;openTab("Support people") },flexibleSlot(true,true))
+        support.addView(tools)
+        support.addView(text(if(people.isEmpty()) "Add someone you trust when you're ready." else "${people.size} people in your circle",14f,muted))
         fields.forEachIndexed { i,(key,label) ->
             val value=previous.optString(key,"").trim()
             if(i>=2 && value.isEmpty()) return@forEachIndexed
@@ -1579,9 +1587,9 @@ class MainActivity : Activity() {
         }
         val personal=card(fill=soft)
         personal.addView(text("My Anchors",20f,ink,true))
-        personal.addView(text("A place for the little things, people, values and goals that make you who you are.",15f,muted))
-        personal.addView(button("Open My Anchors") { openTab("My Anchors") })
+        personal.addView(button("Open My Anchors",false) { openTab("My Anchors") })
         personal.addView(button("My resources",false) { resourceFavorites=false;openTab("My resources") })
+        content.addView(button("Appointments & refills",false) { openTab("Appointments") })
         content.addView(text("Anchor does not monitor emergencies. Keep your care plan and urgent contacts accessible outside the app.",14f,muted))
     }
     private fun appointmentTime(item:NotebookAppointment):String =
