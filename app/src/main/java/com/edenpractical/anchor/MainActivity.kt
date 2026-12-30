@@ -858,6 +858,12 @@ class MainActivity : Activity() {
     }
     private fun chooseNotebookRestore() {
         if(!ready || restoringNotebook || exportingNotebook)return
+        val unfinished=runCatching { journalDraftStore.read() }
+        if(unfinished.isFailure||unfinished.getOrNull()!=null) {
+            AlertDialog.Builder(this).setTitle("Keep your unfinished page safe")
+                .setMessage("Finish or discard your unfinished page in My notebooks before bringing back a backup.")
+                .setPositiveButton("Okay",null).show();return
+        }
         if(!NotebookBackupRestore.canRestore(data)) {
             AlertDialog.Builder(this).setTitle("Your notebook already has something in it")
                 .setMessage("To keep your current notes safe, a backup can only be restored into an empty notebook. Nothing has been changed. Keep your current notebook.")
