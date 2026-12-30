@@ -1,0 +1,98 @@
+// EA-CIRCLE-01A.4 — internal opt-in invitation flow. No live endpoint, QR renderer,
+// transport, enrollment route, or production deployment. Short code is for human
+// comparison only; actual authorization always requires current install credential.
+const ID=/^[a-f0-9]{64}$/;
+const CODE=/^[a-f0-9]{8}$/;
+const WINDOW=15*60000, DAY=86400000;
+const validId=x=>typeof x==="string"&&ID.test(x);
+const validTime=x=>Number.isSafeInteger(x)&&x>=0&&x<=Number.MAX_SAFE_INTEGER-2*DAY;
+function hex(bytes){return Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");}
+function randomHex(n){const b=crypto.getRandomValues(new Uint8Array(n));try{return hex(b);}finally{b.fill(0);}}
+async function digest(s){const b=new TextEncoder().encode(s);try{return hex(new Uint8Array(await crypto.subtle.digest("SHA-256",b)));}finally{b.fill(0);}}
+const denied=()=>({result:"denied"});
+
+export class CirclePairing {
+  constructor(registry,ledger) {
+    if(!registry?.db||registry.db!==ledger?.db)throw new TypeError("Shared transaction required");
+    this.registry=registry;this.ledger=ledger;this.db=registry.db;
+    this.db.transaction(()=>this.db.run(`CREATE TABLE IF NOT EXISTS circle_invites (
+      id TEXT PRIMARY KEY, secret_hash TEXT UNIQUE, creator TEXT NOT NULL, joining TEXT,
+      created INTEGER NOT NULL, expires INTEGER NOT NULL, code TEXT,
+      creator_yes INTEGER NOT NULL DEFAULT 0, joining_yes INTEGER NOT NULL DEFAULT 0,
+      state TEXT NOT NULL CHECK(state IN ('open','joined','active','cancelled')))`));
+  }
+  async #auth(token,now,fn){
+    if(!validTime(now))return denied();
+    return (await this.registry.withCredential(token,now,p=>fn(p.deviceId)))??denied();
+  }
+  #open(row,now){return !!row&&now>=row.created&&now<row.expires;}
+  async create({token,now,consent}) {
+    if(consent!==true||!validTime(now))return denied();
+    const id=randomHex(32),secret=randomHex(32),hash=await digest(secret);
+    return this.#auth(token,now,actor=>{
+      this.db.run("DELETE FROM circle_invites WHERE created < ?",now-2*DAY);
+      const active=Number(this.db.get("SELECT COUNT(*) AS n FROM circle_invites WHERE creator=? AND expires>? AND state IN ('open','joined')",actor,now).n);
+      const daily=Number(this.db.get("SELECT COUNT(*) AS n FROM circle_invites WHERE creator=? AND created>?",actor,now-DAY).n);
+      if(active>=3||daily>=12)return {result:"limited"};
+      this.db.run("INSERT INTO circle_invites(id,secret_hash,creator,created,expires,state) VALUES (?,?,?,?,?,'open')",id,hash,actor,now,now+WINDOW);
+      // High-entropy secret returned once to the inviter; suitable for a QR later.
+      return {result:"open",inviteId:id,secret,expiresAt:now+WINDOW};
+    });
+  }
+  async join({token,secret,now,consent}) {
+    if(consent!==true||!validId(secret)||!validTime(now))return denied();
+    const hash=await digest(secret),code=randomHex(4);
+    return this.#auth(token,now,actor=>{
+      const row=this.db.get("SELECT * FROM circle_invites WHERE secret_hash=?",hash);
+      if(!this.#open(row,now)||row.state!=="open"||row.creator===actor||
+        !this.registry.isActiveDeviceInTransaction(row.creator,now))return denied();
+      this.db.run("UPDATE circle_invites SET joining=?,code=?,state='joined',secret_hash=NULL WHERE id=?",actor,code,row.id);
+      return {result:"joined",inviteId:row.id,comparisonCode:code,expiresAt:row.expires};
+    });
+  }
+  async status({token,inviteId,now}) {
+    if(!validId(inviteId))return denied();
+    return this.#auth(token,now,actor=>{
+      const row=this.db.get("SELECT * FROM circle_invites WHERE id=?",inviteId);
+      if(!row||![row.creator,row.joining].includes(actor))return denied();
+      if(row.state==="active"){
+        const pair=this.db.get("SELECT state,revision FROM circle_pairs WHERE id=?",row.id);
+        return pair?.state==="active"?{result:"active",pairId:row.id,revision:pair.revision}:{result:"closed"};
+      }
+      if(row.state==="cancelled"||!this.#open(row,now))return {result:"closed"};
+      return {result:row.state,inviteId:row.id,expiresAt:row.expires,
+        ...(row.state==="joined"?{comparisonCode:row.code,confirmed:!!(actor===row.creator?row.creator_yes:row.joining_yes)}:{})};
+    });
+  }
+  async confirm({token,inviteId,comparisonCode,now,consent}) {
+    if(consent!==true||!validId(inviteId)||typeof comparisonCode!=="string"||!CODE.test(comparisonCode))return denied();
+    return this.#auth(token,now,actor=>{
+      const row=this.db.get("SELECT * FROM circle_invites WHERE id=?",inviteId);
+      if(!this.#open(row,now)||row.state!=="joined"||row.code!==comparisonCode||
+        ![row.creator,row.joining].includes(actor)||
+        ![row.creator,row.joining].every(id=>this.registry.isActiveDeviceInTransaction(id,now)))return denied();
+      const creatorConfirmed=row.creator_yes===1||actor===row.creator;
+      const joiningConfirmed=row.joining_yes===1||actor===row.joining;
+      if(!creatorConfirmed||!joiningConfirmed){
+        this.db.run("UPDATE circle_invites SET creator_yes=?,joining_yes=? WHERE id=?",Number(creatorConfirmed),Number(joiningConfirmed),row.id);
+        return {result:"waiting"};
+      }
+      const activated=this.ledger.activateConfirmedInTransaction({pairId:row.id,inviter:row.creator,invitee:row.joining,now});
+      if(activated!=="active"){
+        this.db.run("UPDATE circle_invites SET state='cancelled',code=NULL WHERE id=?",row.id);
+        return {result:"unavailable"};
+      }
+      this.db.run("UPDATE circle_invites SET state='active',creator_yes=1,joining_yes=1,code=NULL WHERE id=?",row.id);
+      return {result:"active",pairId:row.id,revision:2};
+    });
+  }
+  async cancel({token,inviteId,now}) {
+    if(!validId(inviteId))return denied();
+    return this.#auth(token,now,actor=>{
+      const row=this.db.get("SELECT * FROM circle_invites WHERE id=?",inviteId);
+      if(!row||![row.creator,row.joining].includes(actor)||!["open","joined"].includes(row.state))return denied();
+      this.db.run("UPDATE circle_invites SET state='cancelled',secret_hash=NULL,code=NULL WHERE id=?",row.id);
+      return {result:"cancelled"};
+    });
+  }
+}
