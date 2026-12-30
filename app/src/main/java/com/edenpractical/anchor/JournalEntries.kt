@@ -64,6 +64,16 @@ object JournalEntries {
             }.getOrNull()
         }.distinctBy { it.id }
     }
+    /** Search only the supplied local pages; never save the query or change records. */
+    fun search(entries:List<JournalEntry>,custom:List<CustomNotebook>,query:String):List<JournalEntry> {
+        val words=query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if(words.isEmpty())return entries
+        val names=custom.associate { it.id to it.name }
+        return entries.filter { entry ->
+            val fields=listOf(entry.title,entry.body,names[entry.notebookId]?:entry.kind.label)
+            words.all { word -> fields.any { field -> field.contains(word,ignoreCase=true) } }
+        }
+    }
     fun write(data:JSONObject,entry:JournalEntry) {
         require(valid(entry))
         val old=read(data).toMutableList()

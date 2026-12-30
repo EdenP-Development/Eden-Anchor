@@ -33,6 +33,24 @@ class JournalEntriesTest {
         assertEquals(listOf(b),JournalEntries.read(roundtrip))
         assertEquals("example",roundtrip.getString("unrelated"))
     }
+    @Test fun localSearchMatchesTitleBodyAndNotebookWithoutChangingRecords() {
+        val data=JSONObject()
+        val n=CustomNotebook("synthetic-book","Example personal notebook")
+        CustomNotebooks.write(data,n)
+        val first=JournalEntry("a",NotebookKind.OTHER,"A Quiet Moment","Went outside for a walk",Instant.parse("2026-01-01T12:00:00Z"),true,n.id)
+        val second=first.copy(id="b",kind=NotebookKind.DAILY,title="Daily page",body="Quiet breakfast",notebookId="",writeOnPaper=false)
+        JournalEntries.write(data,first);JournalEntries.write(data,second)
+        val before=data.toString()
+        val all=JournalEntries.read(data)
+        val books=CustomNotebooks.read(data)
+        assertEquals(listOf(first),JournalEntries.search(all,books,"  QUIET    walk "))
+        assertEquals(listOf(first),JournalEntries.search(all,books,"personal outside"))
+        assertEquals(listOf(second),JournalEntries.search(all,books,"daily breakfast"))
+        assertEquals(all,JournalEntries.search(all,books,"  "))
+        assertTrue(JournalEntries.search(all,books,"not present").isEmpty())
+        assertTrue(JournalEntries.search(listOf(second),books,"walk").isEmpty())
+        assertEquals(before,data.toString())
+    }
     @Test fun customNotebookRenameAndRemovalKeepsWriting() {
         val data=JSONObject()
         val n=CustomNotebook("notebook","Example notebook")
@@ -134,7 +152,9 @@ class JournalEntriesTest {
                 i.runOnMainSync {
                     find(activity.window.decorView,"Notebooks")!!.performClick()
                     assertNotNull(find(activity.window.decorView,custom.name))
+                    assertNotNull(find(activity.window.decorView,"Find a page"))
                     find(activity.window.decorView,custom.name)!!.performClick()
+                    assertNotNull(find(activity.window.decorView,"Find a page"))
                     assertNotNull(find(activity.window.decorView,"Writing ideas (1)"))
                     assertNull(find(activity.window.decorView,"Open page"))
                     find(activity.window.decorView,"+ New page")!!.performClick()
