@@ -30,6 +30,7 @@ object Reminders {
     }
     fun schedule(context: Context, task: DailyTask, now: ZonedDateTime = ZonedDateTime.now()) {
         val data = PrivateStore(context).read()
+        if(NotebookBackupRestore.remindersPaused(data)) { cancel(context,task);return }
         val due = Accountability.next(data,task,now)
         if (due == null) { cancel(context,task); return }
         val p = pending(context, task, due.toLocalDate(), due.toInstant().toEpochMilli())
@@ -93,6 +94,7 @@ object Reminders {
         }
         if (intent.action != ACTION) { rebuild(context); return }
         val data = PrivateStore(context).read()
+        if(NotebookBackupRestore.remindersPaused(data))return
         val task = PrivateStore.tasks(data).find { it.id == intent.data?.lastPathSegment } ?: return
         val now = ZonedDateTime.now()
         val day = intent.getStringExtra("day")?.let { LocalDate.parse(it) } ?: return
