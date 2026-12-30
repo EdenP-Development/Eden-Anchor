@@ -46,27 +46,45 @@ export class CircleLedger {
       return "accepted";
     });
   }
+  // Internal, only called by confirmed pairing domain within its existing transaction.
+  activateConfirmedInTransaction({pairId,inviter,invitee,now}) {
+    if(![pairId,inviter,invitee].every(isId)||inviter===invitee||!isTime(now))return "invalid";
+    const [low,high]=[inviter,invitee].sort();
+    if(this.db.get("SELECT id FROM circle_pairs WHERE id=? OR (low=? AND high=?)",pairId,low,high))return "unavailable";
+    this.db.run("INSERT INTO circle_pairs(id,inviter,invitee,low,high,state,revision,expires) VALUES (?,?,?,?,?,'active',2,?)",
+      pairId,inviter,invitee,low,high,now);
+    return "active";
+  }
   setPaused({pairId,actor,paused}) {
+    return this.db.transaction(()=>this.#pauseInTransaction(pairId,actor,paused));
+  }
+  #pauseInTransaction(pairId,actor,paused) {
     if(!isId(pairId)||!isId(actor)||typeof paused!=="boolean")return "invalid";
-    return this.db.transaction(()=>{
-      const p=this.db.get("SELECT * FROM circle_pairs WHERE id=?",pairId);
-      if(!p||p.state!=="active"||![p.inviter,p.invitee].includes(actor))return "denied";
-      const column=actor===p.inviter?"inviter_paused":"invitee_paused";
-      if(Boolean(p[column])===paused)return "unchanged";
-      // Constant, locally-selected column; no interpolation of user input.
-      this.db.run(`UPDATE circle_pairs SET ${column}=?,revision=revision+1 WHERE id=?`,Number(paused),pairId);
-      return paused?"paused":"resumed";
-    });
+    const p=this.db.get("SELECT * FROM circle_pairs WHERE id=?",pairId);
+    if(!p||p.state!=="active"||![p.inviter,p.invitee].includes(actor))return "denied";
+    const column=actor===p.inviter?"inviter_paused":"invitee_paused";
+    if(Boolean(p[column])===paused)return "unchanged";
+    this.db.run(`UPDATE circle_pairs SET ${column}=?,revision=revision+1 WHERE id=?`,Number(paused),pairId);
+    return paused?"paused":"resumed";
   }
   revoke({pairId,actor}) {
+    return this.db.transaction(()=>this.#revokeInTransaction(pairId,actor));
+  }
+  #revokeInTransaction(pairId,actor) {
     if(!isId(pairId)||!isId(actor))return "invalid";
-    return this.db.transaction(()=>{
-      const p=this.db.get("SELECT * FROM circle_pairs WHERE id=?",pairId);
-      if(!p||![p.inviter,p.invitee].includes(actor))return "denied";
-      if(p.state==="revoked")return "unchanged";
-      this.db.run("UPDATE circle_pairs SET state='revoked',revision=revision+1 WHERE id=?",pairId);
-      return "revoked";
-    });
+    const p=this.db.get("SELECT * FROM circle_pairs WHERE id=?",pairId);
+    if(!p||![p.inviter,p.invitee].includes(actor))return "denied";
+    if(p.state==="revoked")return "unchanged";
+    this.db.run("UPDATE circle_pairs SET state='revoked',revision=revision+1 WHERE id=?",pairId);
+    return "revoked";
+  }
+  async pauseWithCredential({registry,token,pairId,paused,now}) {
+    if(registry?.db!==this.db||!isTime(now))return "denied";
+    return (await registry.withCredential(token,now,p=>this.#pauseInTransaction(pairId,p.deviceId,paused)))??"denied";
+  }
+  async revokeWithCredential({registry,token,pairId,now}) {
+    if(registry?.db!==this.db||!isTime(now))return "denied";
+    return (await registry.withCredential(token,now,p=>this.#revokeInTransaction(pairId,p.deviceId)))??"denied";
   }
   // Internal server grant, never taken from event JSON or exposed as a public read route.
   #grant(row) {
