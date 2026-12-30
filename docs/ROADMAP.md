@@ -1,5 +1,5 @@
 # EA — Development roadmap
-Status: planning and repository initialization. Acceptance is evidence, not a checklist of promises.
+Original checkpoint roadmap. Current source coverage, gaps and acceptance priorities: [overall audit](OVERALL_AUDIT.md) and [handoff](../CONTINUE_HERE.md). Acceptance is evidence, not a checklist of promises.
 
 | Checkpoint | Deliverable | Exit evidence |
 |---|---|---|
