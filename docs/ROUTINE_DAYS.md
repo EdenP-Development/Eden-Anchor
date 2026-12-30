@@ -1,0 +1,7 @@
+# Selected days for non-medication routines
+
+Routine and mood check-in schedules may select one or more weekdays. Existing daily entries remain daily with no field migration; optional days array contains distinct DayOfWeek names and is validated on portable restore. Medication remains fixed to the existing explicit daily schedule; no inferred dosing, prescription changes, or adherence claim. The picker defaults to Every day, rejects empty selection; Manage schedule lists every task including tasks not occurring today. No data reset, new permissions or network changes.
+
+Occurrence checks apply to Today, widget, focus, reminder and accountability slots, NFC/photo and scheduled check-in writes. Next reminder scans a bounded two-week window; occurrence identity remains task ID plus date; prior history is not rewritten. Review actual day/time changes, clock/zone/reboot, weekly reminder rollover, DST, missed slots and denied alarms on physical device. Appointment reminders remain a separate checkpoint. The test matrix adds four instrumented cases for weekly slots, default day compatibility and portable validation, off-day focus/evidence/widget, and Today off-day management. CI floor 144 native / 40 JVM. No acceptance until exact branch and merged main verification.
+
+Hub prior reviewed d28131ff; no private details in source. #77 draft verification passed 139/139, #78 Today/Plan verification passed 140/140, both merged. Current source candidate is separate from signed internal delivery; signing pipeline remains unchanged.
