@@ -450,6 +450,7 @@ class MainActivity : Activity() {
             val panel=card(fill=soft)
             panel.addView(text("Your starter suggestions",19f,ink,true))
             panel.addView(text("Nothing here is scheduled yet. Choose what you want and confirm the time.",14f,muted))
+            if(StarterDrafts.eligibleRoutines(data).isNotEmpty()) panel.addView(button("Review suggested routine times") { reviewStarterRoutineTimes() })
             drafts.forEach { draft ->
                 val label=draft.title+if(draft.dose.isBlank()) "" else " • "+draft.dose
                 panel.addView(button(label,false) { taskDialog(suggested=draft.title,suggestedKind=draft.kind,starter=draft) })
@@ -475,6 +476,35 @@ class MainActivity : Activity() {
         check.addView(button("Add check-in") { taskDialog(suggested="Mood check-in",suggestedKind=TaskKind.CHECK_IN) })
         content.addView(button("Choose an example",false) { examples() })
         content.addView(button("Back to Today",false) { openTab("Today") })
+    }
+    private fun reviewStarterRoutineTimes() {
+        val drafts=StarterDrafts.eligibleRoutines(data)
+        if(drafts.isEmpty())return
+        val layout=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10)) }
+        layout.addView(text("Pick what fits your day. You can change any time later. Medication reminders need their own review.",15f,muted))
+        val checks=linkedMapOf<String,CheckBox>()
+        layout.addView(button("Select all routine suggestions",false) { checks.values.forEach { it.isChecked=true } })
+        layout.addView(button("Clear selection",false) { checks.values.forEach { it.isChecked=false } })
+        drafts.forEach { d ->
+            val check=CheckBox(this).apply { text=d.title+" • "+localTime(d.hour!!,d.minute!!);setTextColor(ink);minHeight=dp(48) }
+            checks[d.id]=check;layout.addView(check)
+        }
+        val dialog=AlertDialog.Builder(this).setTitle("Make a starter routine")
+            .setView(ScrollView(this).apply { addView(layout) }).setNegativeButton("Cancel",null).setPositiveButton("Add selected",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val selected=checks.filterValues { it.isChecked }.keys
+                if(selected.isEmpty()) { Toast.makeText(this,"Choose at least one routine first.",Toast.LENGTH_SHORT).show();return@setOnClickListener }
+                var added=emptyList<DailyTask>()
+                if(persist { added=StarterDrafts.activateRoutines(it,selected) }) {
+                    val failed=added.count { t -> runCatching { Reminders.schedule(this,t) }.isFailure }
+                    dialog.dismiss()
+                    Toast.makeText(this,if(failed>0) "Saved. Open reminder settings to retry setup." else "Added ${added.size} to your day.",Toast.LENGTH_LONG).show()
+                    openTab("Today")
+                }
+            }
+        }
+        dialog.show()
     }
     private fun manageTask(t:DailyTask) {
         val options=mutableListOf("Edit schedule","Support check-in reminder")

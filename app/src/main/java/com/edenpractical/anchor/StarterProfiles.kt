@@ -57,6 +57,28 @@ object StarterDrafts {
         rows.put(draft.id,JSONObject().put("kind",draft.kind.name).put("title",draft.title)
             .put("dose",draft.dose).put("directions",draft.directions).apply { if(draft.hour!=null && draft.minute!=null) { put("hour",draft.hour);put("minute",draft.minute) } })
     }
+    fun eligibleRoutines(data:JSONObject):List<StarterTask> {
+        val existing=PrivateStore.tasks(data)
+        return read(data).filter { d ->
+            d.kind in listOf(TaskKind.ROUTINE,TaskKind.CHECK_IN) && d.hour!=null && d.minute!=null &&
+                d.hour in 0..23 && d.minute in 0..59 && d.title.isNotBlank() && d.title.length<=120 &&
+                d.dose.isBlank() && d.directions.isBlank() &&
+                existing.none { it.kind==d.kind && it.title.equals(d.title,true) }
+        }.sortedWith(compareBy({it.hour},{it.minute},{it.title}))
+    }
+    /** Caller has explicitly confirmed these routine times. Never activates medication, sharing or follow-ups. */
+    fun activateRoutines(data:JSONObject,selected:Set<String>):List<DailyTask> {
+        val existing=PrivateStore.tasks(data)
+        val additions=mutableListOf<DailyTask>()
+        eligibleRoutines(data).filter { it.id in selected }.forEach { d ->
+            if((existing+additions).none { it.kind==d.kind && it.title.equals(d.title,true) }) {
+                additions.add(DailyTask(java.util.UUID.randomUUID().toString(),d.title,d.hour!!,d.minute!!,d.kind,false))
+                remove(data,d.id)
+            }
+        }
+        if(additions.isNotEmpty()) PrivateStore.putTasks(data,existing+additions)
+        return additions
+    }
     fun remove(data:JSONObject,id:String) { data.optJSONObject(KEY)?.remove(id) }
 }
 

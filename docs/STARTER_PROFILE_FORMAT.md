@@ -7,3 +7,6 @@ Optional bounded UTF-8 JSON file with schema eden-anchor-starter-v1. Settings â†
 - `resources`: up to 30 objects with id, kind, title, optional HTTPS url and note. All links are saved locally, never opened automatically.
 - `prompts`: up to 40 objects with id, existing notebook kind, title, prompt. Displayed as editable/removable writing ideas. Opening one starts a blank entry; import does not create journal history. People can add their own writing ideas inside the app. Private starter contents are not bundled.
 - Backup work must additionally account for `starterPrompts`. Older app versions reject expanded keys; update before importing.
+
+
+Routine review shortcut: Add to your day â†’ Review suggested routine times. Only routine/check-in suggestions with valid paired times are eligible. All unchecked by default; select individual rows or Select all, confirm Add selected. Single atomic store write creates new active reminders without follow-ups or supporter rules, leaves unselected drafts, prevents duplicate kind/title, and schedules only newly saved tasks. No medication activated, even on malformed persisted drafts. Edit any task afterward. No new permission; physical reminder delivery still requires acceptance.

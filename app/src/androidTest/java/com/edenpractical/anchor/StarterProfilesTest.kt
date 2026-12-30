@@ -69,11 +69,31 @@ class StarterProfilesTest {
         root.getJSONArray("resources").getJSONObject(0).put("url","file:///private")
         assertThrows(Exception::class.java) { StarterProfiles.parse(root.toString()) }
     }
+    @Test fun batchRoutineReviewNeverActivatesMedicationOrUntimedTasks() {
+        val data=JSONObject()
+        val timed=StarterTask("timed",TaskKind.ROUTINE,"Example timed routine",hour=8,minute=15)
+        val check=StarterTask("check",TaskKind.CHECK_IN,"Example check-in",hour=14,minute=0)
+        val med=StarterTask("med",TaskKind.MEDICATION,"Example medication",hour=8,minute=0)
+        val untimed=StarterTask("untimed",TaskKind.ROUTINE,"Untimed routine")
+        listOf(timed,check,med,untimed).forEach { StarterDrafts.add(data,it) }
+        assertEquals(listOf("timed","check"),StarterDrafts.eligibleRoutines(data).map { it.id })
+        assertTrue(PrivateStore.tasks(data).isEmpty())
+        assertTrue(StarterDrafts.activateRoutines(data,emptySet()).isEmpty())
+        val activated=StarterDrafts.activateRoutines(data,setOf("timed","med","untimed"))
+        assertEquals(1,activated.size)
+        assertEquals(15,activated.single().minute)
+        assertFalse(activated.single().followUps)
+        assertEquals(listOf(activated.single()),PrivateStore.tasks(data))
+        assertEquals(setOf("check","med","untimed"),StarterDrafts.read(data).map { it.id }.toSet())
+        assertTrue(StarterDrafts.activateRoutines(data,setOf("timed")).isEmpty())
+        assertFalse(data.has("accountability"))
+    }
     @Test fun importedTasksRemainUnscheduledAndVisibleInSetup() {
         val i=InstrumentationRegistry.getInstrumentation()
         val ctx=i.targetContext;val store=PrivateStore(ctx);val before=store.read()
         val data=JSONObject()
-        StarterProfiles.apply(data,StarterProfiles.parse(fixture),setOf(StarterSection.TASKS))
+        val timedFixture=JSONObject(fixture).apply { getJSONArray("tasks").getJSONObject(1).put("hour",9).put("minute",30) }
+        StarterProfiles.apply(data,StarterProfiles.parse(timedFixture.toString()),setOf(StarterSection.TASKS))
         try {
             store.write(data)
             val activity=i.startActivitySync(Intent(ctx,MainActivity::class.java).putExtra("anchor_tab","Add task")
@@ -88,10 +108,18 @@ class StarterProfilesTest {
                 i.runOnMainSync {
                     assertNotNull(find(activity.window.decorView,"Synthetic prescription • Example dose"))
                     assertNotNull(find(activity.window.decorView,"Synthetic routine"))
+                    assertNotNull(find(activity.window.decorView,"Review suggested routine times"))
                     assertTrue(PrivateStore.tasks(store.read()).isEmpty())
                 }
                 ParcelFileDescriptor.AutoCloseInputStream(i.uiAutomation.executeShellCommand(
                     "screencap -p /data/local/tmp/anchor-starter-drafts.png")).use { it.readBytes() }
+                i.runOnMainSync { find(activity.window.decorView,"Review suggested routine times")!!.performClick() }
+                i.waitForIdleSync()
+                assertTrue(PrivateStore.tasks(store.read()).isEmpty())
+                ParcelFileDescriptor.AutoCloseInputStream(i.uiAutomation.executeShellCommand(
+                    "screencap -p /data/local/tmp/anchor-starter-drafts.png")).use { it.readBytes() }
+                i.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                i.waitForIdleSync()
                 i.runOnMainSync {
                     find(activity.window.decorView,"Synthetic prescription • Example dose")!!.performClick()
                 }
