@@ -33,6 +33,35 @@ class JournalEntriesTest {
         assertEquals(listOf(b),JournalEntries.read(roundtrip))
         assertEquals("example",roundtrip.getString("unrelated"))
     }
+    @Test fun customNotebookRenameAndRemovalKeepsWriting() {
+        val data=JSONObject()
+        val n=CustomNotebook("notebook","Example notebook")
+        CustomNotebooks.write(data,n)
+        val a=JournalEntry("entry",NotebookKind.OTHER,"Title","Synthetic writing",Instant.parse("2026-01-01T12:00:00Z"),true,n.id)
+        JournalEntries.write(data,a)
+        StarterPrompts.add(data,StarterPrompt("prompt",NotebookKind.OTHER,"Idea","Synthetic prompt",n.id))
+        CustomNotebooks.write(data,n.copy(name="Renamed notebook"))
+        val restored=JSONObject(data.toString())
+        assertEquals("Renamed notebook",CustomNotebooks.read(restored).single().name)
+        assertEquals(a,JournalEntries.read(restored).single())
+        CustomNotebooks.remove(restored,n.id)
+        assertTrue(CustomNotebooks.read(restored).isEmpty())
+        assertEquals(a.copy(notebookId=""),JournalEntries.read(restored).single())
+        assertEquals("",StarterPrompts.read(restored).single().notebookId)
+    }
+    @Test fun starterNotebookImportsWithoutWritingHistory() {
+        val raw="""{"schema":"eden-anchor-starter-v1","notebooks":[{"id":"one","name":"Example custom notebook"}],"prompts":[{"id":"idea","kind":"OTHER","title":"Example idea","prompt":"Synthetic text","notebookId":"one"}]}"""
+        val p=StarterProfiles.parse(raw)
+        val data=JSONObject()
+        StarterProfiles.apply(data,p,setOf(StarterSection.JOURNAL))
+        assertEquals("Example custom notebook",CustomNotebooks.read(data).single().name)
+        assertEquals(CustomNotebooks.read(data).single().id,StarterPrompts.read(data).single().notebookId)
+        assertTrue(JournalEntries.read(data).isEmpty())
+        val snapshot=data.toString()
+        StarterProfiles.apply(data,p,setOf(StarterSection.JOURNAL))
+        assertEquals(snapshot,data.toString())
+        assertThrows(Exception::class.java) { StarterProfiles.parse(raw.replace("\"notebookId\":\"one\"","\"notebookId\":\"missing\"")) }
+    }
     @Test fun journalNavigationAndPaperBookmark() {
         val i=InstrumentationRegistry.getInstrumentation()
         val ctx=i.targetContext

@@ -29,6 +29,8 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private var tab = "Today"
     private var notebookFilter:NotebookKind?=null
+    private var customNotebookFilter:String?=null
+    private var showWritingIdeas=false
     private var paperFilter=false
     private var resourceFavorites=false
     private var showUpdateDetails=false
@@ -757,7 +759,7 @@ class MainActivity : Activity() {
             listOf(d.title,kindLabel(d.kind),d.dose,d.directions,if(d.hour!=null && d.minute!=null) "Suggested: "+localTime(d.hour,d.minute) else "").filter { it.isNotBlank() }.joinToString(" • ")
         })
         group(StarterSection.RESOURCES,"Resources",profile.resources.joinToString("\n\n") { listOf(it.title,it.url,it.note).filter { v -> v.isNotBlank() }.joinToString("\n") })
-        group(StarterSection.JOURNAL,"Notebook writing prompts",profile.prompts.joinToString("\n\n") { it.title+": "+it.prompt })
+        group(StarterSection.JOURNAL,"Notebook writing prompts",(profile.notebooks.map { "Notebook: "+it.name }+profile.prompts.map { it.title+": "+it.prompt }).joinToString("\n\n"))
         wrap.addView(text("Nothing is scheduled until you choose a time. Confirm prescriptions with your care team. Keep this file private; it can contain sensitive information.",14f,muted))
         val dialog=AlertDialog.Builder(this).setTitle("Review starter profile")
             .setView(ScrollView(this).apply { addView(wrap) })
@@ -2070,13 +2072,20 @@ class MainActivity : Activity() {
     private fun myNotebooks() {
         section("My notebooks","Your paper journal still matters. Catch a thought here when you don't have it with you.")
         val entries=JournalEntries.read(data)
-        val prompts=StarterPrompts.read(data)
-        if(prompts.size<StarterPrompts.LIMIT) content.addView(button("+ Add a writing idea",false) { editStarterPrompt(StarterPrompt(UUID.randomUUID().toString(),NotebookKind.OTHER,"","")) })
+        val custom=CustomNotebooks.read(data)
+        val selectedNotebook=custom.firstOrNull { it.id==customNotebookFilter }
+        if(selectedNotebook==null) customNotebookFilter=null
+        if(entries.size<JournalEntries.MAX_ENTRIES) content.addView(button("+ Write something") { journalEditor(null) })
+        else content.addView(text("This notebook is full. You can edit or remove an entry before adding more.",15f,muted))
+        val prompts=StarterPrompts.read(data).filter { customNotebookFilter==null || it.notebookId==customNotebookFilter }
+        if(custom.size<CustomNotebooks.LIMIT) content.addView(button("+ Add a notebook",false) { customNotebookEditor(null) })
+        selectedNotebook?.let { content.addView(button("Edit notebook name",false) { customNotebookEditor(it) }) }
+        if(StarterPrompts.read(data).size<StarterPrompts.LIMIT) content.addView(button("+ Add a writing idea",false) { editStarterPrompt(StarterPrompt(UUID.randomUUID().toString(),NotebookKind.OTHER,"","",customNotebookFilter.orEmpty())) })
         if(prompts.isNotEmpty()) {
             val panel=card(fill=soft)
-            panel.addView(text("Ideas to write about",19f,ink,true))
-            panel.addView(text("These are invitations, not things you've written or need to finish.",14f,muted))
-            prompts.forEach { p ->
+            panel.addView(button(if(showWritingIdeas) "Hide writing ideas" else "Ideas to write about (${prompts.size})",false) { showWritingIdeas=!showWritingIdeas;render() })
+            if(showWritingIdeas) panel.addView(text("These are invitations, not things you've written or need to finish.",14f,muted))
+            if(showWritingIdeas) prompts.forEach { p ->
                 panel.addView(button(p.title,false) {
                     AlertDialog.Builder(this).setTitle(p.title).setMessage(p.prompt)
                         .setNegativeButton("Close",null)
@@ -2085,18 +2094,17 @@ class MainActivity : Activity() {
                 })
             }
         }
-        if(entries.size<JournalEntries.MAX_ENTRIES) content.addView(button("+ Write something") { journalEditor(null) })
-        else content.addView(text("This notebook is full. You can edit or remove an entry before adding more.",15f,muted))
         val controls=flexibleRow()
-        controls.addView(button(notebookFilter?.label ?: "All notebooks",false) {
+        controls.addView(button(selectedNotebook?.name ?: notebookFilter?.label ?: "All notebooks",false) {
             AlertDialog.Builder(this).setTitle("Which notebook?")
-                .setItems((listOf("All notebooks")+NotebookKind.entries.map { it.label }).toTypedArray()) { _,i ->
-                    notebookFilter=if(i==0) null else NotebookKind.entries[i-1];render()
+                .setItems((listOf("All notebooks")+NotebookKind.entries.map { it.label }+custom.map { it.name }).toTypedArray()) { _,i ->
+                    notebookFilter=NotebookKind.entries.getOrNull(i-1)
+                    customNotebookFilter=custom.getOrNull(i-1-NotebookKind.entries.size)?.id;render()
                 }.setNegativeButton("Cancel",null).show()
         },flexibleSlot())
         controls.addView(button(if(paperFilter) "Show all entries" else "Write down later",false) { paperFilter=!paperFilter;render() },flexibleSlot(true,true))
         content.addView(controls)
-        val visible=entries.filter { (notebookFilter==null || it.kind==notebookFilter) && (!paperFilter || it.writeOnPaper) }.sortedByDescending { it.created }
+        val visible=entries.filter { (if(customNotebookFilter!=null) it.notebookId==customNotebookFilter else notebookFilter==null || (it.kind==notebookFilter && it.notebookId.isBlank())) && (!paperFilter || it.writeOnPaper) }.sortedByDescending { it.created }
         if(visible.isEmpty()) {
             val empty=card()
             empty.addView(text(if(paperFilter) "Nothing bookmarked right now" else "Your thoughts belong here",19f,ink,true))
@@ -2104,7 +2112,7 @@ class MainActivity : Activity() {
         }
         visible.forEach { entry ->
             val tile=card()
-            tile.addView(text(entry.kind.label+" • "+readableTime(entry.created.toString()),13f,accent,true))
+            tile.addView(text((custom.firstOrNull { it.id==entry.notebookId }?.name ?: entry.kind.label)+" • "+readableTime(entry.created.toString()),13f,accent,true))
             if(entry.title.isNotBlank()) tile.addView(text(entry.title,18f,ink,true))
             tile.addView(text(entry.body,15f,ink).apply { maxLines=4;ellipsize=android.text.TextUtils.TruncateAt.END })
             if(entry.writeOnPaper) {
@@ -2117,11 +2125,43 @@ class MainActivity : Activity() {
         }
         content.addView(button("Back to my journal",false) { openTab("History") })
     }
+    private fun customNotebookEditor(existing:CustomNotebook?) {
+        val name=edit("Notebook name",existing?.name.orEmpty())
+        val builder=AlertDialog.Builder(this).setTitle(if(existing==null) "A notebook for you" else "Edit notebook")
+            .setView(name).setNegativeButton("Cancel",null).setPositiveButton("Save",null)
+        if(existing!=null) builder.setNeutralButton("Remove notebook",null)
+        val dialog=builder.create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val n=CustomNotebook(existing?.id?:UUID.randomUUID().toString(),name.text.toString().trim())
+                if(!CustomNotebooks.valid(n)||CustomNotebooks.read(data).any { it.id!=n.id&&it.name.equals(n.name,true) }||NotebookKind.entries.any { it.label.equals(n.name,true) }) {
+                    name.error="Choose a new name, up to 100 characters";return@setOnClickListener
+                }
+                if(persist { CustomNotebooks.write(it,n) }) {
+                    customNotebookFilter=n.id;notebookFilter=null;dialog.dismiss();render()
+                }
+            }
+            if(existing!=null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                AlertDialog.Builder(this).setTitle("Remove this notebook?")
+                    .setMessage("Your writing stays in Anything else. Only the notebook name is removed.")
+                    .setNegativeButton("Keep it",null).setPositiveButton("Remove") { _,_ ->
+                        if(persist { CustomNotebooks.remove(it,existing.id) }) {customNotebookFilter=null;notebookFilter=null;dialog.dismiss();render()}
+                    }.show()
+            }
+        }
+        dialog.show()
+    }
     private fun editStarterPrompt(p:StarterPrompt) {
         val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10)) }
         val title=edit("Title",p.title)
         val prompt=edit("Question or idea",p.prompt,true)
-        wrap.addView(title);wrap.addView(prompt)
+        val custom=CustomNotebooks.read(data)
+        val notebooks=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("General writing idea")+custom.map { it.name })
+            setSelection(custom.indexOfFirst { it.id==p.notebookId }+1)
+            minimumHeight=dp(48)
+        }
+        wrap.addView(title);wrap.addView(prompt);wrap.addView(text("Notebook",15f,ink,true));wrap.addView(notebooks)
         val dialog=AlertDialog.Builder(this).setTitle("Make this idea yours")
             .setView(ScrollView(this).apply { addView(wrap) }).setNegativeButton("Cancel",null)
             .setNeutralButton("Remove",null).setPositiveButton("Save",null).create()
@@ -2132,7 +2172,8 @@ class MainActivity : Activity() {
                     prompt.error="Add a title and a short prompt";return@setOnClickListener
                 }
                 if(persist { copy ->
-                    val next=p.copy(title=t,prompt=v)
+                    val destination=custom.getOrNull(notebooks.selectedItemPosition-1)
+                    val next=p.copy(title=t,prompt=v,kind=if(destination==null) p.kind else NotebookKind.OTHER,notebookId=destination?.id.orEmpty())
                     if(StarterPrompts.read(copy).any { it.id==p.id }) StarterPrompts.update(copy,next) else StarterPrompts.add(copy,next)
                 }) {dialog.dismiss();render()}
             }
@@ -2148,10 +2189,13 @@ class MainActivity : Activity() {
     private fun journalEditor(existing:JournalEntry?,starterPrompt:StarterPrompt?=null) {
         val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10)) }
         val kinds=NotebookKind.entries
+        val custom=CustomNotebooks.read(data)
         val initialKind=existing?.kind ?: starterPrompt?.kind ?: notebookFilter ?: NotebookKind.DAILY
+        val initialNotebook=existing?.notebookId?.takeIf { it.isNotBlank() } ?: starterPrompt?.notebookId?.takeIf { it.isNotBlank() } ?: if(existing==null && starterPrompt==null) customNotebookFilter else null
+        val initialPosition=custom.indexOfFirst { it.id==initialNotebook }.let { if(it>=0) kinds.size+it else initialKind.ordinal }
         val selector=Spinner(this).apply {
-            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,kinds.map { it.label })
-            setSelection(initialKind.ordinal)
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,kinds.map { it.label }+custom.map { it.name })
+            setSelection(initialPosition)
             minimumHeight=dp(48)
         }
         wrap.addView(text("In my notebook",15f,ink,true));wrap.addView(selector)
@@ -2159,7 +2203,7 @@ class MainActivity : Activity() {
         val body=edit("Write what's on your mind…",existing?.body.orEmpty(),true)
         val prompt=text(starterPrompt?.prompt ?: initialKind.prompt,14f,muted)
         selector.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) { prompt.text=if(starterPrompt!=null && kinds[position]==starterPrompt.kind) starterPrompt.prompt else kinds[position].prompt }
+            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) { prompt.text=if(starterPrompt!=null && position==initialPosition) starterPrompt.prompt else kinds.getOrNull(position)?.prompt ?: "What would you like to remember?" }
             override fun onNothingSelected(parent:AdapterView<*>?) {}
         }
         wrap.addView(title);wrap.addView(prompt);wrap.addView(body)
@@ -2175,10 +2219,11 @@ class MainActivity : Activity() {
         val dialog=builder.create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val entry=JournalEntry(existing?.id?:UUID.randomUUID().toString(),kinds.getOrElse(selector.selectedItemPosition) { initialKind },
-                    title.text.toString().trim(),body.text.toString().trim(),existing?.created?:Instant.now(),paperLater.isChecked)
+                val destination=custom.getOrNull(selector.selectedItemPosition-kinds.size)
+                val entry=JournalEntry(existing?.id?:UUID.randomUUID().toString(),kinds.getOrElse(selector.selectedItemPosition) { NotebookKind.OTHER },
+                    title.text.toString().trim(),body.text.toString().trim(),existing?.created?:Instant.now(),paperLater.isChecked,destination?.id.orEmpty())
                 if(!JournalEntries.valid(entry)) { body.error="Write 1–6000 characters and keep the title under 101 characters.";return@setOnClickListener }
-                if(persist { JournalEntries.write(it,entry) }) { dialog.dismiss();notebookFilter=null;paperFilter=false;render() }
+                if(persist { JournalEntries.write(it,entry) }) { dialog.dismiss();notebookFilter=null;customNotebookFilter=destination?.id;paperFilter=false;render() }
             }
             if(existing!=null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 AlertDialog.Builder(this).setTitle("Delete this entry?")
@@ -2193,7 +2238,7 @@ class MainActivity : Activity() {
     }
     private fun history() {
         section("My journal","A private place to look back on your days.")
-        content.addView(button("My notebooks") { notebookFilter=null;paperFilter=false;openTab("My notebooks") })
+        content.addView(button("My notebooks") { notebookFilter=null;customNotebookFilter=null;paperFilter=false;openTab("My notebooks") })
         val insights=flexibleRow()
         insights.addView(button("Mood over time",false) { openTab("Mood history") },flexibleSlot())
         insights.addView(button("My progress",false) { openTab("Consistency") },flexibleSlot(true,true))
