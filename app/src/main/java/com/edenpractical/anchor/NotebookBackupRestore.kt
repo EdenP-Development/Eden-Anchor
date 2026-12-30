@@ -19,6 +19,7 @@ internal object NotebookBackupRestore {
 
     class Opened internal constructor(private val records:JSONObject) {
         val tasks=PrivateStore.tasks(records).size
+        val appointmentReminders=AppointmentNotebook.read(records).count { it.status==AppointmentStatus.PLANNED&&it.remindMinutes!=null }
         val medicationTasks=PrivateStore.tasks(records).count { it.kind==TaskKind.MEDICATION }
         val journalEntries=records.optJSONArray("journalEntries")?.length() ?: 0
         val checkIns=records.optJSONArray("checkIns")?.length() ?: 0
@@ -33,7 +34,7 @@ internal object NotebookBackupRestore {
             require(hasRecords) { "No records in copy" }
             val copy=JSONObject(records.toString())
             if(local.has("guideSeen"))copy.put("guideSeen",local.getBoolean("guideSeen"))
-            if(tasks>0)copy.put(REVIEW_KEY,true)
+            if(tasks>0||appointmentReminders>0)copy.put(REVIEW_KEY,true)
             return copy
         }
     }
