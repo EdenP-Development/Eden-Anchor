@@ -7,6 +7,7 @@ import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.time.DayOfWeek
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -48,12 +49,20 @@ class PrivateStore private constructor(context: Context, fileName:String, privat
             val array = data.optJSONArray("tasks") ?: JSONArray()
             return (0 until array.length()).map { i ->
                 val o = array.getJSONObject(i)
-                DailyTask(o.getString("id"), o.getString("title"), o.getInt("hour"), o.getInt("minute"), TaskKind.valueOf(o.getString("kind")), o.optBoolean("followUps",false))
+                DailyTask(o.getString("id"), o.getString("title"), o.getInt("hour"), o.getInt("minute"), TaskKind.valueOf(o.getString("kind")), o.optBoolean("followUps",false),readDays(o))
             }
+        }
+        internal fun readDays(o:JSONObject):Set<DayOfWeek> {
+            if(!o.has("days"))return DailyTask.ALL_DAYS
+            val a=o.getJSONArray("days")
+            require(a.length() in 1..7)
+            val days=(0 until a.length()).map { DayOfWeek.valueOf(a.getString(it)) }
+            require(days.distinct().size==days.size)
+            return days.toSet()
         }
         fun putTasks(data: JSONObject, tasks: List<DailyTask>) {
             data.put("tasks", JSONArray().apply { tasks.forEach { t ->
-                put(JSONObject().put("id",t.id).put("title",t.title).put("hour",t.hour).put("minute",t.minute).put("kind",t.kind.name).put("followUps",t.followUps))
+                put(JSONObject().put("id",t.id).put("title",t.title).put("hour",t.hour).put("minute",t.minute).put("kind",t.kind.name).put("followUps",t.followUps).apply { if(t.days!=DailyTask.ALL_DAYS)put("days",JSONArray(t.days.sortedBy { it.value }.map { it.name })) })
             } })
         }
     }
