@@ -1,5 +1,5 @@
 # EA-01 — Initial data handling register and threat boundaries
-Design only, no implementation or privacy compliance claim. All fixtures synthetic; do not put actual records in GitHub, CI, screenshots or issue comments.
+Original design register, not a privacy compliance claim. Current implemented and outstanding controls are tracked in the [overall audit](OVERALL_AUDIT.md). All fixtures synthetic; do not put actual records in GitHub, CI, screenshots or issue comments.
 
 | Data | Default location/access | Optional sharing/retention |
 |---|---|---|
