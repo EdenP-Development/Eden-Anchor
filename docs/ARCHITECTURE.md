@@ -1,5 +1,5 @@
 # EA-01 — Architecture and platform feasibility
-2026-12-28. Design decisions, not implemented or tested.
+2026-12-28. Original design and feasibility decisions. For implemented capabilities and current acceptance evidence, see [overall audit](OVERALL_AUDIT.md). The implemented Android UI uses native Kotlin Views rather than Compose; remaining proposals below are not claims of implementation.
 
 ## Platform and reuse
 Proposed native Kotlin/Jetpack Compose Android, independent pure Kotlin domain and platform adapters; use the Hub Android starter v1.0 as a reference at 7325ef229eb002d0e883fd01aead3a758c24109b (108 recorded starter checks, not Anchor evidence). Its non-sensitive storage is NOT appropriate for health records. Review the starter/current wrapper guidance and pin exact toolchain before scaffold. No license change assumed. Use app-specific storage and versioned schema, authenticated encryption with Android Keystore-managed keys and explicit recovery/export design. Assess backup exclusion, lock/invalidation behavior and metadata exposure before entering any real data. Local-first; separate optional network adapter, not a mandatory account. No analytics SDK.
