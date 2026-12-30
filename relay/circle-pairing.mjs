@@ -57,7 +57,7 @@ export class CirclePairing {
       if(!row||![row.creator,row.joining].includes(actor))return denied();
       if(row.state==="active"){
         const pair=this.db.get("SELECT state,revision FROM circle_pairs WHERE id=?",row.id);
-        return pair?.state==="active"?{result:"active",pairId:row.id,revision:pair.revision}:{result:"closed"};
+        return pair?.state==="active"&&[row.creator,row.joining].every(id=>this.registry.isActiveDeviceInTransaction(id,now))?{result:"active",pairId:row.id,revision:pair.revision}:{result:"closed"};
       }
       if(row.state==="cancelled"||!this.#open(row,now))return {result:"closed"};
       return {result:row.state,inviteId:row.id,expiresAt:row.expires,
