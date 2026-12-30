@@ -41,6 +41,34 @@ class StarterProfilesTest {
         assertThrows(Exception::class.java) { StarterProfiles.read(ByteArray(StarterProfiles.MAX_BYTES+1).inputStream()) }
         assertThrows(Exception::class.java) { StarterProfiles.parse(fixture.replace("Example dose","x".repeat(81))) }
     }
+    @Test fun expandedStarterSuggestionsRemainEditableAndPrivate() {
+        val root=JSONObject(fixture)
+        root.getJSONArray("tasks").getJSONObject(1).put("hour",14).put("minute",30)
+        root.getJSONArray("people").getJSONObject(0).put("situations",org.json.JSONArray().put("LISTENING")).put("strengths","Example strength")
+        root.put("resources",org.json.JSONArray().put(JSONObject().put("id","ref").put("kind","ARTICLE").put("title","Reference").put("url","https://example.org")))
+        root.put("prompts",org.json.JSONArray().put(JSONObject().put("id","idea").put("kind","OTHER").put("title","Personal writing idea").put("prompt","Example question")))
+        val p=StarterProfiles.parse(root.toString())
+        val data=JSONObject()
+        StarterProfiles.apply(data,p,StarterSection.entries.toSet())
+        assertEquals(14,StarterDrafts.read(data).first { it.id=="routine" }.hour)
+        assertEquals(30,StarterDrafts.read(data).first { it.id=="routine" }.minute)
+        assertTrue(PrivateStore.tasks(data).isEmpty())
+        assertTrue(JournalEntries.read(data).isEmpty())
+        assertEquals(setOf(SupportSituation.LISTENING),SupportPeople.read(data).single().situations)
+        assertEquals("",SupportPeople.read(data).single().phone)
+        assertEquals("https://example.org",ResourceShelf.read(data).single().url)
+        val idea=StarterPrompts.read(data).single()
+        StarterPrompts.update(data,idea.copy(prompt="Changed"))
+        assertEquals("Changed",StarterPrompts.read(data).single().prompt)
+        StarterPrompts.remove(data,idea.id)
+        assertTrue(StarterPrompts.read(data).isEmpty())
+        root.getJSONArray("tasks").getJSONObject(0).put("hour",8).put("minute",0)
+        assertThrows(Exception::class.java) { StarterProfiles.parse(root.toString()) }
+        root.getJSONArray("tasks").getJSONObject(0).remove("hour")
+        root.getJSONArray("tasks").getJSONObject(0).remove("minute")
+        root.getJSONArray("resources").getJSONObject(0).put("url","file:///private")
+        assertThrows(Exception::class.java) { StarterProfiles.parse(root.toString()) }
+    }
     @Test fun importedTasksRemainUnscheduledAndVisibleInSetup() {
         val i=InstrumentationRegistry.getInstrumentation()
         val ctx=i.targetContext;val store=PrivateStore(ctx);val before=store.read()
