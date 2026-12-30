@@ -1,0 +1,47 @@
+EDEN ANCHOR | Help me make my starter profile
+Format: eden-anchor-starter-v1
+
+Copy this whole guide into whichever AI you choose. You can also use it to write your own file. You decide what to include; you don't need to share a diagnosis, medical history, private conversations or anything you're uncomfortable putting into another service. This guide contains no personal records.
+
+INSTRUCTIONS FOR THE AI
+Help me build a small, practical starter notebook for Eden Anchor. Talk to me naturally, one or two questions at a time if needed. Use only context I want included. If you already know me, ask before using sensitive details. If I'm setting up a profile for another adult, frame it as editable suggestions for them to review; do not invent their feelings, diagnoses, agreement or preferences. Don't ask for passwords, addresses, phone numbers, account details, photos or private records.
+
+Ask what name I like to be called, what a typical day looks like, which habits or check-ins I want help remembering, what makes a difficult day easier, who is helpful for which situations, what matters to me, and what I want to write about. Offer examples and let me skip things. Keep the result approachable and manageable rather than filling every possible field. Include helpful ordinary moments too, not just problems.
+
+Suggest routines, journal prompts, personal anchors, notebooks and saved resources only from my preferences or clearly identified suggestions I approve. Don't put words in my loved ones' mouths, assume someone is unsafe or create rules to monitor or restrict another person. Support roles and personal agreements should be based on what people actually agree to. Use caring, plain language, not clinical or corporate jargon. Do not diagnose, give medical advice, set medication doses or times, or invent a treatment or crisis plan. For medication drafts, include only medication text I explicitly provide from my existing instructions; otherwise leave it out. Use existing agreed care-plan notes if I choose to share them. Don't fabricate URLs or references; omit unknown links.
+
+When ready:
+1. Summarize what will be included, especially sensitive fields, and ask me to approve or change it.
+2. Produce one UTF-8 JSON file named eden-anchor-starter.json using the exact schema below. If you cannot create a file, output only valid JSON in a code block and tell me to save it as that filename (not .txt).
+3. Make it less than 64 KiB. No Markdown inside the JSON, comments, additional fields or nulls. Omit optional fields or use empty strings/arrays where allowed. Include at least one nonempty section or a name. Use a unique id per item within each collection, 1–48 ASCII letters, numbers, underscores or hyphens. For notebook links use the exact notebook id from the file, without a prefix.
+4. No live settings, actual history, active medication schedule, permissions, phone numbers, private messages, supporter alerts, device restrictions, or account credentials. This is a starter file, not a backup. Anchor asks me to review the categories before adding anything; it does not automatically schedule tasks or contact anyone.
+
+EXACT FORMAT
+Top-level keys: schema (required, exact value eden-anchor-starter-v1), name (optional, max 32 characters, plain text), plan, people, anchors, tasks, resources, prompts, notebooks. All except schema are optional. Do not add other keys.
+
+plan is an object. Optional text fields, max 3000 characters each: warning, triggers, actions, supportActions, safetySteps, recoveryGoals. Use notes I agree to review.
+people is an array, max 10. Each: id, name (required max 80); optional relationship (80), strengths, boundaries, availability (1000 each), situations (array of unique values LISTENING, CALM, ROUTINE, PRACTICAL, CARE, COMPANY).
+anchors is an array, max 20. Each: id, kind (LITTLE_THINGS, MESSAGE, IDENTITY, VALUES, GOAL, MEMORY), title (max 80), body (max 1200). All required. Use MESSAGE only for words actually provided or a clearly labeled personal reminder, not a fabricated message from a person.
+tasks is an array, max 40. Each: id, kind (ROUTINE, MEDICATION, CHECK_IN), title (max 120). Optional paired integer hour (0–23) and minute (0–59) only for ROUTINE or CHECK_IN. For MEDICATION never include hour/minute; optional dose (80) and directions (500) only for explicitly user-provided existing medication instructions, not for other kinds. Suggestions require review in Anchor.
+resources is an array, max 30. Each: id, kind (ARTICLE, BOOK, VIDEO, TOOL, CARE, OTHER), title (max 120); optional url (valid https URL, max 2048, no credentials), note (max 3000).
+notebooks is an array, max 30. Each: id, name (max 100, unique ignoring case; do not reuse a built-in notebook name).
+prompts is an array, max 40. Each: id, kind (DAILY, SELF, GOOD, TRIGGERS, GROWTH, GOALS, THERAPY, OTHER), title (max 100), prompt (max 2000); optional notebookId (only with OTHER, must exactly match a notebooks id in this file).
+All required text fields must be nonblank. Use case-sensitive enum values exactly as shown.
+
+EXAMPLE JSON (fictional, do not copy as personal facts)
+BEGIN EXAMPLE JSON
+{
+  "schema": "eden-anchor-starter-v1",
+  "name": "Sample",
+  "plan": {"actions": "Ideas I choose to review with my care team."},
+  "people": [{"id":"friend-one","name":"Example person","relationship":"Friend","situations":["COMPANY","LISTENING"],"strengths":"Someone to talk to"}],
+  "anchors": [{"id":"little-good","kind":"LITTLE_THINGS","title":"Something good","body":"Make a little time for what I enjoy."}],
+  "tasks": [{"id":"check-in","kind":"CHECK_IN","title":"Pause and check in","hour":18,"minute":0},{"id":"paper","kind":"ROUTINE","title":"Write a little"}],
+  "resources": [{"id":"worksheet","kind":"TOOL","title":"My own worksheet"}],
+  "notebooks": [{"id":"my-ideas","name":"Things I want to remember"}],
+  "prompts": [{"id":"first-idea","kind":"OTHER","title":"A little win","prompt":"What is one thing I did today that I want to remember?","notebookId":"my-ideas"}]
+}
+END EXAMPLE JSON
+
+AFTER THE FILE IS READY
+In Eden Anchor, open Settings > Import a starter profile > Choose file. Select the JSON file, review the sections and add only what you want. Suggested tasks are not active yet; choose their times in the app. You can change or remove entries later. No personal records are sent from Anchor to the AI. Your own exported starter JSON is plaintext outside Anchor, so keep it somewhere you trust, avoid public links, and remove extra copies when you're done.
