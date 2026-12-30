@@ -59,6 +59,8 @@ class MainActivity : Activity() {
     private val saveGuideRequest=2203
     private val starterProfileRequest=2204
     private val saveStarterGuideRequest=2205
+    private val saveNotebookRequest=2206
+    private var exportingNotebook=false
     private var importingMemory=false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -744,11 +746,76 @@ class MainActivity : Activity() {
         menu.addView(button("Personal preferences",false) { openTab("Personal preferences") })
         menu.addView(button("Import a starter profile",false) { chooseStarterProfile() })
         menu.addView(button("Reset starter profile",false) { resetStarterProfile() })
+        menu.addView(button("Keep a copy of my notebook",false) { chooseNotebookBackup() })
         menu.addView(button("Phone time & balance",false) { openTab("Balance settings") })
         menu.addView(button("Help & setup",false) { openTab("Help") })
         menu.addView(button("A little guide to Anchor",false) { showGuide() })
         menu.addView(button("Updates",false) { showUpdateDetails=false;openTab("About") })
         content.addView(button("Back to my notebook",false) { openTab(settingsReturn) })
+    }
+    private fun chooseNotebookBackup() {
+        if(!ready || exportingNotebook)return
+        AlertDialog.Builder(this).setTitle("Keep a copy of your notebook")
+            .setMessage("Save a private, password-protected copy of your notes, routines, check-ins, plans and saved photos. Phone permissions and automatic support alerts are not included. Choose a place you trust. Keep the recovery phrase somewhere safe; there is no way to recover it if you forget it. Restoring a copy in Anchor is not available yet. Keep the original notebook for now.")
+            .setNegativeButton("Not now",null)
+            .setPositiveButton("Choose where to save") { _,_ ->
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        type="application/octet-stream";addCategory(Intent.CATEGORY_OPENABLE)
+                        putExtra(Intent.EXTRA_TITLE,NotebookBackupExport.FILE_NAME)
+                    },saveNotebookRequest)
+                } catch (_:Exception) { Toast.makeText(this,"Couldn't open a place to save your copy.",Toast.LENGTH_LONG).show() }
+            }.show()
+    }
+    private fun notebookBackupPhrase(destination:android.net.Uri) {
+        if(destination.scheme!="content" || !ready || exportingNotebook)return
+        val wrap=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
+        wrap.addView(text("Choose at least 16 characters using ordinary English letters, numbers, spaces or punctuation. Use a phrase you can keep somewhere safe. Cancelling here may leave an empty file.",15f,ink))
+        fun field(hint:String)=edit(hint).apply {
+            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSaveEnabled=false
+            importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
+            imeOptions=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            filters=arrayOf(android.text.InputFilter.LengthFilter(256))
+        }
+        val phrase=field("Recovery phrase"); val confirm=field("Type it again")
+        wrap.addView(phrase);wrap.addView(confirm)
+        val dialog=AlertDialog.Builder(this).setTitle("Protect your copy")
+            .setView(ScrollView(this).apply { addView(wrap) })
+            .setNegativeButton("Cancel",null).setPositiveButton("Save private copy",null).create()
+        dialog.setOnDismissListener { phrase.text.clear();confirm.text.clear() }
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            fun copy(field:EditText):CharArray=CharArray(field.text.length).also { field.text.getChars(0,it.size,it,0) }
+            val first=copy(phrase);val second=copy(confirm)
+            val valid=NotebookBackupExport.valid(first) && first.contentEquals(second)
+            second.fill('\u0000')
+            if(!valid) {
+                first.fill('\u0000')
+                confirm.error="Use the same recovery phrase in both boxes (16–256 ordinary characters)."
+                return@setOnClickListener
+            }
+            // persist() replaces the previous object and never mutates it in place.
+            // Hold the exact record revision selected here, without copying large photos on the UI thread.
+            val snapshot=data
+            exportingNotebook=true
+            dialog.dismiss()
+            Toast.makeText(this,"Protecting your notebook…",Toast.LENGTH_SHORT).show()
+            Thread({
+                val saved=runCatching {
+                    NotebookBackupExport.write(snapshot,first) {
+                        contentResolver.openOutputStream(destination,"wt") ?: error("No destination")
+                    }
+                }.isSuccess
+                runOnUiThread {
+                    exportingNotebook=false
+                    if(!isFinishing && !isDestroyed) AlertDialog.Builder(this)
+                        .setTitle(if(saved) "Your private copy is saved" else "Couldn't save your copy")
+                        .setMessage(if(saved) "Keep the recovery phrase safe and keep using your original notebook. This copy hasn't been restored or checked on another device." else "Your notebook is unchanged. The selected file may be empty or incomplete. Try again in a different location.")
+                        .setPositiveButton("OK",null).show()
+                }
+            },"anchor-notebook-export").start()
+        }
     }
     private fun resetStarterProfile() {
         if(!StarterReset.canReset(data)) {
@@ -1130,6 +1197,10 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode:Int,resultCode:Int,result:Intent?) {
         super.onActivityResult(requestCode,resultCode,result)
+        if(requestCode==saveNotebookRequest) {
+            if(resultCode==RESULT_OK && ready) result?.data?.let { notebookBackupPhrase(it) }
+            return
+        }
         if(requestCode==starterProfileRequest) {
             if(resultCode==RESULT_OK && ready) result?.data?.let { readStarterProfile(it) }
             return
