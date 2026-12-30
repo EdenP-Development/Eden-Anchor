@@ -170,7 +170,7 @@ class JournalEntriesTest {
                 i.waitForIdleSync()
                 fun clickDialog(label:String) {
                     repeat(30) {
-                        val action=rootNode().findAccessibilityNodeInfosByText(label).firstOrNull { it.isClickable && it.text?.toString()==label }
+                        val action=rootNode().findAccessibilityNodeInfosByText(label).firstOrNull { it.isClickable && it.text?.toString()?.equals(label,ignoreCase=true)==true }
                         if(action!=null) { assertTrue(action.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));i.waitForIdleSync();return }
                         android.os.SystemClock.sleep(100)
                     }
