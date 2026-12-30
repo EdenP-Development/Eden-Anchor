@@ -92,7 +92,8 @@ class StarterProfilesTest {
         val i=InstrumentationRegistry.getInstrumentation()
         val ctx=i.targetContext;val store=PrivateStore(ctx);val before=store.read()
         val data=JSONObject()
-        StarterProfiles.apply(data,StarterProfiles.parse(fixture),setOf(StarterSection.TASKS))
+        val timedFixture=JSONObject(fixture).apply { getJSONArray("tasks").getJSONObject(1).put("hour",9).put("minute",30) }
+        StarterProfiles.apply(data,StarterProfiles.parse(timedFixture.toString()),setOf(StarterSection.TASKS))
         try {
             store.write(data)
             val activity=i.startActivitySync(Intent(ctx,MainActivity::class.java).putExtra("anchor_tab","Add task")
@@ -107,10 +108,18 @@ class StarterProfilesTest {
                 i.runOnMainSync {
                     assertNotNull(find(activity.window.decorView,"Synthetic prescription • Example dose"))
                     assertNotNull(find(activity.window.decorView,"Synthetic routine"))
+                    assertNotNull(find(activity.window.decorView,"Review suggested routine times"))
                     assertTrue(PrivateStore.tasks(store.read()).isEmpty())
                 }
                 ParcelFileDescriptor.AutoCloseInputStream(i.uiAutomation.executeShellCommand(
                     "screencap -p /data/local/tmp/anchor-starter-drafts.png")).use { it.readBytes() }
+                i.runOnMainSync { find(activity.window.decorView,"Review suggested routine times")!!.performClick() }
+                i.waitForIdleSync()
+                assertTrue(PrivateStore.tasks(store.read()).isEmpty())
+                ParcelFileDescriptor.AutoCloseInputStream(i.uiAutomation.executeShellCommand(
+                    "screencap -p /data/local/tmp/anchor-starter-drafts.png")).use { it.readBytes() }
+                i.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                i.waitForIdleSync()
                 i.runOnMainSync {
                     find(activity.window.decorView,"Synthetic prescription • Example dose")!!.performClick()
                 }
