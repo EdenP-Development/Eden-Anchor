@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private var showWritingIdeas=false
     private var paperFilter=false
     private var allNotebookPages=false
+    private var notebookQuery=""
     private var resourceFavorites=false
     private var showUpdateDetails=false
     private val notebookTabs = listOf("Today","Check-in","My notebooks","History","Plan")
@@ -107,7 +108,7 @@ class MainActivity : Activity() {
         pendingPhoto?.let { outState.putString("photo_task",it.first);outState.putString("photo_day",it.second.toString()) }
     }
     private fun requestedTab(intent: Intent): String? =
-        intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Focus","Add task") }
+        intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Focus","Add task","My notebooks") }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); nfcScanner.cancel(); pendingPhoto=null; setIntent(intent)
         if(ready) { requestedTab(intent)?.let { openTab(it) } ?: render() }
@@ -187,7 +188,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(-1,dp(1)).apply { topMargin=dp(4);bottomMargin=dp(8) })
     }
     private fun notebookShelfSelected()=customNotebookFilter==null && notebookFilter==null && !allNotebookPages && !paperFilter
-    private fun resetNotebookView() { notebookFilter=null;customNotebookFilter=null;allNotebookPages=false;paperFilter=false;showWritingIdeas=false }
+    private fun resetNotebookView() { notebookFilter=null;customNotebookFilter=null;allNotebookPages=false;paperFilter=false;showWritingIdeas=false;notebookQuery="" }
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if(tab=="My notebooks" && !notebookShelfSelected()) {resetNotebookView();render()}
@@ -195,6 +196,7 @@ class MainActivity : Activity() {
     }
     private fun openTab(next:String) {
         if(next=="My notebooks")resetNotebookView()
+        else if(tab=="My notebooks")notebookQuery=""
         if(next=="Settings" && tab in notebookTabs) settingsReturn=tab
         if(next=="Balance settings" && tab=="My Balance") settingsReturn="Today"
         if(next=="Reminders" && tab!="Reminders") remindersReturn=if(tab in listOf("Settings","Help")) tab else "Today"
@@ -1251,7 +1253,7 @@ class MainActivity : Activity() {
         val keep=card()
         keep.addView(text("Keep Eden Anchor installed",19f,ink,true))
         keep.addView(text("If an update won't install, ask for help. Don't remove the app or clear your records.",15f,ink))
-        keep.addView(text("Until backup is ready, keep another copy of anything important.",14f,muted))
+        keep.addView(text("Keep a private backup of anything important. You can make one in Settings.",14f,muted))
         content.addView(button(if(showUpdateDetails) "Show less" else "Know more",false) {
             showUpdateDetails=!showUpdateDetails;render()
         })
@@ -1262,7 +1264,7 @@ class MainActivity : Activity() {
             if(info.disposable) details.addView(text("Test builds may not install over one another.",14f,muted))
             else details.addView(text("This is the private Eden Anchor app. No public release is planned.",14f,muted))
             details.addView(text("There is no official in-app update check yet.",14f,muted))
-            details.addView(text("A private portable backup and restore option isn't ready yet.",14f,muted))
+            details.addView(text("You can save a private, protected backup in Settings. Check that it restores before relying on it.",14f,muted))
         }
         content.addView(button("Back to settings",false) { openTab("Settings") })
     }
@@ -2374,6 +2376,7 @@ class MainActivity : Activity() {
         if(selectedNotebook==null)customNotebookFilter=null
         if(notebookShelfSelected()) {
             section("My notebooks","Choose a notebook to read or write in.")
+            content.addView(button("Find a page",false){notebookSearch(true)})
             if(custom.isNotEmpty()) {
                 val shelf=card()
                 shelf.addView(text("Your notebooks",18f,ink,true))
@@ -2403,6 +2406,10 @@ class MainActivity : Activity() {
         if(entries.size<JournalEntries.MAX_ENTRIES)content.addView(button("+ New page"){journalEditor(null)})
         else content.addView(text("Your notebook collection is full. You can still edit or remove a page.",15f,muted))
         val inBook=selectedNotebook!=null||notebookFilter!=null
+        val find=flexibleRow()
+        find.addView(button(if(notebookQuery.isBlank()) "Find a page" else "Change search",false){notebookSearch(false)},flexibleSlot())
+        if(notebookQuery.isNotBlank())find.addView(button("Clear search",false){notebookQuery="";render()},flexibleSlot(true,true))
+        content.addView(find)
         val prompts=StarterPrompts.read(data).filter {
             if(selectedNotebook!=null) it.notebookId==selectedNotebook.id else if(notebookFilter!=null) it.notebookId.isBlank()&&it.kind==notebookFilter else false
         }
@@ -2418,11 +2425,13 @@ class MainActivity : Activity() {
                 })
             }
         }
-        val visible=entries.filter { (if(selectedNotebook!=null) it.notebookId==selectedNotebook.id else notebookFilter==null || (it.kind==notebookFilter && it.notebookId.isBlank())) && (!paperFilter || it.writeOnPaper) }.sortedByDescending { it.created }
+        val scoped=entries.filter { (if(selectedNotebook!=null) it.notebookId==selectedNotebook.id else notebookFilter==null || (it.kind==notebookFilter && it.notebookId.isBlank())) && (!paperFilter || it.writeOnPaper) }
+        val visible=JournalEntries.search(scoped,custom,notebookQuery).sortedByDescending { it.created }
+        if(notebookQuery.isNotBlank())content.addView(text("${visible.size} ${if(visible.size==1) "page found" else "pages found"}",14f,muted))
         if(visible.isEmpty()) {
             val empty=card()
-            empty.addView(text(if(paperFilter) "Nothing to write down yet" else "Your first page is waiting",19f,ink,true))
-            empty.addView(text(if(paperFilter) "You can mark any page to write in your paper notebook later." else "Tap New page and write whatever you want. Come back and edit it whenever you need.",15f,muted))
+            empty.addView(text(if(notebookQuery.isNotBlank()) "No pages found" else if(paperFilter) "Nothing to write down yet" else "Your first page is waiting",19f,ink,true))
+            empty.addView(text(if(notebookQuery.isNotBlank()) "Try a different word, or clear your search to see every page here." else if(paperFilter) "You can mark any page to write in your paper notebook later." else "Tap New page and write whatever you want. Come back and edit it whenever you need.",15f,muted))
         }
         visible.forEach { entry ->
             val tile=card()
@@ -2440,6 +2449,18 @@ class MainActivity : Activity() {
             selectedNotebook?.let { n -> content.addView(button("Edit notebook name",false){customNotebookEditor(n)}) }
         }
         content.addView(button("All notebooks",false){resetNotebookView();render()})
+    }
+    private fun notebookSearch(fromShelf:Boolean) {
+        val field=edit("Words from your page",notebookQuery).apply {
+            filters=arrayOf(android.text.InputFilter.LengthFilter(200));isSaveEnabled=false
+        }
+        AlertDialog.Builder(this).setTitle("Find a page")
+            .setView(field).setNegativeButton("Cancel",null)
+            .setPositiveButton("Search"){_,_->
+                if(fromShelf){resetNotebookView();allNotebookPages=true}
+                notebookQuery=field.text.toString().trim()
+                render()
+            }.show()
     }
     private fun customNotebookEditor(existing:CustomNotebook?) {
         val name=edit("Notebook name",existing?.name.orEmpty())
