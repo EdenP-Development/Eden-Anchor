@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private val memoryPhotoRequest=2202
     private val saveGuideRequest=2203
     private val starterProfileRequest=2204
+    private val saveStarterGuideRequest=2205
     private var importingMemory=false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -750,12 +751,34 @@ class MainActivity : Activity() {
     private fun chooseStarterProfile() {
         AlertDialog.Builder(this).setTitle("Make this notebook yours")
             .setMessage("A starter file can suggest a name, safety notes, support people, personal anchors, resources, journal prompts and routine or medication drafts. Review everything before adding it. It won't overwrite your existing notes, start reminders or contact anyone.")
-            .setNegativeButton("Not now",null).setPositiveButton("Choose file") { _,_ ->
+            .setNegativeButton("Not now",null)
+            .setNeutralButton("Get instructions") { _,_ -> showStarterInstructions() }
+            .setPositiveButton("Choose file") { _,_ ->
                 try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     type="*/*";addCategory(Intent.CATEGORY_OPENABLE)
                 },starterProfileRequest) } catch (_:Exception) {
                     Toast.makeText(this,"Couldn't open files.",Toast.LENGTH_LONG).show()
                 }
+            }.show()
+    }
+    private fun showStarterInstructions() {
+        AlertDialog.Builder(this).setTitle("A little help making your profile")
+            .setMessage("Take these instructions to an AI you like and talk through what you want in your notebook. You can skip anything. Nothing from your records is included. When you have your starter file, come back here and choose it.")
+            .setNegativeButton("Back",null)
+            .setNeutralButton("Save instructions") { _,_ ->
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        type="text/plain";addCategory(Intent.CATEGORY_OPENABLE)
+                        putExtra(Intent.EXTRA_TITLE,StarterGuide.NAME)
+                    },saveStarterGuideRequest)
+                } catch (_:Exception) { Toast.makeText(this,"Couldn't open a place to save the instructions.",Toast.LENGTH_LONG).show() }
+            }
+            .setPositiveButton("Copy instructions") { _,_ ->
+                try {
+                    val clipboard=getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Eden Anchor starter instructions",StarterGuide.text(this)))
+                    Toast.makeText(this,"Copied. Paste into your AI when you're ready.",Toast.LENGTH_LONG).show()
+                } catch (_:Exception) { Toast.makeText(this,"Couldn't copy. Try saving the instructions.",Toast.LENGTH_LONG).show() }
             }.show()
     }
     private fun readStarterProfile(uri:android.net.Uri) {
@@ -1085,6 +1108,17 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode,resultCode,result)
         if(requestCode==starterProfileRequest) {
             if(resultCode==RESULT_OK && ready) result?.data?.let { readStarterProfile(it) }
+            return
+        }
+        if(requestCode==saveStarterGuideRequest) {
+            if(resultCode==RESULT_OK) result?.data?.let { destination ->
+                Thread({
+                    val saved=runCatching { StarterGuide.save(applicationContext,destination) }.isSuccess
+                    runOnUiThread {
+                        if(!isFinishing && !isDestroyed) Toast.makeText(this,if(saved) "Your instructions are saved." else "Couldn't save the instructions. Try another location.",Toast.LENGTH_LONG).show()
+                    }
+                },"anchor-starter-guide-save").start()
+            }
             return
         }
         if(requestCode==saveGuideRequest) {
