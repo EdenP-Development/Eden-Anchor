@@ -18,3 +18,9 @@ Before enabling backup/recovery, the next checkpoint must:
 - Verify on emulator and then a physical device with owner-controlled synthetic records. Preserve the permanent signing/update route.
 
 All tests in this checkpoint use fictional fixtures only. No personal profile or account data is in the repository.
+
+## EA-BACKUP-01B.2 — selected nested validation
+
+The independent follow-up validates custom notebook names/IDs, journal entry text/creation time/paper handoff, writing idea associations, appointment date/status, and unscheduled starter suggestions against the existing writers and models. It rejects duplicate notebook names/IDs, duplicate journal IDs, dangling notebook links, unexpected fields, invalid date/type/status, and out-of-range collections without truncation. Explicitly supported older missing optional fields remain absent; validation is read-only. Appointment records remain local and starter medication suggestions cannot acquire a scheduled time on recovery. No user-facing backup or restore, no archive read, and no record mutation.
+
+Seven synthetic Android cases exercise actual writers, legacy optional fields, malformed records, references, dates, time bounds and collection limits. Other nested sections (including active schedules, historical occurrences, photos and support plans), strict byte parser, authenticated encrypted snapshots and user-approved restoration remain open. No private data.
