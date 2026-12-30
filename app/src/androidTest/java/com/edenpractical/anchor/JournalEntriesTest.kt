@@ -83,8 +83,9 @@ class JournalEntriesTest {
                 i.waitForIdleSync()
                 i.runOnMainSync {
                     find(activity.window.decorView,"My notebooks")!!.performClick()
-                    assertNotNull(find(activity.window.decorView,"+ Write something"))
-                    assertNotNull(find(activity.window.decorView,"Open entry"))
+                    find(activity.window.decorView,"All pages")!!.performClick()
+                    assertNotNull(find(activity.window.decorView,"+ New page"))
+                    assertNotNull(find(activity.window.decorView,"Open page"))
                     assertNotNull(find(activity.window.decorView,"I wrote it down"))
                 }
                 i.waitForIdleSync()
@@ -93,9 +94,73 @@ class JournalEntriesTest {
                 i.runOnMainSync {
                     find(activity.window.decorView,"I wrote it down")!!.performClick()
                     assertFalse(JournalEntries.read(store.read()).single().writeOnPaper)
-                    assertNotNull(find(activity.window.decorView,"Open entry"))
+                    assertNotNull(find(activity.window.decorView,"Open page"))
                 }
             } finally { i.runOnMainSync { activity.finish() } }
         } finally { store.write(prior) }
     }
+    @Test fun customNotebookIsDirectlyReachableAndWritingStaysInIt() {
+        val i=InstrumentationRegistry.getInstrumentation()
+        val ctx=i.targetContext
+        val store=PrivateStore(ctx)
+        val prior=store.read()
+        val fixture=JSONObject()
+        val custom=CustomNotebook("fixture-personal","Example personal notebook")
+        CustomNotebooks.write(fixture,custom)
+        StarterPrompts.add(fixture,StarterPrompt("fixture-idea",NotebookKind.OTHER,"Example idea","Fixture question",custom.id))
+        val original=JournalEntry("fixture-original",NotebookKind.DAILY,"Other page","Unrelated writing",Instant.parse("2026-01-01T12:00:00Z"))
+        JournalEntries.write(fixture,original)
+        try {
+            store.write(fixture)
+            val activity=i.startActivitySync(Intent(ctx,MainActivity::class.java)
+                .putExtra("anchor_tab","Today").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            fun find(v:View,label:String):Button? {
+                if(v is Button&&v.text.toString()==label)return v
+                if(v is ViewGroup)for(n in 0 until v.childCount)find(v.getChildAt(n),label)?.let{return it}
+                return null
+            }
+            fun rootNode():android.view.accessibility.AccessibilityNodeInfo {
+                repeat(30) { i.uiAutomation.rootInActiveWindow?.let { return it };android.os.SystemClock.sleep(100) }
+                error("No accessible window")
+            }
+            fun editorNodes(node:android.view.accessibility.AccessibilityNodeInfo):List<android.view.accessibility.AccessibilityNodeInfo> {
+                val result=mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
+                if(node.className?.toString()=="android.widget.EditText")result.add(node)
+                for(n in 0 until node.childCount)node.getChild(n)?.let { result.addAll(editorNodes(it)) }
+                return result
+            }
+            try {
+                i.waitForIdleSync()
+                i.runOnMainSync {
+                    find(activity.window.decorView,"Notebooks")!!.performClick()
+                    assertNotNull(find(activity.window.decorView,custom.name))
+                    find(activity.window.decorView,custom.name)!!.performClick()
+                    assertNotNull(find(activity.window.decorView,"Writing ideas (1)"))
+                    assertNull(find(activity.window.decorView,"Open page"))
+                    find(activity.window.decorView,"+ New page")!!.performClick()
+                }
+                i.waitForIdleSync()
+                val fields=editorNodes(rootNode())
+                assertEquals(2,fields.size)
+                val argument=android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE
+                assertTrue(fields[0].performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{putCharSequence(argument,"Example page")}))
+                assertTrue(fields[1].performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{putCharSequence(argument,"First line\nSecond line")}))
+                i.waitForIdleSync()
+                val save=rootNode().findAccessibilityNodeInfosByText("Save page").first { it.isClickable }
+                assertTrue(save.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+                i.waitForIdleSync()
+                val pages=JournalEntries.read(store.read())
+                assertTrue(pages.contains(original))
+                val written=pages.single { it.notebookId==custom.id }
+                assertEquals("Example page",written.title)
+                assertEquals("First line\nSecond line",written.body)
+                i.runOnMainSync {
+                    assertNotNull(find(activity.window.decorView,"Open page"))
+                    find(activity.window.decorView,"All notebooks")!!.performClick()
+                    assertNotNull(find(activity.window.decorView,custom.name))
+                }
+            } finally { i.runOnMainSync { activity.finish() } }
+        } finally { store.write(prior) }
+    }
+
 }
