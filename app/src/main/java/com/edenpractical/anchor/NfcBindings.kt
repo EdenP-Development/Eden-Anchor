@@ -26,6 +26,6 @@ object NfcBindings {
         scanned!=null && read(data,taskId)==scanned
     fun canAssist(data:JSONObject,task:DailyTask,day:LocalDate,today:LocalDate,scanned:String?):Boolean =
         day==today && task.kind!=TaskKind.CHECK_IN &&
-            PrivateStore.tasks(data).any { it.id==task.id && it.kind==task.kind } &&
+            PrivateStore.tasks(data).any { it.id==task.id && it.kind==task.kind && it.occursOn(day) } &&
             matches(data,task.id,scanned)
 }
