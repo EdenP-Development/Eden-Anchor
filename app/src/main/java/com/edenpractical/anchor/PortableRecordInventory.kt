@@ -41,6 +41,7 @@ internal object PortableRecordInventory {
             when(key) {
                 "preferredName" -> require(PreferredName.valid(value as String))
                 "reminderTone" -> require(ReminderTone.entries.any { it.name==value })
+                else -> Unit
             }
         }
         return Inventory(records,present.intersect(setupAgain))
