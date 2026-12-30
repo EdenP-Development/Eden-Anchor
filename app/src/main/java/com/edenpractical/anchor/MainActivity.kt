@@ -651,10 +651,10 @@ class MainActivity : Activity() {
         val layout = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(8)) }
         val kind=existing?.kind ?: suggestedKind
         val name = edit(when(kind) { TaskKind.MEDICATION -> "Medication name or reminder label"; TaskKind.CHECK_IN -> "e.g. Evening check-in"; else -> "e.g. Brush teeth" },existing?.title ?: suggested)
-        var hour=existing?.hour?:suggestedHour
-        var minute=existing?.minute?:0
+        var hour=existing?.hour?:starter?.hour?:suggestedHour
+        var minute=existing?.minute?:starter?.minute?:0
         var timeChosen=starter==null && (kind!=TaskKind.MEDICATION || existing!=null)
-        val clock=button(if(timeChosen) localTime(hour,minute) else if(kind==TaskKind.MEDICATION) "Choose the prescribed time" else "Choose a time",false) {}
+        val clock=button(if(timeChosen) localTime(hour,minute) else if(kind==TaskKind.MEDICATION) "Choose the prescribed time" else if(starter?.hour!=null) "Confirm "+localTime(hour,minute) else "Choose a time",false) {}
         val details=existing?.let { MedicationDetails.read(data,it.id) } ?: starter?.let { MedicationInformation(it.dose,it.directions) } ?: MedicationInformation()
         val dose=edit("e.g. exactly as on the prescription label",details.dose)
         val directions=edit("Optional: instructions from your care team",details.directions,multiline=true)
@@ -717,7 +717,7 @@ class MainActivity : Activity() {
     }
     private fun chooseStarterProfile() {
         AlertDialog.Builder(this).setTitle("Make this notebook yours")
-            .setMessage("A starter file can suggest a name, safety notes, support people, personal anchors and routine or medication drafts. Review everything before adding it. It won't overwrite your existing notes, start reminders or contact anyone.")
+            .setMessage("A starter file can suggest a name, safety notes, support people, personal anchors, resources, journal prompts and routine or medication drafts. Review everything before adding it. It won't overwrite your existing notes, start reminders or contact anyone.")
             .setNegativeButton("Not now",null).setPositiveButton("Choose file") { _,_ ->
                 try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     type="*/*";addCategory(Intent.CATEGORY_OPENABLE)
@@ -751,11 +751,13 @@ class MainActivity : Activity() {
         }
         group(StarterSection.NAME,"Name",profile.name)
         group(StarterSection.PLAN,"Safety plan",profile.plan.entries.joinToString("\n\n") { it.key.label+": "+it.value })
-        group(StarterSection.PEOPLE,"Support people (no phone numbers or sharing)",profile.people.joinToString("\n") { it.name+" — "+it.relationship })
+        group(StarterSection.PEOPLE,"Support people (no phone numbers or sharing)",profile.people.joinToString("\n\n") { listOf(it.name+" — "+it.relationship,it.situations.joinToString { s -> s.label },it.strengths,it.boundaries,it.availability).filter { v -> v.isNotBlank() }.joinToString("\n") })
         group(StarterSection.ANCHORS,"Personal anchors",profile.anchors.joinToString("\n\n") { it.title+": "+it.body })
         group(StarterSection.TASKS,"Unscheduled draft reminders",profile.tasks.joinToString("\n\n") { d ->
-            listOf(d.title,kindLabel(d.kind),d.dose,d.directions).filter { it.isNotBlank() }.joinToString(" • ")
+            listOf(d.title,kindLabel(d.kind),d.dose,d.directions,if(d.hour!=null && d.minute!=null) "Suggested: "+localTime(d.hour,d.minute) else "").filter { it.isNotBlank() }.joinToString(" • ")
         })
+        group(StarterSection.RESOURCES,"Resources",profile.resources.joinToString("\n\n") { listOf(it.title,it.url,it.note).filter { v -> v.isNotBlank() }.joinToString("\n") })
+        group(StarterSection.JOURNAL,"Notebook writing prompts",profile.prompts.joinToString("\n\n") { it.title+": "+it.prompt })
         wrap.addView(text("Nothing is scheduled until you choose a time. Confirm prescriptions with your care team. Keep this file private; it can contain sensitive information.",14f,muted))
         val dialog=AlertDialog.Builder(this).setTitle("Review starter profile")
             .setView(ScrollView(this).apply { addView(wrap) })
@@ -2068,6 +2070,21 @@ class MainActivity : Activity() {
     private fun myNotebooks() {
         section("My notebooks","Your paper journal still matters. Catch a thought here when you don't have it with you.")
         val entries=JournalEntries.read(data)
+        val prompts=StarterPrompts.read(data)
+        if(prompts.size<StarterPrompts.LIMIT) content.addView(button("+ Add a writing idea",false) { editStarterPrompt(StarterPrompt(UUID.randomUUID().toString(),NotebookKind.OTHER,"","")) })
+        if(prompts.isNotEmpty()) {
+            val panel=card(fill=soft)
+            panel.addView(text("Ideas to write about",19f,ink,true))
+            panel.addView(text("These are invitations, not things you've written or need to finish.",14f,muted))
+            prompts.forEach { p ->
+                panel.addView(button(p.title,false) {
+                    AlertDialog.Builder(this).setTitle(p.title).setMessage(p.prompt)
+                        .setNegativeButton("Close",null)
+                        .setNeutralButton("Edit idea") { _,_ -> editStarterPrompt(p) }
+                        .setPositiveButton("Write about it") { _,_ -> if(entries.size<JournalEntries.MAX_ENTRIES) journalEditor(null,p) }.show()
+                })
+            }
+        }
         if(entries.size<JournalEntries.MAX_ENTRIES) content.addView(button("+ Write something") { journalEditor(null) })
         else content.addView(text("This notebook is full. You can edit or remove an entry before adding more.",15f,muted))
         val controls=flexibleRow()
@@ -2100,21 +2117,49 @@ class MainActivity : Activity() {
         }
         content.addView(button("Back to my journal",false) { openTab("History") })
     }
-    private fun journalEditor(existing:JournalEntry?) {
+    private fun editStarterPrompt(p:StarterPrompt) {
+        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10)) }
+        val title=edit("Title",p.title)
+        val prompt=edit("Question or idea",p.prompt,true)
+        wrap.addView(title);wrap.addView(prompt)
+        val dialog=AlertDialog.Builder(this).setTitle("Make this idea yours")
+            .setView(ScrollView(this).apply { addView(wrap) }).setNegativeButton("Cancel",null)
+            .setNeutralButton("Remove",null).setPositiveButton("Save",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val t=title.text.toString().trim(); val v=prompt.text.toString().trim()
+                if(t.isBlank()||t.length>JournalEntries.MAX_TITLE||v.isBlank()||v.length>2000) {
+                    prompt.error="Add a title and a short prompt";return@setOnClickListener
+                }
+                if(persist { copy ->
+                    val next=p.copy(title=t,prompt=v)
+                    if(StarterPrompts.read(copy).any { it.id==p.id }) StarterPrompts.update(copy,next) else StarterPrompts.add(copy,next)
+                }) {dialog.dismiss();render()}
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                AlertDialog.Builder(this).setTitle("Remove this writing idea?")
+                    .setNegativeButton("Keep",null).setPositiveButton("Remove") { _,_ ->
+                        if(persist { StarterPrompts.remove(it,p.id) }) {dialog.dismiss();render()}
+                    }.show()
+            }
+        }
+        dialog.show()
+    }
+    private fun journalEditor(existing:JournalEntry?,starterPrompt:StarterPrompt?=null) {
         val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10)) }
         val kinds=NotebookKind.entries
-        val initialKind=existing?.kind ?: notebookFilter ?: NotebookKind.DAILY
+        val initialKind=existing?.kind ?: starterPrompt?.kind ?: notebookFilter ?: NotebookKind.DAILY
         val selector=Spinner(this).apply {
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,kinds.map { it.label })
             setSelection(initialKind.ordinal)
             minimumHeight=dp(48)
         }
         wrap.addView(text("In my notebook",15f,ink,true));wrap.addView(selector)
-        val title=edit("Title (optional)",existing?.title.orEmpty())
+        val title=edit("Title (optional)",existing?.title ?: starterPrompt?.title.orEmpty())
         val body=edit("Write what's on your mind…",existing?.body.orEmpty(),true)
-        val prompt=text(initialKind.prompt,14f,muted)
+        val prompt=text(starterPrompt?.prompt ?: initialKind.prompt,14f,muted)
         selector.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) { prompt.text=kinds[position].prompt }
+            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) { prompt.text=if(starterPrompt!=null && kinds[position]==starterPrompt.kind) starterPrompt.prompt else kinds[position].prompt }
             override fun onNothingSelected(parent:AdapterView<*>?) {}
         }
         wrap.addView(title);wrap.addView(prompt);wrap.addView(body)
