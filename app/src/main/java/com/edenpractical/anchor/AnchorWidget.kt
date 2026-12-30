@@ -26,7 +26,7 @@ class AnchorWidget : AppWidgetProvider() {
             val records=data ?: return PRIVATE_TEXT
             if(!records.optBoolean(PROGRESS_KEY,false))return PRIVATE_TEXT
             return runCatching {
-                val tasks=PrivateStore.tasks(records)
+                val tasks=PrivateStore.tasks(records).filter { it.occursOn(day) }
                 val responses=records.optJSONObject("responses")
                 val recorded=tasks.count { task -> Response.entries.any { response ->
                     response.name==responses?.optJSONObject(task.key(day))?.optString("status")

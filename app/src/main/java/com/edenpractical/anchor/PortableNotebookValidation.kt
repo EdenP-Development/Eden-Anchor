@@ -134,7 +134,7 @@ internal object PortableNotebookValidation {
         val medicationIds=mutableSetOf<String>()
         for(i in 0 until tasks.length()) {
             val o=row(tasks.opt(i))
-            keys(o,setOf("id","title","kind","hour","minute"),setOf("followUps"))
+            keys(o,setOf("id","title","kind","hour","minute"),setOf("followUps","days"))
             val id=string(o,"id",256,true)
             require(ids.add(id)) { "Duplicate scheduled task ID" }
             val kind=enumValue<TaskKind>(string(o,"kind",30,true))
@@ -142,7 +142,7 @@ internal object PortableNotebookValidation {
             val hour=o.opt("hour")
             val minute=o.opt("minute")
             require(hour is Int && hour in 0..23 && minute is Int && minute in 0..59) { "Invalid scheduled time" }
-            DailyTask(id,title,hour,minute,kind,bool(o,"followUps",true))
+            DailyTask(id,title,hour,minute,kind,bool(o,"followUps",true),PrivateStore.readDays(o))
             if(kind==TaskKind.MEDICATION) medicationIds.add(id)
         }
         val medications=obj(data,"medicationDetails",COLLECTION_LIMIT)

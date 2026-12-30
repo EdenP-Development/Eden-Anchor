@@ -27,6 +27,7 @@ object Accountability {
         keys.filter { read(data,it)?.personId==personId }.forEach { rules.remove(it) }
     }
     fun slot(data:JSONObject,task:DailyTask,day:LocalDate,zone:ZoneId):ZonedDateTime? {
+        if(!task.occursOn(day))return null
         val rule=read(data,task.id) ?: return null
         if(recipient(data,rule)==null) return null
         return task.occurrence(day,zone).plusMinutes(rule.minutes.toLong()).takeIf { it.toLocalDate()==day }
@@ -34,7 +35,7 @@ object Accountability {
     fun slots(data:JSONObject,task:DailyTask,day:LocalDate,zone:ZoneId):List<ZonedDateTime> =
         (task.reminderSlots(day,zone)+listOfNotNull(slot(data,task,day,zone))).distinct().sorted()
     fun next(data:JSONObject,task:DailyTask,now:ZonedDateTime):ZonedDateTime? =
-        (0L..2L).flatMap { offset ->
+        (0L..14L).flatMap { offset ->
             val day=now.toLocalDate().plusDays(offset)
             if(data.optJSONObject("responses")?.has(task.key(day))==true) emptyList() else slots(data,task,day,now.zone)
         }.firstOrNull { it.isAfter(now) }

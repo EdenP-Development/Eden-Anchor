@@ -27,7 +27,7 @@ object FocusMode {
         if(!active(data,now)) return emptyList()
         val day=now.toLocalDate()
         return PrivateStore.tasks(data).filter {
-            selected(data,it.id) && !it.occurrence(day,now.zone).isAfter(now) &&
+            it.occursOn(day) && selected(data,it.id) && !it.occurrence(day,now.zone).isAfter(now) &&
                 data.optJSONObject("responses")?.has(it.key(day))!=true
         }.sortedWith(compareBy({it.hour},{it.minute}))
     }
