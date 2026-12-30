@@ -16,6 +16,10 @@
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/anchor_photo_share_paths"/>
         </provider>
+        <provider android:name=".AnchorGuideProvider" android:authorities="${applicationId}.guide-share"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/anchor_guide_share_paths"/>
+        </provider>
         <receiver android:name=".AnchorWidget" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/anchor_widget_info"/>

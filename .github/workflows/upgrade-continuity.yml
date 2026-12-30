@@ -1,0 +1,68 @@
+name: Anchor synthetic install-over continuity
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/upgrade-continuity.yml'
+      - 'verification/UpgradeContinuityProbeTest.kt'
+permissions:
+  contents: read
+jobs:
+  replacement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 432820cfa807819f5f731459af94c93967573548
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: SDK and probe setup
+        run: |
+          set -euo pipefail
+          sdk=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)
+          test -n "$sdk"
+          "$sdk" 'platforms;android-36' 'build-tools;35.0.0'
+          for dir in baseline candidate; do
+            cp candidate/verification/UpgradeContinuityProbeTest.kt "$dir/app/src/androidTest/java/com/edenpractical/anchor/"
+          done
+          gradle -p baseline --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PanchorVersionCode=100090 -PanchorVersionName=0.1.90
+          gradle -p candidate --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -PanchorVersionCode=100091 -PanchorVersionName=0.1.91
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          "$bt/aapt" dump badging baseline/app/build/outputs/apk/debug/app-debug.apk | grep -F "package: name='com.edenpractical.anchor.qa' versionCode='100090'"
+          "$bt/aapt" dump badging candidate/app/build/outputs/apk/debug/app-debug.apk | grep -F "package: name='com.edenpractical.anchor.qa' versionCode='100091'"
+          "$bt/apksigner" verify --print-certs baseline/app/build/outputs/apk/debug/app-debug.apk > /tmp/anchor-old-cert.txt
+          "$bt/apksigner" verify --print-certs candidate/app/build/outputs/apk/debug/app-debug.apk > /tmp/anchor-new-cert.txt
+          grep 'Signer #1 certificate SHA-256 digest:' /tmp/anchor-old-cert.txt > /tmp/anchor-old-digest.txt
+          grep 'Signer #1 certificate SHA-256 digest:' /tmp/anchor-new-cert.txt > /tmp/anchor-new-digest.txt
+          cmp /tmp/anchor-old-digest.txt /tmp/anchor-new-digest.txt
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_5
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
+          script: |
+            bash candidate/verification/verify-upgrade.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-upgrade-receipt
+          path: upgrade-receipt/
+          retention-days: 7
+          if-no-files-found: error
