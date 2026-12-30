@@ -63,7 +63,7 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About","Settings","Personal preferences","My Balance","Balance settings","My notebooks","My resources","My safety plan") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About","Settings","Personal preferences","My Balance","Balance settings","My notebooks","My resources","My safety plan","Appointments") } ?: requestedTab(intent) ?: "Today"
             settingsReturn=savedInstanceState?.getString("settings_return")?.takeIf { it in notebookTabs } ?: "Today"
             remindersReturn=savedInstanceState?.getString("reminders_return")?.takeIf { it in listOf("Today","Settings","Help") } ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
@@ -225,7 +225,7 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(4),dp(8),dp(4)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
-            val selected=tab==label || (tab in listOf("Mood history","Consistency","My notebooks") && label=="History") || (tab in listOf("Support people","My Anchors","My resources","My safety plan") && label=="Plan") || (tab in listOf("Focus","Add task","My Balance") && label=="Today") || (tab in listOf("Settings","Help","About","Personal preferences","Balance settings") && label==settingsReturn) || (tab=="Reminders" && label==(if(remindersReturn=="Today") "Today" else settingsReturn))
+            val selected=tab==label || (tab in listOf("Mood history","Consistency","My notebooks") && label=="History") || (tab in listOf("Support people","My Anchors","My resources","My safety plan","Appointments") && label=="Plan") || (tab in listOf("Focus","Add task","My Balance") && label=="Today") || (tab in listOf("Settings","Help","About","Personal preferences","Balance settings") && label==settingsReturn) || (tab=="Reminders" && label==(if(remindersReturn=="Today") "Today" else settingsReturn))
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=12f; minHeight=dp(56); setPadding(dp(2),dp(4),dp(2),dp(4))
                 val icon=AnchorIcon(label,if(selected) accent else muted,dp(23)); icon.setBounds(0,0,dp(23),dp(23))
@@ -239,13 +239,20 @@ class MainActivity : Activity() {
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) })
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "My safety plan" -> safetyPlan(); "Settings" -> settingsMenu(); "Balance settings" -> balanceSettings(); "My Balance" -> myBalance(); "My notebooks" -> myNotebooks(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "My resources" -> myResources(); "About" -> aboutUpdates(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "My safety plan" -> safetyPlan(); "Appointments" -> appointments(); "Settings" -> settingsMenu(); "Balance settings" -> balanceSettings(); "My Balance" -> myBalance(); "My notebooks" -> myNotebooks(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "My resources" -> myResources(); "About" -> aboutUpdates(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
         val now=ZonedDateTime.now()
         section("Today",day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)))
         supportShortcuts()
+        AppointmentNotebook.next(data,now.toLocalDateTime())?.let { upcoming ->
+            val panel=card()
+            panel.addView(text("Coming up",14f,accent,true))
+            panel.addView(text(upcoming.title,18f,ink,true))
+            panel.addView(text(appointmentTime(upcoming),15f,muted))
+            panel.addView(button("Appointments & refills",false) { openTab("Appointments") })
+        }
         val tasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
         fun status(t:DailyTask)=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
         val recorded=tasks.count { status(it)!="UNCONFIRMED" }
@@ -1118,6 +1125,7 @@ class MainActivity : Activity() {
     private fun plan() {
         section("My support plan","Let's have a plan for the days that feel harder.")
         content.addView(button("My safety plan",false) { openTab("My safety plan") })
+        content.addView(button("Appointments & refills",false) { openTab("Appointments") })
         val previous=data.optJSONObject("plan")?:JSONObject()
         val fields=listOf("warning" to "My warning signs","actions" to "What helps me","contacts" to "Who I can reach out to","supportPhone" to "Trusted contact phone")
         val prompts=listOf("What changes tell me I may need support?","What steps have I agreed to take?","Names or ways to reach people","Optional phone number")
@@ -1176,6 +1184,116 @@ class MainActivity : Activity() {
         personal.addView(button("Open My Anchors") { openTab("My Anchors") })
         personal.addView(button("My resources",false) { resourceFavorites=false;openTab("My resources") })
         content.addView(text("Anchor does not monitor emergencies. Keep your care plan and urgent contacts accessible outside the app.",14f,muted))
+    }
+    private fun appointmentTime(item:NotebookAppointment):String =
+        item.whenLocal.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM,FormatStyle.SHORT))
+    private fun appointments() {
+        section("Appointments & refills","A little space for the things coming up.")
+        val items=AppointmentNotebook.read(data)
+        if(items.size<AppointmentNotebook.LIMIT) content.addView(button("+ Add appointment or refill") { appointmentEditor(null) })
+        else content.addView(text("Your notebook is full. Remove an old entry before adding more.",14f,muted))
+        if(items.isEmpty()) {
+            val panel=card()
+            panel.addView(text("Nothing scheduled yet",19f,ink,true))
+            panel.addView(text("Add an appointment or a refill date you've confirmed.",15f,muted))
+        }
+        val now=LocalDateTime.now()
+        items.forEach { item ->
+            val panel=card()
+            panel.addView(text(item.kind.label+" • "+when(item.status) {
+                AppointmentStatus.PLANNED -> if(item.whenLocal.isBefore(now)) "Past date — review" else "Coming up"
+                AppointmentStatus.DONE -> "Done"
+                AppointmentStatus.CANCELLED -> "Cancelled"
+            },14f,accent,true))
+            panel.addView(text(item.title,19f,ink,true))
+            panel.addView(text(appointmentTime(item),15f,muted))
+            if(item.place.isNotBlank()) panel.addView(text(item.place,15f,ink))
+            if(item.note.isNotBlank()) panel.addView(text(item.note,15f,ink))
+            if(item.status==AppointmentStatus.PLANNED) {
+                panel.addView(button("Open in my calendar",false) { calendarAppointment(item) })
+                val row=flexibleRow()
+                row.addView(button("Done",false) {
+                    if(persist { AppointmentNotebook.write(it,item.copy(status=AppointmentStatus.DONE)) }) render()
+                },flexibleSlot())
+                row.addView(button("Cancel appointment",false) {
+                    AlertDialog.Builder(this).setTitle("Mark as cancelled?")
+                        .setMessage("This changes your notebook only. Contact the provider separately if needed.")
+                        .setNegativeButton("Keep",null).setPositiveButton("Mark cancelled") { _,_ ->
+                            if(persist { AppointmentNotebook.write(it,item.copy(status=AppointmentStatus.CANCELLED)) }) render()
+                        }.show()
+                },flexibleSlot(true,true))
+                panel.addView(row)
+            }
+            panel.addView(button("Edit",false) { appointmentEditor(item) })
+            panel.addView(button("Remove from notebook",false) {
+                AlertDialog.Builder(this).setTitle("Remove this entry?")
+                    .setNegativeButton("Keep",null).setPositiveButton("Remove") { _,_ ->
+                        if(persist { AppointmentNotebook.remove(it,item.id) }) render()
+                    }.show()
+            })
+        }
+        content.addView(text("You can set a reminder in your phone calendar. Anchor doesn't send appointment or refill alerts yet.",14f,muted))
+        content.addView(button("Back to my plan",false) { openTab("Plan") })
+    }
+    private fun calendarAppointment(item:NotebookAppointment) {
+        val intent=AppointmentCalendar.intent(item,ZoneId.systemDefault())
+        if(intent==null) {
+            Toast.makeText(this,"This local time is ambiguous or unavailable. Set it in your calendar manually.",Toast.LENGTH_LONG).show();return
+        }
+        AlertDialog.Builder(this).setTitle("Open your calendar?")
+            .setMessage("I'll pass only the date and time and a generic appointment title. Choose a reminder and save it there if you want. Your calendar may sync with your account. Changes here won't change that calendar event.")
+            .setNegativeButton("Not now",null).setPositiveButton("Open calendar") { _,_ ->
+                try { startActivity(intent) } catch (_:android.content.ActivityNotFoundException) {
+                    Toast.makeText(this,"No calendar app found. You can set a reminder separately.",Toast.LENGTH_LONG).show()
+                }
+            }.show()
+    }
+    private fun appointmentEditor(old:NotebookAppointment?) {
+        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8)) }
+        val kind=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,AppointmentKind.entries.map { it.label })
+            setSelection((old?.kind?:AppointmentKind.CARE).ordinal)
+        }
+        val title=edit("Name",old?.title.orEmpty())
+        val place=edit("Place or contact (optional)",old?.place.orEmpty())
+        val note=edit("Questions or notes (optional)",old?.note.orEmpty(),multiline=true)
+        var day:LocalDate?=old?.whenLocal?.toLocalDate()
+        var time:LocalTime?=old?.whenLocal?.toLocalTime()
+        val dateButton=button(day?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))?:"Choose date",false) {}
+        val timeButton=button(time?.let { localTime(it.hour,it.minute) }?:"Choose time",false) {}
+        dateButton.setOnClickListener {
+            val initial=day?:LocalDate.now()
+            DatePickerDialog(this,{ _,y,m,d ->
+                day=LocalDate.of(y,m+1,d);dateButton.text=day!!.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+            },initial.year,initial.monthValue-1,initial.dayOfMonth).show()
+        }
+        timeButton.setOnClickListener {
+            val initial=time?:LocalTime.of(9,0)
+            TimePickerDialog(this,{ _,h,m -> time=LocalTime.of(h,m);timeButton.text=localTime(h,m) },
+                initial.hour,initial.minute,android.text.format.DateFormat.is24HourFormat(this)).show()
+        }
+        val state=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,AppointmentStatus.entries.map { it.label })
+            setSelection((old?.status?:AppointmentStatus.PLANNED).ordinal)
+        }
+        wrap.addView(text("Kind",15f,ink,true));wrap.addView(kind);wrap.addView(title)
+        wrap.addView(dateButton);wrap.addView(timeButton);wrap.addView(place);wrap.addView(note)
+        if(old!=null) {wrap.addView(text("Status",15f,ink,true));wrap.addView(state)}
+        wrap.addView(text("Confirm the date and time with the provider or pharmacy. This doesn't send a reminder by itself.",14f,muted))
+        val dialog=AlertDialog.Builder(this).setTitle(if(old==null) "Add to my calendar notebook" else "Edit entry")
+            .setView(ScrollView(this).apply { addView(wrap) }).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val d=day;val t=time
+                if(d==null||t==null) {Toast.makeText(this,"Choose the confirmed date and time.",Toast.LENGTH_LONG).show();return@setOnClickListener}
+                val item=NotebookAppointment(old?.id?:UUID.randomUUID().toString(),title.text.toString().trim(),
+                    AppointmentKind.entries[kind.selectedItemPosition],LocalDateTime.of(d,t),place.text.toString().trim(),
+                    note.text.toString().trim(),if(old==null) AppointmentStatus.PLANNED else AppointmentStatus.entries[state.selectedItemPosition])
+                if(!AppointmentNotebook.valid(item)) {title.error="Enter a name and keep notes and contact details short.";return@setOnClickListener}
+                if(persist { AppointmentNotebook.write(it,item) }) {dialog.dismiss();render()}
+            }
+        }
+        dialog.show()
     }
     private fun safetyPlan() {
         section("My safety plan","Keep this close for the hard moments. Make it yours with your care team.")

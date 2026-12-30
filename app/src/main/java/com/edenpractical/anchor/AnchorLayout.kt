@@ -12,7 +12,7 @@ object AnchorLayout {
     fun parent(tab:String,scheduled:Boolean=false):String? = when(tab) {
         "Settings","Reminders","Focus","Add task","My Balance" -> "Today"
         "Help","About","Personal preferences","Balance settings" -> "Settings"
-        "Support people","My Anchors","My resources","My safety plan" -> "Plan"
+        "Support people","My Anchors","My resources","My safety plan","Appointments" -> "Plan"
         "Mood history","Consistency","My notebooks" -> "History"
         "Check-in" -> if(scheduled) "Today" else null
         else -> null
