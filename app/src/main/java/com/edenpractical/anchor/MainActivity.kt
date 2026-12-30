@@ -60,6 +60,8 @@ class MainActivity : Activity() {
     private val starterProfileRequest=2204
     private val saveStarterGuideRequest=2205
     private val saveNotebookRequest=2206
+    private val restoreNotebookRequest=2207
+    private var restoringNotebook=false
     private var exportingNotebook=false
     private var importingMemory=false
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -252,6 +254,7 @@ class MainActivity : Activity() {
         val day=LocalDate.now()
         val now=ZonedDateTime.now()
         section("Today",day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)))
+        restoreReminderNotice()
         supportShortcuts()
         AppointmentNotebook.next(data,now.toLocalDateTime())?.let { upcoming ->
             val panel=card()
@@ -610,6 +613,7 @@ class MainActivity : Activity() {
     }
     private fun reminderSettings() {
         section("Reminder settings","Let's make sure your reminders can reach you.")
+        restoreReminderNotice()
         val allowed=Reminders.notificationsAvailable(this)
         val exact=Reminders.exactAvailable(this)
         val manager=getSystemService(NotificationManager::class.java)
@@ -673,7 +677,7 @@ class MainActivity : Activity() {
                 } else Toast.makeText(this,"Enable notifications first.",Toast.LENGTH_LONG).show()
             } catch (_: Exception) { render();Toast.makeText(this,"Couldn't schedule the test. Check your phone settings.",Toast.LENGTH_LONG).show() }
         })
-        test.addView(button("Refresh scheduled reminders",false) {
+        if(!NotebookBackupRestore.remindersPaused(data))test.addView(button("Refresh scheduled reminders",false) {
             try {
                 Reminders.rebuild(this)
                 Toast.makeText(this,"Reminder schedule refreshed. Test delivery separately.",Toast.LENGTH_LONG).show()
@@ -747,6 +751,7 @@ class MainActivity : Activity() {
         menu.addView(button("Import a starter profile",false) { chooseStarterProfile() })
         menu.addView(button("Reset starter profile",false) { resetStarterProfile() })
         menu.addView(button("Keep a copy of my notebook",false) { chooseNotebookBackup() })
+        menu.addView(button("Bring back my notebook",false) { chooseNotebookRestore() })
         menu.addView(button("Phone time & balance",false) { openTab("Balance settings") })
         menu.addView(button("Help & setup",false) { openTab("Help") })
         menu.addView(button("A little guide to Anchor",false) { showGuide() })
@@ -756,7 +761,7 @@ class MainActivity : Activity() {
     private fun chooseNotebookBackup() {
         if(!ready || exportingNotebook)return
         AlertDialog.Builder(this).setTitle("Keep a copy of your notebook")
-            .setMessage("Save a private, password-protected copy of your notes, routines, check-ins, plans and saved photos. Phone permissions and automatic support alerts are not included. Choose a place you trust. Keep the recovery phrase somewhere safe; there is no way to recover it if you forget it. Restoring a copy in Anchor is not available yet. Keep the original notebook for now.")
+            .setMessage("Save a private, password-protected copy of your notes, routines, check-ins, plans and saved photos. Phone permissions and automatic support alerts are not included. Choose a place you trust. Keep the recovery phrase somewhere safe; there is no way to recover it if you forget it. Keep the original notebook until you have checked that your copy restores correctly.")
             .setNegativeButton("Not now",null)
             .setPositiveButton("Choose where to save") { _,_ ->
                 try {
@@ -816,6 +821,107 @@ class MainActivity : Activity() {
                 }
             },"anchor-notebook-export").start()
         }
+    }
+    private fun chooseNotebookRestore() {
+        if(!ready || restoringNotebook || exportingNotebook)return
+        if(!NotebookBackupRestore.canRestore(data)) {
+            AlertDialog.Builder(this).setTitle("Your notebook already has something in it")
+                .setMessage("To keep your current notes safe, a backup can only be restored into an empty notebook. Nothing has been changed. Keep your current notebook.")
+                .setPositiveButton("OK",null).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Bring back your notebook")
+            .setMessage("Choose your encrypted Anchor copy and enter its recovery phrase. You'll see what's in it before you decide. Your reminders will stay paused until you've checked your schedule. Phone permissions, automatic support alerts and other device settings need to be set up again.")
+            .setNegativeButton("Not now",null)
+            .setPositiveButton("Choose copy") { _,_ ->
+                try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    type="*/*";addCategory(Intent.CATEGORY_OPENABLE)
+                },restoreNotebookRequest) }
+                catch (_:Exception) { Toast.makeText(this,"Couldn't open your files.",Toast.LENGTH_LONG).show() }
+            }.show()
+    }
+    private fun readNotebookPhrase(source:android.net.Uri) {
+        if(source.scheme!="content" || !ready || restoringNotebook || !NotebookBackupRestore.canRestore(data))return
+        val wrap=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
+        wrap.addView(text("Enter the recovery phrase you chose when saving this copy.",15f,ink))
+        val field=edit("Recovery phrase").apply {
+            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSaveEnabled=false
+            importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
+            imeOptions=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            filters=arrayOf(android.text.InputFilter.LengthFilter(256))
+        }
+        wrap.addView(field)
+        val dialog=AlertDialog.Builder(this).setTitle("Open your private copy")
+            .setView(wrap).setNegativeButton("Cancel",null).setPositiveButton("Open",null).create()
+        dialog.setOnDismissListener { field.text.clear() }
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val phrase=CharArray(field.text.length).also { field.text.getChars(0,it.size,it,0) }
+            if(!NotebookBackupExport.valid(phrase)) {
+                phrase.fill('\u0000');field.error="Enter your recovery phrase (16–256 characters).";return@setOnClickListener
+            }
+            restoringNotebook=true
+            dialog.dismiss()
+            Toast.makeText(this,"Opening your private copy…",Toast.LENGTH_SHORT).show()
+            Thread({
+                val opened=runCatching { NotebookBackupRestore.open(phrase) {
+                    contentResolver.openInputStream(source) ?: error("No source")
+                } }.getOrNull()
+                runOnUiThread {
+                    restoringNotebook=false
+                    if(!isFinishing && !isDestroyed && ready) {
+                        if(opened==null) AlertDialog.Builder(this).setTitle("Couldn't open that copy")
+                            .setMessage("Check the recovery phrase and make sure you chose a complete Anchor backup. Nothing in your notebook changed.")
+                            .setPositiveButton("OK",null).show()
+                        else reviewNotebookRestore(opened)
+                    }
+                }
+            },"anchor-notebook-restore-read").start()
+        }
+    }
+    private fun reviewNotebookRestore(opened:NotebookBackupRestore.Opened) {
+        if(!opened.hasRecords || !NotebookBackupRestore.canRestore(data)) {
+            Toast.makeText(this,"Nothing was restored. Your notebook is unchanged.",Toast.LENGTH_LONG).show();return
+        }
+        val summary="Scheduled tasks: ${opened.tasks} (${opened.medicationTasks} medication)\nJournal entries: ${opened.journalEntries}\nCheck-ins: ${opened.checkIns}\nRecorded responses: ${opened.responses}\nSaved photos: ${opened.photos+opened.memories}\n\nYour other saved notebook records will also be brought back. Reminders will stay paused until you review them. No automatic support messages or phone permissions will be restored."
+        AlertDialog.Builder(this).setTitle("Does this look like your notebook?")
+            .setMessage(summary).setNegativeButton("Cancel",null)
+            .setPositiveButton("Bring it back") { _,_ ->
+                // Re-read immediately before committing, including changes made while the preview was open.
+                val restored=runCatching {
+                    val current=store.read()
+                    val copy=opened.replacement(current)
+                    store.write(copy)
+                    data=copy
+                }.isSuccess
+                if(restored) {
+                    runCatching { AnchorWidget.refresh(this) }
+                    openTab("Today")
+                    AlertDialog.Builder(this).setTitle("Your notebook is back")
+                        .setMessage(if(opened.tasks>0) "Take a moment to check your routine and medication instructions against your current care plan. When you're ready, review and turn reminders back on. Keep using your usual reminder backup until then." else "Your saved records are back. Check that everything looks right before removing your original copy.")
+                        .setPositiveButton("OK",null).show()
+                } else Toast.makeText(this,"Couldn't restore. Existing records were not replaced.",Toast.LENGTH_LONG).show()
+            }.show()
+    }
+    private fun restoreReminderNotice() {
+        if(!NotebookBackupRestore.remindersPaused(data))return
+        val panel=card(fill=warningFill)
+        panel.addView(text("Your restored reminders are paused",18f,warningInk,true))
+        panel.addView(text("Check your schedule and current medication instructions first. Keep your usual reminder backup until you've tested this phone.",14f,muted))
+        if(tab!="Today")panel.addView(button("Look at my schedule",false){openTab("Today")})
+        panel.addView(button("I've checked my schedule",false) {
+            AlertDialog.Builder(this).setTitle("Ready to turn your reminders on?")
+                .setMessage("Only continue once the times in your schedule match what you need today. This starts local routine alerts, not automatic support messages.")
+                .setNegativeButton("Not yet",null)
+                .setPositiveButton("Turn reminders on") { _,_ ->
+                    if(persist { it.remove(NotebookBackupRestore.REVIEW_KEY) }) {
+                        val scheduled=runCatching { Reminders.rebuild(this) }.isSuccess
+                        Toast.makeText(this,if(scheduled) "Your reminders are ready to test." else "Couldn't schedule every reminder. Check settings and try again.",Toast.LENGTH_LONG).show()
+                        render()
+                    }
+                }.show()
+        })
     }
     private fun resetStarterProfile() {
         if(!StarterReset.canReset(data)) {
@@ -1197,6 +1303,10 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode:Int,resultCode:Int,result:Intent?) {
         super.onActivityResult(requestCode,resultCode,result)
+        if(requestCode==restoreNotebookRequest) {
+            if(resultCode==RESULT_OK && ready) result?.data?.let { readNotebookPhrase(it) }
+            return
+        }
         if(requestCode==saveNotebookRequest) {
             if(resultCode==RESULT_OK && ready) result?.data?.let { notebookBackupPhrase(it) }
             return
