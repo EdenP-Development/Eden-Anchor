@@ -16,7 +16,7 @@ object PhotoRecords {
     fun available(data:JSONObject):Boolean = (data.optJSONObject("photos")?.length() ?: 0)<MAX_PHOTOS
     fun canAttach(data:JSONObject,task:DailyTask,day:LocalDate,today:LocalDate):Boolean =
         day==today && task.kind!=TaskKind.CHECK_IN &&
-            PrivateStore.tasks(data).any { it.id==task.id && it.kind==task.kind } && available(data)
+            PrivateStore.tasks(data).any { it.id==task.id && it.kind==task.kind && it.occursOn(day) } && available(data)
     fun prepare(source:Bitmap):ByteArray? {
         if(source.width<1 || source.height<1)return null
         val longest=maxOf(source.width,source.height)
