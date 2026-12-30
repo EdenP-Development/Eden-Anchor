@@ -743,11 +743,34 @@ class MainActivity : Activity() {
         menu.addView(button("Reminder settings",false) { openTab("Reminders") })
         menu.addView(button("Personal preferences",false) { openTab("Personal preferences") })
         menu.addView(button("Import a starter profile",false) { chooseStarterProfile() })
+        menu.addView(button("Reset starter profile",false) { resetStarterProfile() })
         menu.addView(button("Phone time & balance",false) { openTab("Balance settings") })
         menu.addView(button("Help & setup",false) { openTab("Help") })
         menu.addView(button("A little guide to Anchor",false) { showGuide() })
         menu.addView(button("Updates",false) { showUpdateDetails=false;openTab("About") })
         content.addView(button("Back to my notebook",false) { openTab(settingsReturn) })
+    }
+    private fun resetStarterProfile() {
+        if(!StarterReset.canReset(data)) {
+            AlertDialog.Builder(this).setTitle("Keep your notebook safe")
+                .setMessage("You've started using this notebook. Resetting a starter profile is only available before you add active reminders, appointments, photos or recorded entries. Your records are safe. You can edit or remove individual suggestions instead.")
+                .setPositiveButton("Okay",null).show()
+            return
+        }
+        if(!StarterReset.hasSetup(data)) {
+            Toast.makeText(this,"There's no starter profile to reset.",Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Start over with your profile?")
+            .setMessage("This will remove your name, support and safety plan, personal anchors, resources, custom notebooks, writing ideas and unscheduled task suggestions from this phone. It includes anything you've edited or added in those sections. There is no undo. Your phone settings stay the same. Keep your original starter file if you want to import it again.")
+            .setNegativeButton("Keep my setup",null)
+            .setPositiveButton("Reset starter profile") { _,_ ->
+                if(persist { StarterReset.reset(it) }) {
+                    customNotebookFilter=null;notebookFilter=null;supportSituation=null
+                    Toast.makeText(this,"Starter profile reset. You can import another file.",Toast.LENGTH_LONG).show()
+                    render()
+                }
+            }.show()
     }
     private fun chooseStarterProfile() {
         AlertDialog.Builder(this).setTitle("Make this notebook yours")
