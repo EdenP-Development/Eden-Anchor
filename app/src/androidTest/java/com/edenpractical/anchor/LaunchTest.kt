@@ -72,6 +72,55 @@ class LaunchTest {
             }
         } finally {instrumentation.runOnMainSync{activity.finish()}}
     }
+    @Test fun populatedTodayShowsNextTaskBeforeSecondaryToolsAndRetainsSupport() {
+        val i=InstrumentationRegistry.getInstrumentation()
+        val ctx=i.targetContext
+        val store=PrivateStore(ctx)
+        val previous=store.read()
+        val sample=org.json.JSONObject()
+        val first=DailyTask("first-task","Example first task",0,0,TaskKind.ROUTINE)
+        val later=DailyTask("later-task","Example later task",23,59,TaskKind.ROUTINE)
+        PrivateStore.putTasks(sample,listOf(later,first))
+        AppointmentNotebook.write(sample,NotebookAppointment("appt","Example appointment",AppointmentKind.OTHER,
+            java.time.LocalDate.now().plusDays(1).atTime(9,0)))
+        try {
+            store.write(sample)
+            val activity=i.startActivitySync(Intent(ctx,MainActivity::class.java).putExtra("anchor_tab","Today").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            fun labels(v:View):List<String> {
+                val result=mutableListOf<String>()
+                if(v is TextView)result.add(v.text.toString())
+                if(v is ViewGroup)for(n in 0 until v.childCount)result.addAll(labels(v.getChildAt(n)))
+                return result
+            }
+            fun find(v:View,label:String):Button? {
+                if(v is Button&&v.text.toString()==label)return v
+                if(v is ViewGroup)for(n in 0 until v.childCount)find(v.getChildAt(n),label)?.let{return it}
+                return null
+            }
+            try {
+                i.waitForIdleSync()
+                i.runOnMainSync {
+                    val today=labels(activity.window.decorView)
+                    fun before(a:String,b:String) {
+                        assertTrue("Missing "+a,today.contains(a));assertTrue("Missing "+b,today.contains(b))
+                        assertTrue(a+" should precede "+b,today.indexOf(a)<today.indexOf(b))
+                    }
+                    before("Reach out","Example first task")
+                    before("My safety plan","Example first task")
+                    before("Example first task","Quick check-in")
+                    before("Quick check-in","Example later task")
+                    before("Example later task","Example appointment")
+                    before("Example later task","Focus mode")
+                    find(activity.window.decorView,"Plan")!!.performClick()
+                    val plan=labels(activity.window.decorView)
+                    assertTrue(plan.indexOf("My safety plan") in 0 until plan.indexOf("My warning signs"))
+                    assertTrue(plan.indexOf("Who I can reach out to") in 0 until plan.indexOf("My warning signs"))
+                    assertTrue(plan.indexOf("Appointments & refills")>plan.indexOf("My warning signs"))
+                    assertEquals(sample.toString(),store.read().toString())
+                }
+            }finally{i.runOnMainSync{activity.finish()}}
+        }finally{store.write(previous)}
+    }
     @Test fun todayScreenOpens() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val activity=instrumentation.startActivitySync(Intent(instrumentation.targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
