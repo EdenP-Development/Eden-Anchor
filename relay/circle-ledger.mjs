@@ -71,6 +71,7 @@ export class CircleLedger {
     const column=actor===p.inviter?"inviter_paused":"invitee_paused";
     if(Boolean(p[column])===paused)return "unchanged";
     this.db.run(`UPDATE circle_pairs SET ${column}=?,revision=revision+1 WHERE id=?`,Number(paused),pairId);
+    this.db.run("DELETE FROM circle_signals WHERE pair_id=?",pairId);
     return paused?"paused":"resumed";
   }
   revoke({pairId,actor}) {
@@ -82,6 +83,7 @@ export class CircleLedger {
     if(!p||![p.inviter,p.invitee].includes(actor))return "denied";
     if(p.state==="revoked")return "unchanged";
     this.db.run("UPDATE circle_pairs SET state='revoked',revision=revision+1 WHERE id=?",pairId);
+    this.db.run("DELETE FROM circle_signals WHERE pair_id=?",pairId);
     return "revoked";
   }
   async pauseWithCredential({registry,token,pairId,paused,now}) {
