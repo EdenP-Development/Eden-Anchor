@@ -33,6 +33,8 @@ class MainActivity : Activity() {
     private var customNotebookFilter:String?=null
     private var showWritingIdeas=false
     private var paperFilter=false
+    private val journalDraftStore by lazy { JournalDraftStore(this) }
+    private var flushJournalDraft:(()->Unit)?=null
     private var allNotebookPages=false
     private var notebookQuery=""
     private var resourceFavorites=false
@@ -131,6 +133,7 @@ class MainActivity : Activity() {
         }
     }
     override fun onPause() {
+        flushJournalDraft?.invoke()
         nfcScanner.cancel()
         super.onPause()
     }
@@ -792,7 +795,7 @@ class MainActivity : Activity() {
     private fun chooseNotebookBackup() {
         if(!ready || exportingNotebook)return
         AlertDialog.Builder(this).setTitle("Keep a copy of your notebook")
-            .setMessage("Save a private, password-protected copy of your notes, routines, check-ins, plans and saved photos. Phone permissions and automatic support alerts are not included. Choose a place you trust. Keep the recovery phrase somewhere safe; there is no way to recover it if you forget it. Keep the original notebook until you have checked that your copy restores correctly.")
+            .setMessage("Save a private, password-protected copy of your notes, routines, check-ins, plans and saved photos. Unfinished journal drafts, phone permissions and automatic support alerts are not included. Choose a place you trust. Keep the recovery phrase somewhere safe; there is no way to recover it if you forget it. Keep the original notebook until you have checked that your copy restores correctly.")
             .setNegativeButton("Not now",null)
             .setPositiveButton("Choose where to save") { _,_ ->
                 try {
@@ -855,6 +858,12 @@ class MainActivity : Activity() {
     }
     private fun chooseNotebookRestore() {
         if(!ready || restoringNotebook || exportingNotebook)return
+        val unfinished=runCatching { journalDraftStore.read() }
+        if(unfinished.isFailure||unfinished.getOrNull()!=null) {
+            AlertDialog.Builder(this).setTitle("Keep your unfinished page safe")
+                .setMessage("Finish or discard your unfinished page in My notebooks before bringing back a backup.")
+                .setPositiveButton("Okay",null).show();return
+        }
         if(!NotebookBackupRestore.canRestore(data)) {
             AlertDialog.Builder(this).setTitle("Your notebook already has something in it")
                 .setMessage("To keep your current notes safe, a backup can only be restored into an empty notebook. Nothing has been changed. Keep your current notebook.")
@@ -955,6 +964,12 @@ class MainActivity : Activity() {
         })
     }
     private fun resetStarterProfile() {
+        val pending=runCatching { journalDraftStore.read() }
+        if(pending.isFailure||pending.getOrNull()!=null) {
+            AlertDialog.Builder(this).setTitle("Keep your unfinished page safe")
+                .setMessage("Finish or discard your unfinished page in My notebooks before resetting the profile.")
+                .setPositiveButton("Okay",null).show();return
+        }
         if(!StarterReset.canReset(data)) {
             AlertDialog.Builder(this).setTitle("Keep your notebook safe")
                 .setMessage("You've started using this notebook. Resetting a starter profile is only available before you add active reminders, appointments, photos or recorded entries. Your records are safe. You can edit or remove individual suggestions instead.")
@@ -2376,6 +2391,13 @@ class MainActivity : Activity() {
         if(selectedNotebook==null)customNotebookFilter=null
         if(notebookShelfSelected()) {
             section("My notebooks","Choose a notebook to read or write in.")
+            val unfinished=runCatching { journalDraftStore.read() }
+            unfinished.getOrNull()?.let { draft ->
+                val panel=card(fill=soft)
+                panel.addView(text("An unfinished page",18f,ink,true))
+                panel.addView(button("Continue writing"){journalEditor(null,resumed=draft)})
+            }
+            if(unfinished.isFailure)content.addView(text("Your unfinished page couldn't be opened. Your saved pages are separate.",14f,warningInk))
             content.addView(button("Find a page",false){notebookSearch(true)})
             if(custom.isNotEmpty()) {
                 val shelf=card()
@@ -2523,12 +2545,40 @@ class MainActivity : Activity() {
         }
         dialog.show()
     }
-    private fun journalEditor(existing:JournalEntry?,starterPrompt:StarterPrompt?=null) {
+    private fun journalEditor(existing:JournalEntry?,starterPrompt:StarterPrompt?=null,resumed:JournalDraft?=null) {
+        if(resumed==null) {
+            val pending=runCatching { journalDraftStore.read() }
+            if(pending.isFailure) {
+                AlertDialog.Builder(this).setTitle("Unfinished page unavailable")
+                    .setMessage("Your saved pages are separate. To open a new editor, you can remove the unavailable unfinished copy.")
+                    .setNegativeButton("Keep it",null).setPositiveButton("Remove unfinished copy"){_,_->
+                        if(clearJournalDraft())journalEditor(existing,starterPrompt)
+                    }.show()
+                return
+            }
+            pending.getOrNull()?.let { draft ->
+                AlertDialog.Builder(this).setTitle("Pick up where you left off?")
+                    .setMessage("You have an unfinished page. Continue writing, or discard it before opening another page.")
+                    .setNegativeButton("Not now",null)
+                    .setNeutralButton("Discard"){_,_->
+                        AlertDialog.Builder(this).setTitle("Discard unfinished writing?")
+                            .setMessage("Your saved pages won't change.")
+                            .setNegativeButton("Keep it",null).setPositiveButton("Discard"){_,_->
+                                if(clearJournalDraft())journalEditor(existing,starterPrompt)
+                            }.show()
+                    }
+                    .setPositiveButton("Continue writing"){_,_->journalEditor(null,resumed=draft)}.show()
+                return
+            }
+        }
+        val base=resumed?.original ?: existing
+        val pageId=resumed?.page?.id ?: existing?.id ?: UUID.randomUUID().toString()
+        val created=resumed?.page?.created ?: existing?.created ?: Instant.now()
         val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10)) }
         val kinds=NotebookKind.entries
         val custom=CustomNotebooks.read(data)
-        val initialKind=existing?.kind ?: starterPrompt?.kind ?: notebookFilter ?: NotebookKind.DAILY
-        val initialNotebook=existing?.notebookId?.takeIf { it.isNotBlank() } ?: starterPrompt?.notebookId?.takeIf { it.isNotBlank() } ?: if(existing==null && starterPrompt==null) customNotebookFilter else null
+        val initialKind=resumed?.page?.kind ?: existing?.kind ?: starterPrompt?.kind ?: notebookFilter ?: NotebookKind.DAILY
+        val initialNotebook=if(resumed!=null)resumed.page.notebookId.takeIf { it.isNotBlank() } else existing?.notebookId?.takeIf { it.isNotBlank() } ?: starterPrompt?.notebookId?.takeIf { it.isNotBlank() } ?: if(existing==null && starterPrompt==null) customNotebookFilter else null
         val initialPosition=custom.indexOfFirst { it.id==initialNotebook }.let { if(it>=0) kinds.size+it else initialKind.ordinal }
         val selector=Spinner(this).apply {
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,kinds.map { it.label }+custom.map { it.name })
@@ -2536,9 +2586,9 @@ class MainActivity : Activity() {
             minimumHeight=dp(48)
         }
         wrap.addView(text("In my notebook",15f,ink,true));wrap.addView(selector)
-        val title=edit("Title (optional)",existing?.title ?: starterPrompt?.title.orEmpty()).apply { isSaveEnabled=false }
-        val body=edit("Write what's on your mind…",existing?.body.orEmpty(),true).apply {
-            minLines=10;isSaveEnabled=false;setHorizontallyScrolling(false)
+        val title=edit("Title (optional)",resumed?.page?.title ?: existing?.title ?: starterPrompt?.title.orEmpty()).apply { isSaveEnabled=false;filters=arrayOf(android.text.InputFilter.LengthFilter(JournalEntries.MAX_TITLE)) }
+        val body=edit("Write what's on your mind…",resumed?.page?.body ?: existing?.body.orEmpty(),true).apply {
+            minLines=10;isSaveEnabled=false;setHorizontallyScrolling(false);filters=arrayOf(android.text.InputFilter.LengthFilter(JournalEntries.MAX_BODY))
         }
         val prompt=text(starterPrompt?.prompt ?: initialKind.prompt,14f,muted)
         selector.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
@@ -2547,48 +2597,109 @@ class MainActivity : Activity() {
         }
         wrap.addView(title);if(starterPrompt!=null)wrap.addView(prompt);wrap.addView(body)
         val paperLater=CheckBox(this).apply {
-            text="Write this in my paper journal later";isChecked=existing?.writeOnPaper?:false;minHeight=dp(48);setTextColor(ink)
+            text="Write this in my paper journal later";isChecked=resumed?.page?.writeOnPaper?:existing?.writeOnPaper?:false;minHeight=dp(48);setTextColor(ink)
         }
         wrap.addView(paperLater)
-        wrap.addView(text("Save your page before leaving. Your writing stays private unless you choose to share it.",14f,muted))
+        if(initialNotebook!=null && custom.none { it.id==initialNotebook })wrap.addView(text("That notebook is no longer available. Choose where to keep your page.",14f,warningInk))
+        wrap.addView(text("Unfinished writing stays on this phone. Save the page when you want it in your notebook and backups.",14f,muted))
         val scroll=ScrollView(this).apply { addView(wrap) }
-        val builder=AlertDialog.Builder(this).setTitle(if(existing==null) "New page" else "Edit page")
+        val builder=AlertDialog.Builder(this).setTitle(if(base==null) "New page" else "Edit page")
             .setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Save page",null)
-        if(existing!=null) builder.setNeutralButton("Delete",null)
+        if(base!=null) builder.setNeutralButton("Delete",null)
         val dialog=builder.create()
         dialog.setCanceledOnTouchOutside(false)
         val originalTitle=title.text.toString();val originalBody=body.text.toString();val originalPaper=paperLater.isChecked
+        var hadDraft=resumed!=null
+        var lastDraft=resumed
+        var warned=false
+        val handler=Handler(Looper.getMainLooper())
+        fun snapshot():JournalDraft {
+            val destination=custom.getOrNull(selector.selectedItemPosition-kinds.size)
+            return JournalDraft(JournalEntry(pageId,kinds.getOrElse(selector.selectedItemPosition){NotebookKind.OTHER},
+                title.text.toString(),body.text.toString(),created,paperLater.isChecked,destination?.id.orEmpty()),base)
+        }
+        fun changed()=title.text.toString()!=originalTitle||body.text.toString()!=originalBody||paperLater.isChecked!=originalPaper||selector.selectedItemPosition!=initialPosition
+        fun keepDraft():Boolean {
+            if(!changed()&&!hadDraft)return true
+            val current=snapshot()
+            if(lastDraft==current)return true
+            return try {
+                journalDraftStore.write(current);lastDraft=current;hadDraft=true;warned=false;true
+            }catch(_:Exception) {
+                if(!warned)Toast.makeText(this,"Couldn't keep this unfinished page. Save it before leaving.",Toast.LENGTH_LONG).show()
+                warned=true;false
+            }
+        }
+        val pendingWrite=Runnable { keepDraft() }
+        fun scheduleDraft() {handler.removeCallbacks(pendingWrite);handler.postDelayed(pendingWrite,400)}
+        val watcher=object:android.text.TextWatcher {
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){scheduleDraft()}
+            override fun afterTextChanged(s:android.text.Editable?) {}
+        }
+        title.addTextChangedListener(watcher);body.addTextChangedListener(watcher)
+        paperLater.setOnCheckedChangeListener { _,_->scheduleDraft() }
+        val priorSelector=selector.onItemSelectedListener
+        selector.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) {
+                priorSelector?.onItemSelected(parent,view,position,id);scheduleDraft()
+            }
+            override fun onNothingSelected(parent:AdapterView<*>?) {}
+        }
         fun leavePage() {
-            val changed=title.text.toString()!=originalTitle||body.text.toString()!=originalBody||paperLater.isChecked!=originalPaper||selector.selectedItemPosition!=initialPosition
-            if(!changed)dialog.dismiss()
-            else AlertDialog.Builder(this).setTitle("Leave without saving?")
-                .setMessage("Your newest changes have not been saved.")
-                .setNegativeButton("Keep writing",null).setPositiveButton("Discard changes"){_,_->dialog.dismiss()}.show()
+            if(!changed()&&!hadDraft)dialog.dismiss()
+            else AlertDialog.Builder(this).setTitle("Keep this unfinished page?")
+                .setMessage("You can come back to it from My notebooks. Your saved pages won't change.")
+                .setNegativeButton("Keep writing",null)
+                .setNeutralButton("Discard"){_,_->if(!hadDraft||clearJournalDraft()){dialog.dismiss();render()}}
+                .setPositiveButton("Keep draft"){_,_->if(keepDraft()){dialog.dismiss();render()}}.show()
         }
         dialog.setOnKeyListener { _,keyCode,event ->
             if(keyCode==KeyEvent.KEYCODE_BACK && event.action==KeyEvent.ACTION_UP) {leavePage();true} else false
         }
+        dialog.setOnDismissListener { handler.removeCallbacks(pendingWrite);flushJournalDraft=null }
         dialog.setOnShowListener {
+            flushJournalDraft={handler.removeCallbacks(pendingWrite);keepDraft();Unit}
             dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT)
             dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { leavePage() }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val destination=custom.getOrNull(selector.selectedItemPosition-kinds.size)
-                val entry=JournalEntry(existing?.id?:UUID.randomUUID().toString(),kinds.getOrElse(selector.selectedItemPosition) { NotebookKind.OTHER },
-                    title.text.toString().trim(),body.text.toString().trim(),existing?.created?:Instant.now(),paperLater.isChecked,destination?.id.orEmpty())
-                if(!JournalEntries.valid(entry)) { body.error="Write 1–6000 characters and keep the title under 101 characters.";return@setOnClickListener }
-                if(persist { JournalEntries.write(it,entry) }) { dialog.dismiss();resetNotebookView();customNotebookFilter=destination?.id;notebookFilter=if(destination==null)entry.kind else null;render() }
+            fun finishSaved(draft:JournalDraft) {
+                if(hadDraft)clearJournalDraft()
+                dialog.dismiss();resetNotebookView()
+                customNotebookFilter=draft.page.notebookId.takeIf { it.isNotBlank() }
+                notebookFilter=if(customNotebookFilter==null)draft.page.kind else null;render()
             }
-            if(existing!=null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val draft=snapshot().let { it.copy(page=it.page.copy(title=it.page.title.trim(),body=it.page.body.trim())) }
+                if(!JournalEntries.valid(draft.page)) { body.error="Write something before saving your page.";return@setOnClickListener }
+                if(!JournalDrafts.canCommit(data,draft)) {
+                    AlertDialog.Builder(this).setTitle("Your saved page has changed")
+                        .setMessage("Keep this writing as a new page instead? The original will stay unchanged.")
+                        .setNegativeButton("Keep editing",null).setPositiveButton("Save as new page"){_,_->
+                            val fresh=JournalDraft(draft.page.copy(id=UUID.randomUUID().toString(),created=Instant.now()))
+                            if(persist { JournalDrafts.commit(it,fresh) })finishSaved(fresh)
+                        }.show()
+                    return@setOnClickListener
+                }
+                if(persist { JournalDrafts.commit(it,draft) })finishSaved(draft)
+            }
+            if(base!=null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 AlertDialog.Builder(this).setTitle("Delete this entry?")
-                    .setMessage("This removes this journal entry from Anchor.")
+                    .setMessage("This removes the saved journal entry and its unfinished changes from Anchor.")
                     .setNegativeButton("Keep it",null)
                     .setPositiveButton("Delete") { _,_ ->
-                        if(persist { JournalEntries.remove(it,existing.id) }) { dialog.dismiss();render() }
+                        if(JournalEntries.read(data).firstOrNull { it.id==base.id }!=base) {
+                            Toast.makeText(this,"The saved page has changed. Keep your writing as a new page instead.",Toast.LENGTH_LONG).show()
+                        }else if(persist { JournalEntries.remove(it,base.id) }) { if(hadDraft)clearJournalDraft();dialog.dismiss();render() }
                     }.show()
             }
         }
         dialog.show()
+    }
+    private fun clearJournalDraft():Boolean=try {
+        journalDraftStore.clear();true
+    }catch(_:Exception) {
+        Toast.makeText(this,"Couldn't remove the unfinished copy. Your saved pages are separate.",Toast.LENGTH_LONG).show();false
     }
     private fun history() {
         section("History","Look back at your check-ins and routines.")

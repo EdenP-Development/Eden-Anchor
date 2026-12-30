@@ -13,9 +13,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-class PrivateStore(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "anchor-v1.enc"))
-    private val alias = "eden-anchor-records-v1"
+class PrivateStore private constructor(context: Context, fileName:String, private val alias:String) {
+    constructor(context:Context):this(context,"anchor-v1.enc","eden-anchor-records-v1")
+    private val file = AtomicFile(File(context.noBackupFilesDir,fileName))
     private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val existing = store.getKey(alias, null)
@@ -43,6 +43,7 @@ class PrivateStore(context: Context) {
         try { output.write(bytes); file.finishWrite(output) } catch (e: Exception) { file.failWrite(output); throw e }
     }
     companion object {
+        internal fun journalDraftStore(context:Context)=PrivateStore(context,"anchor-journal-draft-v1.enc","eden-anchor-journal-draft-v1")
         fun tasks(data: JSONObject): List<DailyTask> {
             val array = data.optJSONArray("tasks") ?: JSONArray()
             return (0 until array.length()).map { i ->
