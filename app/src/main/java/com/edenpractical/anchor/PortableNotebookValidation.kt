@@ -1,14 +1,17 @@
 package com.edenpractical.anchor
 
+import android.graphics.BitmapFactory
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDateTime
+import java.time.LocalDate
 
 /**
- * Internal validation of selected portable nested sections. No mutation, migration,
- * archive parsing, reminder scheduling or restore. Validate the remaining sections
- * separately before connecting any recovery UI.
+ * Internal validation of portable nested sections. No mutation, migration,
+ * archive parsing, reminder scheduling or restore. The outer parser and root
+ * allowlist remain separate gates before connecting recovery UI.
  */
 internal object PortableNotebookValidation {
     private fun keys(o:JSONObject, required:Set<String>, optional:Set<String> = emptySet()) {
@@ -115,6 +118,9 @@ internal object PortableNotebookValidation {
             }
         }
         validateScheduleAndPlan(data)
+        validateHistory(data)
+        validatePhotos(data)
+        validateShelfAndAnchors(data)
     }
 
     // Older schedule/plan writers did not cap all text and collection sizes. Use generous
@@ -176,6 +182,113 @@ internal object PortableNotebookValidation {
                 require(raw is String) { "Invalid support situation" }
                 require(seen.add(enumValue<SupportSituation>(raw))) { "Duplicate support situation" }
             }
+        }
+    }
+
+    // No history cap in the existing writer. These are generous defensive archive limits;
+    // the outer encrypted envelope imposes a separate maximum byte size.
+    private const val HISTORY_LIMIT=250000
+    private val photoIdPattern=Regex("[A-Za-z0-9_-]{1,80}")
+    private fun occurrence(value:String) {
+        val split=value.lastIndexOf('/')
+        require(split in 1..256 && value.indexOf('/')==split) { "Invalid occurrence" }
+        val id=value.substring(0,split)
+        require(id.isNotBlank() && id.none { it.isISOControl() }) { "Invalid occurrence ID" }
+        val date=runCatching { LocalDate.parse(value.substring(split+1)) }.getOrNull()
+        require(date!=null && date.toString()==value.substring(split+1)) { "Invalid occurrence date" }
+    }
+    private fun instant(o:JSONObject,key:String) {
+        require(runCatching { Instant.parse(string(o,key,64,true)) }.isSuccess) { "Invalid event time" }
+    }
+    private fun response(o:JSONObject,logged:Boolean) {
+        val required=setOf("status","time","title") + if(logged) setOf("occurrence") else emptySet()
+        keys(o,required,setOf("method","photoId"))
+        enumValue<Response>(string(o,"status",32,true))
+        instant(o,"time")
+        string(o,"title",LEGACY_TEXT_LIMIT,true)
+        if(logged) occurrence(string(o,"occurrence",300,true))
+        if(o.has("method")) require(string(o,"method",32,true)=="NFC_ASSISTED") { "Invalid response method" }
+        if(o.has("photoId")) require(photoIdPattern.matches(string(o,"photoId",80,true))) { "Invalid photo reference" }
+        // A photo may have been intentionally deleted; never recreate or remove its historic reference.
+    }
+    private fun validateHistory(data:JSONObject) {
+        val responses=obj(data,"responses",HISTORY_LIMIT)
+        responses.keys().asSequence().forEach { key ->
+            occurrence(key)
+            response(row(responses.opt(key)),false)
+        }
+        val log=array(data,"responseLog",HISTORY_LIMIT)
+        for(i in 0 until log.length()) response(row(log.opt(i)),true)
+        // Repeated logged occurrences are deliberate corrections. Historical keys need not match
+        // current tasks; the most recent check-in time may differ from its first completion log.
+        val checks=array(data,"checkIns",HISTORY_LIMIT)
+        val linked=mutableSetOf<String>()
+        for(i in 0 until checks.length()) {
+            val o=row(checks.opt(i))
+            keys(o,setOf("mood","time"),setOf("note","occurrence","title"))
+            val mood=o.opt("mood")
+            require(mood is Int && mood in 1..5) { "Invalid recorded feeling" }
+            instant(o,"time")
+            string(o,"note",LEGACY_TEXT_LIMIT,optional=true)
+            require(o.has("occurrence")==o.has("title")) { "Incomplete check-in association" }
+            if(o.has("occurrence")) {
+                val key=string(o,"occurrence",300,true)
+                occurrence(key)
+                require(linked.add(key)) { "Duplicate scheduled check-in" }
+                string(o,"title",LEGACY_TEXT_LIMIT,true)
+            }
+        }
+    }
+    private fun checkImage(encoded:String) {
+        val limit=((PhotoRecords.MAX_BYTES+2)/3)*4
+        require(encoded.length in 4..limit) { "Invalid image size" }
+        val bytes=runCatching { Base64.decode(encoded,Base64.NO_WRAP) }.getOrNull()
+            ?: throw IllegalArgumentException("Invalid image encoding")
+        try {
+            require(Base64.encodeToString(bytes,Base64.NO_WRAP)==encoded && PhotoRecords.valid(bytes)) { "Invalid image" }
+            require(bytes.size>=4 && bytes[bytes.lastIndex-1]==0xff.toByte() && bytes.last()==0xd9.toByte()) { "Incomplete image" }
+            val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+                ?: throw IllegalArgumentException("Unreadable image")
+            bitmap.recycle()
+        } finally { bytes.fill(0) }
+    }
+    private fun validatePhotos(data:JSONObject) {
+        val photos=obj(data,"photos",PhotoRecords.MAX_PHOTOS)
+        photos.keys().asSequence().forEach { id ->
+            require(photoIdPattern.matches(id)) { "Invalid photo ID" }
+            checkImage(string(photos,id,((PhotoRecords.MAX_BYTES+2)/3)*4,true))
+        }
+        val memories=array(data,"memoryPhotos",MemoryPhotos.MAX_ITEMS)
+        val ids=mutableSetOf<String>()
+        for(i in 0 until memories.length()) {
+            val o=row(memories.opt(i))
+            keys(o,setOf("id","caption","image"))
+            val id=string(o,"id",80,true)
+            require(photoIdPattern.matches(id) && ids.add(id)) { "Invalid or duplicate memory ID" }
+            string(o,"caption",MemoryPhotos.MAX_CAPTION)
+            checkImage(string(o,"image",((PhotoRecords.MAX_BYTES+2)/3)*4,true))
+        }
+    }
+    private fun validateShelfAndAnchors(data:JSONObject) {
+        val resources=array(data,"resourceShelf",ResourceShelf.MAX_ITEMS)
+        val resourceIds=mutableSetOf<String>()
+        for(i in 0 until resources.length()) {
+            val o=row(resources.opt(i))
+            keys(o,setOf("id","kind","title"),setOf("url","note","favorite"))
+            val item=SavedResource(string(o,"id",80,true),enumValue<ResourceKind>(string(o,"kind",32,true)),
+                string(o,"title",ResourceShelf.MAX_TITLE,true),string(o,"url",ResourceShelf.MAX_URL,optional=true),
+                string(o,"note",ResourceShelf.MAX_NOTE,optional=true),bool(o,"favorite",true))
+            require(ResourceShelf.valid(item) && resourceIds.add(item.id)) { "Invalid or duplicate resource" }
+        }
+        val anchors=array(data,"personalAnchors",PersonalAnchors.MAX_ITEMS)
+        val anchorIds=mutableSetOf<String>()
+        for(i in 0 until anchors.length()) {
+            val o=row(anchors.opt(i))
+            keys(o,setOf("id","kind","title","body"),setOf("from","onToday"))
+            val item=PersonalAnchor(string(o,"id",80,true),enumValue<AnchorKind>(string(o,"kind",32,true)),
+                string(o,"title",PersonalAnchors.MAX_TITLE,true),string(o,"body",PersonalAnchors.MAX_BODY,true),
+                string(o,"from",PersonalAnchors.MAX_FROM,optional=true),bool(o,"onToday",true))
+            require(PersonalAnchors.valid(item) && anchorIds.add(item.id)) { "Invalid or duplicate anchor" }
         }
     }
 }
