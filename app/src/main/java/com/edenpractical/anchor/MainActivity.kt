@@ -63,7 +63,7 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About","Settings","Personal preferences","My Balance","Balance settings","My notebooks","My resources") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About","Settings","Personal preferences","My Balance","Balance settings","My notebooks","My resources","My safety plan") } ?: requestedTab(intent) ?: "Today"
             settingsReturn=savedInstanceState?.getString("settings_return")?.takeIf { it in notebookTabs } ?: "Today"
             remindersReturn=savedInstanceState?.getString("reminders_return")?.takeIf { it in listOf("Today","Settings","Help") } ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
@@ -225,7 +225,7 @@ class MainActivity : Activity() {
             setPadding(dp(8),dp(4),dp(8),dp(4)); setBackgroundColor(paper)
         }
         listOf("Today","Check-in","History","Plan").forEach { label ->
-            val selected=tab==label || (tab in listOf("Mood history","Consistency","My notebooks") && label=="History") || (tab in listOf("Support people","My Anchors","My resources") && label=="Plan") || (tab in listOf("Focus","Add task","My Balance") && label=="Today") || (tab in listOf("Settings","Help","About","Personal preferences","Balance settings") && label==settingsReturn) || (tab=="Reminders" && label==(if(remindersReturn=="Today") "Today" else settingsReturn))
+            val selected=tab==label || (tab in listOf("Mood history","Consistency","My notebooks") && label=="History") || (tab in listOf("Support people","My Anchors","My resources","My safety plan") && label=="Plan") || (tab in listOf("Focus","Add task","My Balance") && label=="Today") || (tab in listOf("Settings","Help","About","Personal preferences","Balance settings") && label==settingsReturn) || (tab=="Reminders" && label==(if(remindersReturn=="Today") "Today" else settingsReturn))
             val item=button(label,selected) { openTab(label) }.apply {
                 textSize=12f; minHeight=dp(56); setPadding(dp(2),dp(4),dp(2),dp(4))
                 val icon=AnchorIcon(label,if(selected) accent else muted,dp(23)); icon.setBounds(0,0,dp(23),dp(23))
@@ -239,7 +239,7 @@ class MainActivity : Activity() {
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) })
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "Settings" -> settingsMenu(); "Balance settings" -> balanceSettings(); "My Balance" -> myBalance(); "My notebooks" -> myNotebooks(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "My resources" -> myResources(); "About" -> aboutUpdates(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "My safety plan" -> safetyPlan(); "Settings" -> settingsMenu(); "Balance settings" -> balanceSettings(); "My Balance" -> myBalance(); "My notebooks" -> myNotebooks(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "My resources" -> myResources(); "About" -> aboutUpdates(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
@@ -316,9 +316,17 @@ class MainActivity : Activity() {
             val labels=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
             labels.addView(text(localTime(t.hour,t.minute)+" • "+kindLabel(t.kind),14f,muted))
             labels.addView(text(t.title,18f,ink,true))
+            if(t.kind==TaskKind.MEDICATION) MedicationDetails.read(data,t.id).dose.takeIf { it.isNotBlank() }?.let { labels.addView(text("Prescribed: "+it,14f,muted)) }
             row.addView(labels,flexibleSlot())
             row.addView(button("Manage",false) { manageTask(t) }.apply { textSize=if(stackRows()) 15f else 13f; background=surface(canvas,12) },flexibleSlot(false,true))
             tile.addView(row)
+            if(t.kind==TaskKind.MEDICATION) {
+                val notes=MedicationDetails.read(data,t.id).directions
+                if(notes.isNotBlank()) tile.addView(button("Prescription notes",false) {
+                    AlertDialog.Builder(this).setTitle("My prescription notes").setMessage(notes)
+                        .setPositiveButton("Close",null).show()
+                })
+            }
             val display=if(state=="UNCONFIRMED") { if(due.isAfter(now)) "Upcoming" else "Waiting for your answer" } else statusLabel(state)
             if(!highlight || state!="UNCONFIRMED") tile.addView(text(display,15f,if(state in listOf("COMPLETE","TAKEN")) accent else muted,true))
             val rule=Accountability.read(data,t.id)
@@ -453,7 +461,7 @@ class MainActivity : Activity() {
                 "NFC tag" -> nfcSettings(t)
                 else -> AlertDialog.Builder(this).setMessage("Remove future reminders? History stays on this device.")
                     .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
-                        if(persist { copy -> PrivateStore.putTasks(copy,PrivateStore.tasks(copy).filterNot { x -> x.id==t.id });Accountability.write(copy,t.id,null);NfcBindings.remove(copy,t.id);FocusMode.select(copy,t.id,false) }) { Reminders.cancel(this,t); render() }
+                        if(persist { copy -> PrivateStore.putTasks(copy,PrivateStore.tasks(copy).filterNot { x -> x.id==t.id });Accountability.write(copy,t.id,null);NfcBindings.remove(copy,t.id);FocusMode.select(copy,t.id,false);MedicationDetails.remove(copy,t.id) }) { Reminders.cancel(this,t); render() }
                     }.show()
             }
         }.setNegativeButton("Cancel",null).show()
@@ -621,13 +629,22 @@ class MainActivity : Activity() {
         val name = edit(when(kind) { TaskKind.MEDICATION -> "Medication name or reminder label"; TaskKind.CHECK_IN -> "e.g. Evening check-in"; else -> "e.g. Brush teeth" },existing?.title ?: suggested)
         var hour=existing?.hour?:suggestedHour
         var minute=existing?.minute?:0
-        val clock=button(localTime(hour,minute),false) {}
+        var timeChosen=kind!=TaskKind.MEDICATION || existing!=null
+        val clock=button(if(timeChosen) localTime(hour,minute) else "Choose the prescribed time",false) {}
+        val details=existing?.let { MedicationDetails.read(data,it.id) } ?: MedicationInformation()
+        val dose=edit("e.g. exactly as on the prescription label",details.dose)
+        val directions=edit("Optional: instructions from your care team",details.directions,multiline=true)
         clock.setOnClickListener {
-            TimePickerDialog(this,{ _,h,m -> hour=h;minute=m;clock.text=localTime(h,m) },hour,minute,android.text.format.DateFormat.is24HourFormat(this)).show()
+            TimePickerDialog(this,{ _,h,m -> hour=h;minute=m;timeChosen=true;clock.text=localTime(h,m) },hour,minute,android.text.format.DateFormat.is24HourFormat(this)).show()
         }
         val follow=CheckBox(this).apply { text="Follow-up reminders"; isChecked=existing?.followUps?:false;setTextColor(ink);minHeight=dp(48) }
         layout.addView(text(kindLabel(kind),14f,accent,true))
         layout.addView(text("Name",15f,ink,true));layout.addView(name)
+        if(kind==TaskKind.MEDICATION) {
+            layout.addView(text("Prescribed dose (optional)",15f,ink,true));layout.addView(dose)
+            layout.addView(text("Instructions (optional)",15f,ink,true));layout.addView(directions)
+            layout.addView(text("Copy the instructions from your prescription or care team. Anchor does not choose doses or tell you what to do about a missed dose.",14f,muted))
+        }
         layout.addView(text("Daily time",15f,ink,true));layout.addView(clock)
         layout.addView(text(if(kind==TaskKind.MEDICATION) "Use the time from your care plan." else "Tap the time to change it.",14f,muted))
         layout.addView(follow)
@@ -638,8 +655,14 @@ class MainActivity : Activity() {
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val title=name.text.toString().trim()
             if(title.isBlank() || title.length>120) { name.error="Enter a name (1–120 characters)"; return@setOnClickListener }
+            if(!timeChosen) {Toast.makeText(this,"Choose the time agreed with your care team.",Toast.LENGTH_LONG).show();return@setOnClickListener}
+            val info=MedicationInformation(dose.text.toString().trim(),directions.text.toString().trim())
+            if(kind==TaskKind.MEDICATION && !MedicationDetails.valid(info)) {Toast.makeText(this,"Keep dose and instructions short (80 and 500 characters).",Toast.LENGTH_LONG).show();return@setOnClickListener}
             val t=DailyTask(existing?.id?:UUID.randomUUID().toString(),title,hour,minute,kind,follow.isChecked)
-            if(persist { PrivateStore.putTasks(it,PrivateStore.tasks(it).filterNot{x->x.id==t.id}+t) }) {
+            if(persist { copy ->
+                PrivateStore.putTasks(copy,PrivateStore.tasks(copy).filterNot{x->x.id==t.id}+t)
+                if(kind==TaskKind.MEDICATION) MedicationDetails.write(copy,t.id,info)
+            }) {
                 try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Saved, but reminder setup failed. Reopen Anchor to retry.",Toast.LENGTH_LONG).show() }
                 dialog.dismiss();openTab("Today")
             }
@@ -910,6 +933,7 @@ class MainActivity : Activity() {
         val heading=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(22),dp(20),dp(22),dp(8)) }
         heading.addView(text(title,18f,ink,true))
         heading.addView(text(t.title,20f,ink,true))
+        if(t.kind==TaskKind.MEDICATION) MedicationDetails.read(data,t.id).dose.takeIf { it.isNotBlank() }?.let { heading.addView(text("Prescribed: "+it,15f,ink)) }
         heading.addView(text(day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))+" • "+localTime(t.hour,t.minute)+" • "+kindLabel(t.kind),14f,muted))
         val existing=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status")
         if(!existing.isNullOrBlank()) heading.addView(text("Your earlier answer: "+statusLabel(existing),14f,muted))
@@ -1093,6 +1117,7 @@ class MainActivity : Activity() {
     }
     private fun plan() {
         section("My support plan","Let's have a plan for the days that feel harder.")
+        content.addView(button("My safety plan",false) { openTab("My safety plan") })
         val previous=data.optJSONObject("plan")?:JSONObject()
         val fields=listOf("warning" to "My warning signs","actions" to "What helps me","contacts" to "Who I can reach out to","supportPhone" to "Trusted contact phone")
         val prompts=listOf("What changes tell me I may need support?","What steps have I agreed to take?","Names or ways to reach people","Optional phone number")
@@ -1151,6 +1176,54 @@ class MainActivity : Activity() {
         personal.addView(button("Open My Anchors") { openTab("My Anchors") })
         personal.addView(button("My resources",false) { resourceFavorites=false;openTab("My resources") })
         content.addView(text("Anchor does not monitor emergencies. Keep your care plan and urgent contacts accessible outside the app.",14f,muted))
+    }
+    private fun safetyPlan() {
+        section("My safety plan","Keep this close for the hard moments. Make it yours with your care team.")
+        val help=card(fill=warningFill)
+        help.addView(text("Need help right now?",19f,warningInk,true))
+        help.addView(text("If there's immediate danger or a medical emergency, call 911. In the US, you can also call or text 988 for crisis support.",15f,ink))
+        help.addView(button("Open phone for 911",false) { openSupportDialer("911") })
+        val crisis=flexibleRow()
+        crisis.addView(button("Call 988",false) { openSupportDialer("988") },flexibleSlot())
+        crisis.addView(button("Text 988",false) {
+            try { startActivity(Intent(Intent.ACTION_SENDTO,android.net.Uri.fromParts("smsto","988",null))) }
+            catch (_:android.content.ActivityNotFoundException) {
+                Toast.makeText(this,"No texting app found. You can dial 988 instead.",Toast.LENGTH_LONG).show()
+            }
+        },flexibleSlot(true,true))
+        help.addView(crisis)
+        help.addView(text("Anchor doesn't monitor emergencies or contact anyone automatically.",14f,muted))
+        val support=card(fill=soft)
+        support.addView(button("Reach out") { quickReachOut() })
+        support.addView(button("Take a moment",false) { chooseGrounding() })
+        support.addView(button("My support people",false) { supportSituation=null;openTab("Support people") })
+        SafetyField.entries.forEach { field ->
+            val panel=card()
+            val row=flexibleRow()
+            row.addView(text(field.label,18f,ink,true),flexibleSlot())
+            row.addView(button("Edit",false) { editSafetyField(field) }.apply {
+                contentDescription="Edit "+field.label; textSize=14f
+            },flexibleSlot(false,true))
+            panel.addView(row)
+            val value=SafetyPlan.read(data,field)
+            panel.addView(text(value.ifBlank { field.prompt },15f,if(value.isBlank()) muted else ink))
+        }
+        content.addView(button("Back to my plan",false) { openTab("Plan") })
+    }
+    private fun editSafetyField(field:SafetyField) {
+        val wrap=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
+        val input=edit(field.prompt,SafetyPlan.read(data,field),multiline=true)
+        wrap.addView(input)
+        val dialog=AlertDialog.Builder(this).setTitle(field.label).setView(wrap)
+            .setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value=input.text.toString()
+                if(!SafetyPlan.valid(value)) {input.error="Keep this under 3,000 characters.";return@setOnClickListener}
+                if(persist { SafetyPlan.write(it,field,value) }) {dialog.dismiss();render()}
+            }
+        }
+        dialog.show()
     }
     private fun editPreferredName() {
         val wrap=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
@@ -1412,6 +1485,7 @@ class MainActivity : Activity() {
         row.addView(button("Reach out",false) { quickReachOut() },flexibleSlot())
         row.addView(button("Take a moment",false) { chooseGrounding() },flexibleSlot(true,true))
         content.addView(row)
+        content.addView(button("My safety plan",false) { openTab("My safety plan") })
     }
     private fun chooseGrounding() {
         val cards=GroundingCard.entries
