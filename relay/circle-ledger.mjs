@@ -77,10 +77,21 @@ export class CircleLedger {
   }
   claim({actor,event,now}) {
     if(!isId(actor)||!isTime(now))return {result:"denied"};
-    return this.db.transaction(()=>{
+    return this.db.transaction(()=>this.#claimInTransaction(actor,event,now));
+  }
+  // Trusted server adapter must supply the registry sharing this exact transaction adapter.
+  // Credential, actor grant, recipient validity and claim are verified atomically.
+  async claimWithCredential({registry,token,event,now}) {
+    if(registry?.db!==this.db||!isTime(now))return {result:"denied"};
+    const result=await registry.withCredential(token,now,p=>
+      this.#claimInTransaction(p.deviceId,event,now,id=>registry.isActiveDeviceInTransaction(id,now)));
+    return result??{result:"denied"};
+  }
+  #claimInTransaction(actor,event,now,recipientAllowed=()=>true) {
       const row=isId(event?.pairId)?this.db.get("SELECT * FROM circle_pairs WHERE id=?",event.pairId):null;
       const result=authorizeConnection({authenticatedSender:actor,pair:this.#grant(row),event,now});
       if(result.result!=="eligible")return result;
+      if(!recipientAllowed(result.recipientId))return {result:"denied"};
       this.db.run("DELETE FROM circle_claims WHERE at < ?",now-limits.retentionMs);
       if(this.db.get("SELECT event_id FROM circle_claims WHERE pair_id=? AND event_id=?",row.id,event.eventId))
         return {result:"duplicate"};
@@ -90,6 +101,5 @@ export class CircleLedger {
       this.db.run("INSERT INTO circle_claims(pair_id,event_id,sender,at) VALUES (?,?,?,?)",row.id,event.eventId,actor,now);
       // Durable claim only; does not imply queue, send, delivery, or read. No payload retained.
       return {result:"claimed",recipientId:result.recipientId,expiresAt:result.expiresAt,revision:row.revision};
-    });
   }
 }
