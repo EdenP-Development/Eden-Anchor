@@ -20,6 +20,7 @@ const db=new DatabaseSync(":memory:");
 const storage={run:(s,...a)=>db.prepare(s).run(...a),get:(s,...a)=>db.prepare(s).get(...a),
   transaction(fn){db.exec("BEGIN IMMEDIATE");try{const r=fn();db.exec("COMMIT");return r}catch(e){db.exec("ROLLBACK");throw e}}};
 let chrome,socket,server,dropped=0,sent=0,enrollmentCalls=0,serverFailure=false;
+const statuses=[];
 function send(ws,id,method,params={}){
   return new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>{ws.removeEventListener("message",onMessage);reject(new Error("Browser protocol timed out"))},4000);
@@ -58,6 +59,7 @@ try{
       const chunks=[];let size=0;
       for await(const chunk of req){size+=chunk.length;if(size>2048){req.destroy();return}chunks.push(chunk)}
       const response=await web(new Request(origin+req.url,{method:"POST",headers:req.headers,body:Buffer.concat(chunks)}));
+      statuses.push(req.url.slice(8)+":"+response.status);
       if(req.url==="/v1/web/accept"&&response.status===201){
         // Simulate loss after transaction has committed, before response headers.
         dropped++;req.socket.destroy();return;
@@ -108,7 +110,8 @@ try{
     if(result.startsWith("PASS:")||result.startsWith("FAIL:"))break;
     await delay(100);
   }
-  if(!result.startsWith("PASS:"))throw new Error("HTTPS cookie smoke did not pass: "+result);
+  if(!result.startsWith("PASS:"))throw new Error("HTTPS cookie smoke did not pass: "+result+
+    " | request statuses "+statuses.join(",")+"; dropped="+dropped+"; serverFailure="+serverFailure);
   assert.equal(serverFailure,false);assert.equal(dropped,1);assert.equal(sent,1);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n,2);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM circle_pairs WHERE state='revoked'").get().n,1);
