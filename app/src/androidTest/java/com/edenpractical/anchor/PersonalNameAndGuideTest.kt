@@ -38,7 +38,16 @@ class PersonalNameAndGuideTest {
         assertEquals(Intent.ACTION_SEND,intent.action)
         assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION!=0)
         assertEquals(0,intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        assertFalse(GuideShare.allowed(ctx,Uri.parse("content://"+ctx.packageName+".guide-share/anchor_guide/other.pdf")))
+        val reader=GuideShare.viewIntent(ctx,uri)
+        assertEquals(Intent.ACTION_VIEW,reader.action)
+        assertEquals("application/pdf",reader.type)
+        assertEquals(uri,reader.data)
+        assertEquals(uri,reader.clipData!!.getItemAt(0).uri)
+        assertTrue(reader.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION!=0)
+        assertEquals(0,reader.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        val other=Uri.parse("content://"+ctx.packageName+".guide-share/anchor_guide/other.pdf")
+        assertFalse(GuideShare.allowed(ctx,other))
+        assertThrows(IllegalArgumentException::class.java) { GuideShare.viewIntent(ctx,other) }
         assertThrows(java.io.FileNotFoundException::class.java) { ctx.contentResolver.openFileDescriptor(uri,"w")?.close() }
         assertEquals(before,PrivateStore(ctx).read().toString())
     }

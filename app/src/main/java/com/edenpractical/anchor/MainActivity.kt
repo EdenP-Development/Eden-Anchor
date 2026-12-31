@@ -1213,21 +1213,22 @@ class MainActivity : Activity() {
     }
     private fun showGuide() {
         AlertDialog.Builder(this).setTitle("A little guide to Anchor")
-            .setMessage("A short introduction to why Anchor exists, what's in it and what is still coming. Share it with someone you'd like input from. This copy describes version 0.1.90, December 29, 2026. No personal records are included.")
-            .setNegativeButton("Close",null)
-            .setNeutralButton("Save a copy") { _,_ ->
-                try {
-                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                        type="application/pdf";addCategory(Intent.CATEGORY_OPENABLE)
-                        putExtra(Intent.EXTRA_TITLE,GuideShare.NAME)
-                    },saveGuideRequest)
-                } catch (_:Exception) { Toast.makeText(this,"Couldn't open a place to save the guide.",Toast.LENGTH_LONG).show() }
-            }
-            .setPositiveButton("Share") { _,_ ->
-                try {
-                    startActivity(Intent.createChooser(GuideShare.intent(this,GuideShare.prepare(this)),"Share the guide"))
-                } catch (_:Exception) { Toast.makeText(this,"Couldn't open sharing.",Toast.LENGTH_LONG).show() }
-            }.show()
+            .setItems(arrayOf("Read the guide","Save a copy","Share")) { _, choice ->
+                when(choice) {
+                    0 -> try {
+                        startActivity(GuideShare.viewIntent(this,GuideShare.prepare(this)))
+                    } catch (_:Exception) { Toast.makeText(this,"No PDF reader opened. You can still save or share the guide.",Toast.LENGTH_LONG).show() }
+                    1 -> try {
+                        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            type="application/pdf";addCategory(Intent.CATEGORY_OPENABLE)
+                            putExtra(Intent.EXTRA_TITLE,GuideShare.NAME)
+                        },saveGuideRequest)
+                    } catch (_:Exception) { Toast.makeText(this,"Couldn't open a place to save the guide.",Toast.LENGTH_LONG).show() }
+                    2 -> try {
+                        startActivity(Intent.createChooser(GuideShare.intent(this,GuideShare.prepare(this)),"Share the guide"))
+                    } catch (_:Exception) { Toast.makeText(this,"Couldn't open sharing.",Toast.LENGTH_LONG).show() }
+                }
+            }.setNegativeButton("Close",null).show()
     }
     private fun balanceSettings() {
         section("Phone time & balance","Choose whether you want to see where your phone time goes.")
