@@ -109,11 +109,19 @@ internal class CircleLocalStore(context:Context) {
     fun pairs(now:Long):List<CirclePair> = synchronized(lock) {
         val s=read();if(s.credential?.let { validCredential(it,now) }==true)s.pairs.toList() else emptyList()
     }
+    private fun sameCredential(current:CircleCredential?,expected:CircleCredential)=
+        current!=null&&current.token==expected.token&&current.generation==expected.generation&&current.expiresAt==expected.expiresAt
+    fun isCurrent(expected:CircleCredential,pairId:String,revision:Long,now:Long,incoming:Boolean):Boolean=synchronized(lock) {
+        val s=read()
+        sameCredential(s.credential,expected)&&validCredential(expected,now)&&
+            s.pairs.any { it.pairId==pairId&&it.revision==revision&&(!incoming||!it.incomingPaused) }
+    }
     /** Consumed server signal remains visible for its bounded 24h lifetime.
      * A full store never drops an unexpired signal to make room; no ACK on failure/full.
      */
-    fun accept(item:CircleInboxItem,now:Long):CircleAccept=synchronized(lock) {
+    fun accept(item:CircleInboxItem,now:Long,expected:CircleCredential?=null):CircleAccept=synchronized(lock) {
         val s=read()
+        if(expected!=null&&!sameCredential(s.credential,expected))return@synchronized CircleAccept.REJECTED
         val pair=s.pairs.firstOrNull { it.pairId==item.pairId }
         if(s.credential?.let { validCredential(it,now) }!=true||pair==null||pair.incomingPaused||
             pair.revision!=item.revision||!validItem(item)||item.createdAt>now+SKEW||item.expiresAt<=now)
