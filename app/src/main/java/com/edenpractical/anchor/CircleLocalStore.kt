@@ -23,6 +23,7 @@ internal class CircleLocalStore(context:Context) {
     private data class State(val credential:CircleCredential?,val pairs:List<CirclePair>,val inbox:List<CircleInboxItem>,val closed:Set<String>)
     companion object {
         private val lock=Any()
+        private var sessionMarker=Any()
         private val idPattern=Regex("[a-f0-9]{64}")
         private const val DAY=86_400_000L
         private const val SKEW=300_000L
@@ -82,6 +83,23 @@ internal class CircleLocalStore(context:Context) {
                 put(JSONObject().put("pairId",item.pairId).put("eventId",item.eventId).put("kind",item.kind.wireKind)
                     .put("revision",item.revision).put("createdAt",item.createdAt).put("expiresAt",item.expiresAt))
             } }).put("closed",JSONArray(s.closed.toList())))
+    }
+    /** Process-local marker prevents an in-flight enrollment from restoring a forgotten session. */
+    fun enrollmentMarker():Any?=synchronized(lock) { if(read().credential==null)sessionMarker else null }
+    fun installForMarker(marker:Any,credential:CircleCredential,now:Long):Boolean=synchronized(lock) {
+        if(marker!==sessionMarker)return@synchronized false
+        install(credential,now)
+    }
+    fun credentialCurrent(expected:CircleCredential,now:Long):Boolean=synchronized(lock) {
+        sameCredential(read().credential,expected)&&validCredential(expected,now)
+    }
+    fun applyAuthenticatedPair(expected:CircleCredential,pair:CirclePair,now:Long):Boolean=synchronized(lock) {
+        if(!credentialCurrent(expected,now))return@synchronized false
+        applyPair(pair,now)
+    }
+    fun forgetAuthenticatedPair(expected:CircleCredential,pairId:String,now:Long):Boolean=synchronized(lock) {
+        if(!credentialCurrent(expected,now))return@synchronized false
+        forgetPair(pairId);true
     }
     fun credentialForRequest(now:Long):CircleCredential?=synchronized(lock) { read().credential?.takeIf { validCredential(it,now) } }
     fun install(credential:CircleCredential,now:Long):Boolean=synchronized(lock) {
@@ -146,5 +164,5 @@ internal class CircleLocalStore(context:Context) {
         write(s.copy(pairs=s.pairs.filterNot { it.pairId==pairId },inbox=s.inbox.filterNot { it.pairId==pairId },closed=s.closed+pairId))
     }
     /** Clears only this device's connection file, not the remote grant or notebook. */
-    fun forgetLocal()=synchronized(lock) { file.write(JSONObject()) }
+    fun forgetLocal()=synchronized(lock) { file.write(JSONObject());sessionMarker=Any() }
 }
