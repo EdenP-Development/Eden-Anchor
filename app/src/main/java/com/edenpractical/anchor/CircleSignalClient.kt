@@ -22,24 +22,30 @@ internal fun interface CircleTransport {
 /** Only for a trusted build-configured origin. No origin in settings/imports.
  * Not instantiated by the app yet; no live host or background work configured.
  */
-internal class CircleHttpsTransport(origin:String):CircleTransport {
+internal class CircleHttpsTransport(origin:String):CircleTransport,CirclePairTransport {
     private val base=URI(origin).also {
         require(it.scheme=="https"&&it.host!=null&&it.rawUserInfo==null&&
             it.port==-1&&it.rawQuery==null&&it.rawFragment==null&&
             (it.rawPath.isNullOrEmpty()||it.rawPath=="/"))
     }
-    override fun post(route:CircleRoute,credential:CircleCredential,body:JSONObject):CircleReply {
-        require(Regex("[a-f0-9]{64}").matches(credential.token))
+    override fun post(route:CircleRoute,credential:CircleCredential,body:JSONObject):CircleReply =
+        postFixed(route.path,credential,body)
+    override fun post(route:CirclePairRoute,credential:CircleCredential?,body:JSONObject):CircleReply {
+        require((route==CirclePairRoute.ENROLL)==(credential==null))
+        return postFixed(route.path,credential,body)
+    }
+    private fun postFixed(path:String,credential:CircleCredential?,body:JSONObject):CircleReply {
+        if(credential!=null)require(Regex("[a-f0-9]{64}").matches(credential.token))
         val bytes=body.toString().toByteArray(Charsets.UTF_8)
         require(bytes.size<=1024)
-        val connection=base.resolve(route.path).toURL().openConnection() as HttpsURLConnection
+        val connection=base.resolve(path).toURL().openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects=false
             connection.useCaches=false
             connection.connectTimeout=8000
             connection.readTimeout=8000
             connection.requestMethod="POST"
-            connection.setRequestProperty("Authorization","Bearer "+credential.token)
+            if(credential!=null)connection.setRequestProperty("Authorization","Bearer "+credential.token)
             connection.setRequestProperty("Content-Type","application/json")
             connection.setRequestProperty("Accept","application/json")
             connection.setRequestProperty("Cache-Control","no-store")
