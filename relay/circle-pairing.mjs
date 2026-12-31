@@ -3,7 +3,7 @@
 // comparison only; actual authorization always requires current install credential.
 const ID=/^[a-f0-9]{64}$/;
 const CODE=/^[a-f0-9]{8}$/;
-const WINDOW=15*60000, DAY=86400000;
+const WINDOW=15*60000, DAY=86400000, WEB_WINDOW=5*60000;
 const validId=x=>typeof x==="string"&&ID.test(x);
 const validTime=x=>Number.isSafeInteger(x)&&x>=0&&x<=Number.MAX_SAFE_INTEGER-2*DAY;
 function hex(bytes){return Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");}
@@ -20,6 +20,10 @@ export class CirclePairing {
       created INTEGER NOT NULL, expires INTEGER NOT NULL, code TEXT,
       creator_yes INTEGER NOT NULL DEFAULT 0, joining_yes INTEGER NOT NULL DEFAULT 0,
       state TEXT NOT NULL CHECK(state IN ('open','joined','active','cancelled')))`));
+    this.db.transaction(()=>this.db.run(`CREATE TABLE IF NOT EXISTS circle_web_pending (
+      proof_hash TEXT PRIMARY KEY, invite_id TEXT NOT NULL,
+      created INTEGER NOT NULL, expires INTEGER NOT NULL,
+      used INTEGER NOT NULL DEFAULT 0 CHECK(used IN (0,1)))`));
   }
   async #auth(token,now,fn){
     if(!validTime(now))return denied();
@@ -54,16 +58,68 @@ export class CirclePairing {
   async acceptLink({token,inviteId,secret,now,consent,newInstall=false}) {
     if(consent!==true||!validId(inviteId)||!validId(secret)||!validTime(now))return denied();
     const hash=await digest(secret);
-    const activate=actor=>{
-      const row=this.db.get("SELECT * FROM circle_invites WHERE id=? AND secret_hash=?",inviteId,hash);
-      if(!this.#open(row,now)||row.state!=="open"||row.creator_yes!==1||row.creator===actor||
-        !this.registry.isActiveDeviceInTransaction(row.creator,now))return denied();
-      const activated=this.ledger.activateConfirmedInTransaction({pairId:row.id,inviter:row.creator,invitee:actor,now});
-      if(activated!=="active")return {result:"unavailable"};
-      this.db.run("UPDATE circle_invites SET joining=?,state='active',joining_yes=1,secret_hash=NULL,code=NULL WHERE id=?",actor,row.id);
-      return {result:"active",pairId:row.id,revision:2};
-    };
+    const activate=actor=>this.#activateLink(inviteId,hash,actor,now);
     return newInstall===true?this.registry.issueFromApprovedInvite(now,activate):this.#auth(token,now,activate);
+  }
+  #validLink(inviteId,hash,now){
+    const row=this.db.get("SELECT * FROM circle_invites WHERE id=? AND secret_hash=?",inviteId,hash);
+    return this.#open(row,now)&&row.state==="open"&&row.creator_yes===1&&
+      this.registry.isActiveDeviceInTransaction(row.creator,now)?row:null;
+  }
+  #activateLink(inviteId,hash,actor,now){
+    const row=this.#validLink(inviteId,hash,now);
+    if(!row||row.creator===actor)return denied();
+    const activated=this.ledger.activateConfirmedInTransaction({pairId:row.id,inviter:row.creator,invitee:actor,now});
+    if(activated!=="active")return {result:"unavailable"};
+    this.db.run("UPDATE circle_invites SET joining=?,state='active',joining_yes=1,secret_hash=NULL,code=NULL WHERE id=?",actor,row.id);
+    return {result:"active",pairId:row.id,revision:2};
+  }
+  // Synthetic-only browser enrollment foundation. No HTTP route is registered.
+  // The server creates the proof before any install exists. Future web adapter
+  // must deliver it only as an HttpOnly cookie and receive it back before commit.
+  async prepareWebInvite({inviteId,secret,now,consent}){
+    if(consent!==true||!validId(inviteId)||!validId(secret)||!validTime(now))return denied();
+    const proof=randomHex(32),[hash,proofHash]=await Promise.all([digest(secret),digest(proof)]);
+    return this.db.transaction(()=>{
+      this.db.run("DELETE FROM circle_web_pending WHERE expires<=?",now);
+      const row=this.#validLink(inviteId,hash,now);
+      if(!row)return denied();
+      const count=Number(this.db.get("SELECT COUNT(*) n FROM circle_web_pending").n);
+      const perInvite=Number(this.db.get("SELECT COUNT(*) n FROM circle_web_pending WHERE invite_id=?",inviteId).n);
+      if(count>=32||perInvite>=4)return {result:"limited"};
+      const expiresAt=Math.min(row.expires,now+WEB_WINDOW);
+      this.db.run("INSERT INTO circle_web_pending(proof_hash,invite_id,created,expires) VALUES (?,?,?,?)",proofHash,inviteId,now,expiresAt);
+      return {result:"prepared",proof,expiresAt};
+    });
+  }
+  #pending(proofHash,inviteId,now,used){
+    const row=this.db.get("SELECT * FROM circle_web_pending WHERE proof_hash=? AND invite_id=?",proofHash,inviteId);
+    return !!row&&now>=row.created&&now<row.expires&&row.used===used;
+  }
+  async commitWebInvite({inviteId,secret,proof,now,consent}){
+    if(consent!==true||![inviteId,secret,proof].every(validId)||!validTime(now))return denied();
+    const [hash,proofHash]=await Promise.all([digest(secret),digest(proof)]);
+    const result=await this.registry.issueFromApprovedInvite(now,actor=>{
+      if(!this.#pending(proofHash,inviteId,now,0))return denied();
+      const activated=this.#activateLink(inviteId,hash,actor,now);
+      if(activated.result==="active")this.db.run("UPDATE circle_web_pending SET used=1 WHERE proof_hash=?",proofHash);
+      return activated;
+    },proof);
+    // No token returned from this method: the browser already holds the proof.
+    return result.result==="linked"?{result:"connected",expiresAt:result.expiresAt}:result;
+  }
+  // Recovery needs the original cookie proof, not the consumed invite secret.
+  // Bound by the original pending lifetime and current pair membership/authority.
+  async recoverWebInvite({inviteId,proof,now}){
+    if(![inviteId,proof].every(validId)||!validTime(now))return denied();
+    const proofHash=await digest(proof);
+    return (await this.registry.withCredential(proof,now,p=>{
+      if(!this.#pending(proofHash,inviteId,now,1))return denied();
+      const row=this.db.get("SELECT * FROM circle_pairs WHERE id=?",inviteId);
+      if(!row||row.invitee!==p.deviceId||row.state!=="active"||
+        ![row.inviter,row.invitee].every(id=>this.registry.isActiveDeviceInTransaction(id,now)))return denied();
+      return {result:"connected",expiresAt:p.expiresAt};
+    }))??denied();
   }
   async status({token,inviteId,now}) {
     if(!validId(inviteId))return denied();
@@ -111,3 +167,4 @@ export class CirclePairing {
     });
   }
 }
+
