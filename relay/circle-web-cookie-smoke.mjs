@@ -12,7 +12,7 @@ import {setTimeout as delay} from "node:timers/promises";
 import {CircleDeviceRegistry} from "./circle-device-registry.mjs";
 import {CircleLedger} from "./circle-ledger.mjs";
 import {CirclePairing} from "./circle-pairing.mjs";
-import {makePrivateCircleService} from "./circle-service.mjs";
+import {makePrivateCircleService,publicCirclePage} from "./circle-service.mjs";
 const shell=process.env.ANCHOR_SHELL_SMOKE==="1";
 const origin="https://anchor.test",dir=fileURLToPath(new URL(".",import.meta.url));
 const profile=await mkdtemp(join(tmpdir(),"anchor-cookie-smoke-"));
@@ -45,11 +45,6 @@ try{
   const native=makePrivateCircleService({db:storage,origin,enabled:true,webEnabled:true});
   const files=new Map([["/",["circle-web-cookie-smoke.html","text/html; charset=utf-8"]],
     ["/circle-web-cookie-smoke-page.mjs",["circle-web-cookie-smoke-page.mjs","text/javascript; charset=utf-8"]]]);
-  if(shell){
-    files.set("/circle/invite",["circle-web-shell.html","text/html; charset=utf-8"]);
-    for(const file of ["circle-web-shell.css","circle-web-shell.mjs","circle-web-shell-client.mjs","circle-web-client.mjs","circle-web-inbox.mjs"])
-      files.set("/circle/web/"+file,[file,file.endsWith(".css")?"text/css; charset=utf-8":"text/javascript; charset=utf-8"]);
-  }
   server=createServer({key,cert},async(req,res)=>{
     try{
       if(req.headers.host!=="anchor.test"){res.writeHead(400).end();return}
@@ -58,6 +53,11 @@ try{
         res.writeHead(200,{"content-type":mime,"cache-control":"no-store","referrer-policy":"no-referrer",
           "content-security-policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"});
         res.end(await readFile(join(dir,name)));return;
+      }
+      if(shell&&req.method==="GET"){
+        const response=publicCirclePage(new Request(origin+req.url),{origin,enabled:true,webEnabled:true});
+        for(const [k,v] of response.headers)res.setHeader(k,v);
+        res.writeHead(response.status);res.end(Buffer.from(await response.arrayBuffer()));return;
       }
       if(req.method!=="POST"||!req.url.startsWith("/v1/web/")){res.writeHead(404).end();return}
       const chunks=[];let size=0;
@@ -110,7 +110,7 @@ try{
   let result="";
   if(shell){
     let sequence=0;
-    const evaluate=async expression=>(await send(socket,++sequence,"Runtime.evaluate",{expression,returnByValue:true}))?.result?.value;
+    const evaluate=async expression=>(await send(socket,++sequence,"Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true}))?.result?.value;
     const waitFor=async(expression,label)=>{
       for(let i=0;i<100;i++){
         if(await evaluate(expression))return;
@@ -121,6 +121,10 @@ try{
     await send(socket,++sequence,"Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
     await waitFor("document.getElementById('join') && !document.getElementById('join').hidden && !document.getElementById('accept')?.disabled","invitation visible");
     assert.equal(await evaluate("location.hash === ''"),true);
+    assert.equal(await evaluate(`(async()=>{const r=await fetch(document.querySelector('link[rel=manifest]').href);
+      const m=await r.json();if(!r.ok||m.start_url!=="/circle/web"||m.display!=="standalone")return false;
+      for(const icon of m.icons){const b=await createImageBitmap(await (await fetch(icon.src)).blob());
+        if(icon.sizes!==b.width+"x"+b.height)return false;b.close()}return true})()`),true);
     await evaluate("document.getElementById('accept').click()");
     await waitFor("document.getElementById('connected') && !document.getElementById('connected').hidden && !document.querySelector('[data-kind=love]')?.disabled","connected after dropped confirmation");
     assert.equal(await evaluate("!document.cookie.includes('__Host-Anchor')"),true);
@@ -144,7 +148,7 @@ try{
     await waitFor("document.getElementById('confirm').open","disconnect confirmation");
     await evaluate("document.getElementById('confirm-action').click()");
     await waitFor("document.getElementById('notice').textContent.endsWith('re disconnected.') && document.getElementById('connected').hidden","disconnected and cleared");
-    result="PASS: mobile shell, invite recovery, I love you, scoped notes, pause, resume, disconnect";
+    result="PASS: mobile shell, manifest/icons, invite recovery, I love you, scoped notes, pause, resume, disconnect";
   }else{
 
   for(let i=0;i<150;i++){
