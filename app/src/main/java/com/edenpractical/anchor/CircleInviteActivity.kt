@@ -1,0 +1,168 @@
+package com.edenpractical.anchor
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.util.concurrent.Executors
+
+/** Shared link opens this page; accepting is always a genuine user tap.
+ * No fake connection or guessed origin in the ordinary app.
+ */
+class CircleInviteActivity:Activity() {
+    private val worker=Executors.newSingleThreadExecutor()
+    private var controller:CircleConnectionController?=null
+    private var codec:CircleInviteLinkCodec?=null
+    private var incoming:CircleInviteLink?=null
+    private var lastLink:CircleInviteLink?=null
+    private var busy=false
+    private var disposed=false
+    private var status=""
+    private var enrolled=false
+    private var count=0
+    private var pending:List<CirclePendingInvite> = emptyList()
+    private var unavailable=false
+    private lateinit var panel:LinearLayout
+    private val ink=Color.rgb(24,43,47)
+    private val teal=Color.rgb(18,109,112)
+    private val muted=Color.rgb(71,96,99)
+    private val canvas=Color.rgb(244,249,247)
+    private val soft=Color.rgb(223,240,238)
+    private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
+    override fun onCreate(savedInstanceState:Bundle?) {
+        super.onCreate(savedInstanceState)
+        if(!packageName.endsWith(".qa"))window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val origin=BuildConfig.CIRCLE_ORIGIN
+        if(origin.isNotEmpty())runCatching {
+            codec=CircleInviteLinkCodec(origin)
+            controller=CircleConnectionController(CircleLocalStore(this),CirclePairingClient(CircleHttpsTransport(origin)))
+        }
+        if(intent.action==Intent.ACTION_VIEW){
+            incoming=intent.dataString?.let { codec?.decode(it) }
+            // Don't accept automatically, don't preserve the secret in saved instance state.
+            if(incoming==null)status="This invitation couldn't be opened. Ask for a new link."
+        }
+        if(controller==null){unavailable=true;render();return}
+        if(incoming!=null){render();return}
+        reload()
+    }
+    override fun onDestroy() {disposed=true;worker.shutdownNow();super.onDestroy()}
+    private fun background(color:Int)=GradientDrawable().apply {setColor(color);cornerRadius=dp(14).toFloat()}
+    private fun label(value:String,size:Float=16f,color:Int=ink,bold:Boolean=false)=TextView(this).apply {
+        text=value;textSize=size;setTextColor(color);setPadding(0,dp(5),0,dp(5))
+        if(bold)setTypeface(typeface,Typeface.BOLD)
+    }
+    private fun action(value:String,primary:Boolean=true,enabled:Boolean=true,onTap:()->Unit) {
+        panel.addView(Button(this).apply {
+            text=value;isAllCaps=false;textSize=16f;minHeight=dp(52);isEnabled=enabled
+            setTextColor(if(primary)Color.WHITE else teal);background=background(if(primary)teal else soft)
+            alpha=if(enabled)1f else .55f
+            setOnClickListener {onTap()}
+        },LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8)})
+    }
+    private fun render() {
+        panel=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(24),dp(20),dp(24));setBackgroundColor(canvas)
+            if(android.os.Build.VERSION.SDK_INT>=30)setOnApplyWindowInsetsListener { v,insets->
+                val bars=insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                v.setPadding(dp(20)+bars.left,dp(24)+bars.top,dp(20)+bars.right,dp(24)+bars.bottom);insets
+            }
+        }
+        val scroll=ScrollView(this).apply {isFillViewport=true;addView(panel)}
+        setContentView(scroll)
+        panel.addView(label("My circle",20f,teal,true))
+        if(unavailable){
+            panel.addView(label("Invite someone",28f,ink,true))
+            panel.addView(label("Invitations aren't available in this build yet. You can still send a little note by text.",16f,muted))
+            action("Back to My circle",false){finish()}
+            return
+        }
+        val link=incoming
+        if(link!=null){
+            panel.addView(label("Someone wants to connect",28f,ink,true))
+            panel.addView(label("Accept if you know who sent this invitation. You'll be able to send each other little notes. Your journals, routines and check-ins stay private.",16f,muted))
+            if(status.isNotBlank())panel.addView(label(status,16f,teal,true))
+            action(if(busy)"Connecting…" else "Accept invitation",true,!busy){
+                runOperation({ it.acceptLink(link.inviteId,link.secret,true) }) { result->
+                    if(result?.outcome==CirclePairOutcome.ACTIVE){
+                        incoming=null;status="You're connected.";loadValuesThenRender()
+                    }else {status="Couldn't confirm the connection. Try again or ask for a new link.";render()}
+                }
+            }
+            action("Not now",false,!busy){finish()}
+            return
+        }
+        panel.addView(label("Invite someone",28f,ink,true))
+        panel.addView(label("Send a private link to someone you trust. They open it and accept.",16f,muted))
+        if(status.isNotBlank())panel.addView(label(status,16f,teal,true))
+        if(busy){panel.addView(label("Give me a moment…",16f,muted));return}
+        if(count>0)panel.addView(label(if(count==1)"1 connection" else "$count connections",18f,ink,true))
+        if(enrolled){
+            action("Share invitation link"){
+                runOperation({ it.createLink(true) }) { result->
+                    val i=result?.inviteId;val s=result?.secret
+                    if(result?.outcome==CirclePairOutcome.OPEN&&i!=null&&s!=null){
+                        val linkToShare=CircleInviteLink(i,s);lastLink=linkToShare
+                        status="Invitation ready. Share it with the person you want to connect with."
+                        share(linkToShare);loadValuesThenRender()
+                    } else {status="Couldn't make an invitation right now. Try again later.";render()}
+                }
+            }
+            if(pending.isNotEmpty()){
+                panel.addView(label("Waiting for an answer",20f,ink,true))
+                pending.forEachIndexed { index,item->
+                    panel.addView(label(if(pending.size==1)"Invitation" else "Invitation "+(index+1),16f,muted))
+                    action("Check invitation",false){
+                        runOperation({ it.checkInvitation(item.inviteId) }) { result->
+                            status=when(result?.outcome){
+                                CirclePairOutcome.ACTIVE->"You're connected."
+                                CirclePairOutcome.CLOSED->"This invitation is closed."
+                                CirclePairOutcome.OPEN->"Still waiting for them to accept."
+                                else->"Couldn't check the invitation. Try again later."
+                            };loadValuesThenRender()
+                        }
+                    }
+                    lastLink?.takeIf { it.inviteId==item.inviteId&&item.expiresAt>System.currentTimeMillis() }?.let { saved->
+                        action("Share again",false){share(saved)}
+                    }
+                    action("Cancel invitation",false){
+                        runOperation({ it.cancelInvitation(item.inviteId) }) { result->
+                            status=if(result?.outcome==CirclePairOutcome.CANCELLED)"Invitation cancelled." else "Couldn't confirm cancellation. Check again."
+                            loadValuesThenRender()
+                        }
+                    }
+                }
+            }
+        } else panel.addView(label("This phone isn't set up to send invitations yet. You can open a link someone sends you.",16f,muted))
+        action("Back to My circle",false){finish()}
+    }
+    private fun share(link:CircleInviteLink) {
+        try {codec?.let { startActivity(it.shareIntent(link)) }}catch(_:Exception){status="Couldn't open sharing. Try again."}
+    }
+    private fun reload() { loadValuesThenRender() }
+    private fun loadValuesThenRender() {
+        runOperation({ Triple(it.isEnrolled(),it.connectedCount(),it.pendingInvites()) }) { snap->
+            if(snap!=null){enrolled=snap.first;count=snap.second;pending=snap.third}
+            else status="Couldn't open your connections. Try again later."
+            render()
+        }
+    }
+    private fun <T> runOperation(work:(CircleConnectionController)->T,done:(T?)->Unit) {
+        val ctl=controller?:return
+        if(busy||disposed)return
+        busy=true;render()
+        worker.execute {
+            val result=runCatching {work(ctl)}.getOrNull()
+            runOnUiThread {
+                if(!disposed&&!isFinishing){busy=false;done(result)}
+            }
+        }
+    }
+}
