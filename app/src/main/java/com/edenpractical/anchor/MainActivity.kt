@@ -344,8 +344,10 @@ class MainActivity : Activity() {
             row.addView(button("Quick check-in",false) { openTab("Check-in") },flexibleSlot())
             row.addView(button("Take a moment",false) { chooseGrounding() },flexibleSlot(true,true))
             panel.addView(row)
-            panel.addView(rowLink("Write a page"){openTab("My notebooks");if(JournalEntries.read(data).size<JournalEntries.MAX_ENTRIES)journalEditor(null)})
-            panel.addView(rowLink("My circle"){openTab("My circle")})
+            val links=flexibleRow()
+            links.addView(rowLink("My circle"){openTab("My circle")},flexibleSlot())
+            links.addView(rowLink("Write a page"){openTab("My notebooks");if(JournalEntries.read(data).size<JournalEntries.MAX_ENTRIES)journalEditor(null)},flexibleSlot(true,true))
+            panel.addView(links)
         }
         val pending=tasks.filter { status(it)=="UNCONFIRMED" }
         val recordedTasks=tasks.filter { status(it)!="UNCONFIRMED" }
@@ -637,7 +639,7 @@ class MainActivity : Activity() {
         val options=mutableListOf("Edit schedule","Support check-in reminder")
         if(t.kind!=TaskKind.CHECK_IN) options.add("NFC tag")
         options.add("Remove future reminders")
-        AlertDialog.Builder(this).setTitle(t.title).setItems(options.toTypedArray()) { _,which ->
+        ChoiceSheet.show(this, AlertDialog.Builder(this).setTitle(t.title).setItems(options.toTypedArray()) { _,which ->
             when(options[which]) {
                 "Edit schedule" -> taskDialog(t)
                 "Support check-in reminder" -> accountabilityDialog(t)
@@ -647,7 +649,7 @@ class MainActivity : Activity() {
                         if(persist { copy -> PrivateStore.putTasks(copy,PrivateStore.tasks(copy).filterNot { x -> x.id==t.id });Accountability.write(copy,t.id,null);NfcBindings.remove(copy,t.id);FocusMode.select(copy,t.id,false);MedicationDetails.remove(copy,t.id) }) { Reminders.cancel(this,t); render() }
                     }.show()
             }
-        }.setNegativeButton("Cancel",null).show()
+        }.setNegativeButton("Cancel",null))
     }
     private fun nfcSettings(task:DailyTask) {
         val paired=NfcBindings.read(data,task.id)!=null
@@ -2183,10 +2185,10 @@ class MainActivity : Activity() {
             addView(text("Take a moment",22f,ink,true))
             addView(text("Try one if it feels right. Stop if it makes you feel worse.",16f,muted))
         }
-        AlertDialog.Builder(this).setCustomTitle(heading)
+        ChoiceSheet.show(this, AlertDialog.Builder(this).setCustomTitle(heading)
             .setItems(cards.map { it.label }.toTypedArray()) { _,i -> showGrounding(cards[i],0) }
             .setNeutralButton("Reach out") { _,_ -> quickReachOut() }
-            .setNegativeButton("Not now",null).show()
+            .setNegativeButton("Not now",null))
     }
     private fun showGrounding(card:GroundingCard,index:Int) {
         val step=card.steps.getOrNull(index)?:return
@@ -2202,10 +2204,10 @@ class MainActivity : Activity() {
         }.show()
     }
     private fun quickReachOut() {
-        AlertDialog.Builder(this).setTitle("Hey, feel like talking to someone?")
+        ChoiceSheet.show(this, AlertDialog.Builder(this).setTitle("Hey, feel like talking to someone?")
             .setItems(ReachNeed.entries.map { it.label }.toTypedArray()) { _,i ->
                 chooseReachPerson(ReachNeed.entries[i],false)
-            }.setNegativeButton("Not now",null).show()
+            }.setNegativeButton("Not now",null))
     }
     private fun chooseReachPerson(need:ReachNeed,everyone:Boolean) {
         val people=SupportPeople.read(data)
@@ -2363,7 +2365,7 @@ class MainActivity : Activity() {
                 Toast.makeText(this,"No text messaging app available.",Toast.LENGTH_LONG).show()
             }
         }
-        AlertDialog.Builder(this).setTitle("A little note to "+person.name)
+        ChoiceSheet.show(this, AlertDialog.Builder(this).setTitle("A little note to "+person.name)
             .setItems((choices+listOf("Write my own…","Manage saved notes")).toTypedArray()) { _,index ->
                 when {
                     index<choices.size->openText(choices[index])
@@ -2406,7 +2408,7 @@ class MainActivity : Activity() {
                             }.setNegativeButton("Done",null).show()
                     }
                 }
-            }.setNegativeButton("Not now",null).show()
+            }.setNegativeButton("Not now",null))
     }
     private fun supportPeople() {
         section("Support people","Different people can help in different ways. Who feels right for what you need?")
