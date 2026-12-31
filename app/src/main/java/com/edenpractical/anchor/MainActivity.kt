@@ -290,6 +290,7 @@ class MainActivity : Activity() {
                 val selected=tab==destination || (tab in listOf("Mood history","Consistency") && destination=="History") || (tab in listOf("Support people","My Anchors","My resources","My safety plan","Appointments") && destination=="Plan") || (tab in listOf("Focus","Add task","My Balance") && destination=="Today") || (tab in listOf("Settings","Help","About","Personal preferences","Balance settings") && destination==settingsReturn) || (tab=="Reminders" && destination==(if(remindersReturn=="Today") "Today" else settingsReturn)) || (tab=="My circle" && destination==circleReturn)
                 val item=button(label,selected) { openTab(destination) }.apply {
                     textSize=12f; minHeight=dp(if(stackRows()) 48 else 56); setPadding(dp(2),dp(4),dp(2),dp(4))
+                    setSingleLine(true); maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
                     if(!stackRows()) {
                         val icon=AnchorIcon(label,if(selected) accent else muted,dp(23));icon.setBounds(0,0,dp(23),dp(23))
                         setCompoundDrawables(null,icon,null,null);compoundDrawablePadding=dp(3)
@@ -299,6 +300,13 @@ class MainActivity : Activity() {
                     background=RippleDrawable(ColorStateList.valueOf(Color.argb(42,18,109,112)),surface(if(selected) soft else paper,14),null)
                     isSelected=selected
                     contentDescription=if(selected) "$label, selected" else label
+                }
+                if(destination=="My notebooks") item.addOnLayoutChangeListener { _,left,_,right,_,_,_,_,_ ->
+                    val available=right-left-item.compoundPaddingLeft-item.compoundPaddingRight
+                    if(available>0) {
+                        val fitted=AnchorLayout.notebookTabLabel(available.toFloat(),item.paint.measureText("Notebooks"))
+                        if(item.text.toString()!=fitted)item.text=fitted
+                    }
                 }
                 navRow.addView(item,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2);marginEnd=dp(2) })
             }
@@ -2458,13 +2466,15 @@ class MainActivity : Activity() {
         content.addView(text("Anchor does not monitor emergencies. Keep urgent contacts and your care plan available outside the app.",14f,muted))
     }
     private fun supportPersonEditor(existing:SupportPerson?) {
-        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10)) }
+        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10));isFocusableInTouchMode=true }
         fun field(label:String,prompt:String,value:String,multi:Boolean=false):EditText {
             wrap.addView(text(label,15f,ink,true))
             return edit(prompt,value,multi).also { wrap.addView(it) }
         }
         val name=field("Name","Name or nickname",existing?.name.orEmpty())
-        val relation=field("Relationship (optional)","Friend, family, therapist…",existing?.relationship.orEmpty())
+        val relation=field("Relationship (optional)","Friend, family, therapist…",existing?.relationship.orEmpty(),true).apply {
+            minLines=2;maxLines=4;setHorizontallyScrolling(false)
+        }
         val phone=field("Phone (optional)","Number for text drafts",existing?.phone.orEmpty()).apply { inputType=InputType.TYPE_CLASS_PHONE }
         wrap.addView(text("What can I reach out about?",17f,ink,true))
         val selected=SupportSituation.entries.associateWith { situation ->
@@ -2486,7 +2496,13 @@ class MainActivity : Activity() {
                 }.show()
         }
         val dialog=builder.create()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        wrap.requestFocus()
         dialog.setOnShowListener {
+            dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT)
+            dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+            if(!ScreenPrivacy.allows(this))dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            wrap.requestFocus()
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val n=name.text.toString().trim()
                 val p=phone.text.toString().trim()
@@ -3033,15 +3049,28 @@ class MainActivity : Activity() {
                 empty.addView(text(if(historyFilter==2) "Your recorded routine answers will appear here." else if(all.isEmpty()) "Your check-ins and routine answers will appear here." else "Your check-ins will appear here when you save them.",15f,muted))
                 if(historyFilter!=2)empty.addView(button("Start a check-in",false){openTab("Check-in")})
             }
-            visible.sortedByDescending { it.second.optString("time") }.forEach { (check,x) ->
-                val entry=card(list)
-                entry.addView(text(readableTime(x.optString("time")),13f,muted))
-                entry.addView(text(if(check) x.optString("title","Check-in") else x.optString("title"),19f,ink,true))
-                entry.addView(text(if(check) feelings.getOrNull(x.optInt("mood")-1) ?: "Recorded feeling" else statusLabel(x.optString("status")),16f,accent,true))
-                if(!check && x.optString("method")=="NFC_ASSISTED") entry.addView(text("Checked in using your tag",13f,muted))
-                val photoId=x.optString("photoId")
-                if(!check && PhotoRecords.exists(data,photoId)) entry.addView(button("View photo",false) { reviewPhoto(photoId) })
-                if(check && x.optString("note").isNotBlank()) entry.addView(text(x.optString("note")))
+            val zone=ZoneId.systemDefault()
+            val groups=visible.sortedByDescending { it.second.optString("time") }.groupBy { (_,x) ->
+                runCatching { Instant.parse(x.optString("time")).atZone(zone).toLocalDate() }.getOrNull()
+            }
+            groups.forEach { (date,items) ->
+                groupHeading(date?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)) ?: "Other dates",list)
+                val dayCard=card(list)
+                items.forEachIndexed { index,(check,x) ->
+                    if(index>0)dayCard.addView(View(this).apply { setBackgroundColor(Color.rgb(218,232,226)) },
+                        LinearLayout.LayoutParams(-1,dp(1)).apply { topMargin=dp(8);bottomMargin=dp(8) })
+                    val title=if(check) x.optString("title","Check-in") else x.optString("title")
+                    dayCard.addView(text(title,17f,ink,true))
+                    val time=runCatching { Instant.parse(x.optString("time")).atZone(zone).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)) }.getOrElse { readableTime(x.optString("time")) }
+                    val summary=flexibleRow()
+                    summary.addView(text(time,13f,muted).apply { contentDescription=readableTime(x.optString("time")) },flexibleSlot())
+                    summary.addView(text(if(check) feelings.getOrNull(x.optInt("mood")-1) ?: "Recorded feeling" else statusLabel(x.optString("status")),15f,accent,true),flexibleSlot(true,true))
+                    dayCard.addView(summary)
+                    if(!check && x.optString("method")=="NFC_ASSISTED") dayCard.addView(text("Checked in using your tag",13f,muted))
+                    val photoId=x.optString("photoId")
+                    if(!check && PhotoRecords.exists(data,photoId)) dayCard.addView(rowLink("View photo") { reviewPhoto(photoId) })
+                    if(check && x.optString("note").isNotBlank()) dayCard.addView(text(x.optString("note")))
+                }
             }
         }
         groupHeading("Recent entries")

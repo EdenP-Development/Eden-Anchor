@@ -25,6 +25,20 @@ class InteractionNavigationTest {
         else -> emptyList()
     }
     private fun find(v:View,label:String)=labels(v).firstOrNull { it.text.toString()==label }
+    @Test fun notebookNavigationAdaptsToActualLabelWidth() {
+        assertEquals("Journal",AnchorLayout.notebookTabLabel(72f,86f))
+        assertEquals("Notebooks",AnchorLayout.notebookTabLabel(90f,86f))
+        val i=InstrumentationRegistry.getInstrumentation()
+        val a=i.startActivitySync(Intent(i.targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            i.waitForIdleSync()
+            i.runOnMainSync {
+                val nav=labels(a.window.decorView).first { it is Button && it.contentDescription?.toString()?.startsWith("Notebooks")==true }
+                assertEquals(1,nav.maxLines)
+                assertTrue(nav.text.toString() in listOf("Notebooks","Journal"))
+            }
+        } finally {i.runOnMainSync {a.finish()}}
+    }
     @Test fun choiceSheetKeepsNativeSelectionAndCancelAndHonorsPrivacy() {
         val i=InstrumentationRegistry.getInstrumentation()
         val ctx=i.targetContext
@@ -77,6 +91,7 @@ class InteractionNavigationTest {
                     fun named(label:String)=find(a.window.decorView,label)
                     assertNotNull(named("Synthetic routine entry"))
                     assertNotNull(named("Synthetic check-in entry"))
+                    assertSame(named("Synthetic routine entry")!!.parent,named("Synthetic check-in entry")!!.parent)
                     val check=named("Check-ins") as Button
                     check.performClick()
                     assertTrue(check.isSelected)

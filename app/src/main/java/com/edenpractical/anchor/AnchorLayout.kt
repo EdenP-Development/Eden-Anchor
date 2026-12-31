@@ -4,6 +4,8 @@ package com.edenpractical.anchor
 object AnchorLayout {
     fun stack(widthDp:Int,fontScale:Float):Boolean =
         (widthDp in 1..359) || fontScale>=1.3f
+    /** Preserve full accessible name; shorten visually only when the measured label would not fit. */
+    fun notebookTabLabel(available:Float,fullWidth:Float):String = if(fullWidth<=available) "Notebooks" else "Journal"
     fun calendarColumns(widthDp:Int,fontScale:Float):Int = when {
         widthDp in 1..339 || fontScale>=1.7f -> 3
         stack(widthDp,fontScale) -> 4
