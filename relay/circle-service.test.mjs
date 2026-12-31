@@ -4,6 +4,7 @@ import {DatabaseSync} from "node:sqlite";
 import {makePrivateCircleService,publicCirclePage} from "./circle-service.mjs";
 import {makeWebCircleClient,parseWebInvite} from "./circle-web-client.mjs";
 import {makeCircleWebSession} from "./circle-web-session.mjs";
+import {makeWebInbox} from "./circle-web-inbox.mjs";
 const origin="https://example.invalid",now=1800000000000,key="a".repeat(64);
 const id=n=>n.toString(16).padStart(64,"0");
 function fixture(t,enabled=true,bootstrapGrant,operatorKey=key){
@@ -170,20 +171,71 @@ test("browser session survives client recreation without a script-visible token"
   adapter=newAdapter();
   assert.equal((await web("status",{})).status,401);
   assert.equal((await web("status",{},cookie+"; "+cookie)).status,401);
-  assert.deepEqual(await (await web("status",{},cookie)).json(),{result:"connected",incomingPaused:false});
+  const statusBody=await (await web("status",{},cookie)).json();
+  assert.equal(statusBody.result,"connected");assert.equal(statusBody.incomingPaused,false);
+  assert.match(statusBody.scope,/^[a-f0-9]{64}$/);assert.equal(cookie.includes(statusBody.scope),false);
   assert.equal((await web("accept",accept,cookie)).status,409);
   assert.equal((await web("send",{eventId:id(8),kind:"heart",createdAt:now},cookie)).status,202);
   const [,next]=await f.call("/v1/circle/signals/next",first.token,{});
   assert.equal(next.signal.kind,"heart");
   const [,pair]=await f.call("/v1/circle/invite/status",first.token,{inviteId:invite.inviteId});
   assert.equal((await f.call("/v1/circle/signals/send",first.token,{pairId:pair.pairId,eventId:id(41),kind:"love",revision:pair.revision,createdAt:now}))[0],202);
-  assert.deepEqual(await (await web("peek",{},cookie)).json(),{result:"available",kind:"love"});
-  assert.deepEqual(await (await web("peek",{},cookie)).json(),{result:"available",kind:"love"});
-  assert.deepEqual(await (await web("pause",{paused:true},cookie)).json(),{result:"connected",incomingPaused:true});
+  const expected={result:"available",kind:"love",eventId:id(41),createdAt:now,expiresAt:now+86400000,revision:pair.revision,scope:statusBody.scope};
+  assert.deepEqual(await (await web("peek",{},cookie)).json(),expected);
+  assert.deepEqual(await (await web("peek",{},cookie)).json(),expected);
+  assert.equal((await web("ack",{scope:id(999),eventId:id(41),revision:pair.revision},cookie)).status,409);
+  assert.equal((await web("ack",{scope:statusBody.scope,eventId:id(41),revision:pair.revision},cookie,"https://other.invalid")).status,403);
+  const rows=new Map();let fail=true,loseAck=false,loseAfterAck=false,acks=0;
+  const store={putOnce:async note=>{
+    if(fail)throw new Error("Synthetic storage failure");
+    const k=note.scope+note.eventId,old=rows.get(k);
+    if(old){assert.deepEqual(old,note);return false}
+    rows.set(k,note);return true;
+  }};
+  const inbox=()=>makeWebInbox({origin,clock:()=>now,store,fetcher:async(url,options)=>{
+    assert.equal(options.credentials,"same-origin");assert.equal(options.redirect,"error");
+    const route=new URL(url).pathname.split("/").at(-1),body=JSON.parse(options.body);
+    if(route==="ack"){acks++;assert.equal(rows.has(body.scope+body.eventId),true);if(loseAck)throw new Error("before server receives ACK")}
+    const response=await web(route,body,cookie);
+    if(route==="ack"&&loseAfterAck)throw new Error("after server receives ACK");
+    return response;
+  }});
+  assert.deepEqual(await inbox().check(),{result:"not_saved"});assert.equal(acks,0);
+  fail=false;loseAck=true;
+  assert.deepEqual(await inbox().check(),{result:"saved",kind:"love",acknowledged:false});
+  assert.equal(rows.size,1);
+  loseAck=false;adapter=newAdapter();
+  assert.deepEqual(await inbox().check(),{result:"already_saved",kind:"love",acknowledged:true});
+  assert.equal(rows.size,1);
+  assert.deepEqual(await inbox().check(),{result:"empty"});
+  assert.equal((await f.call("/v1/circle/signals/send",first.token,{pairId:pair.pairId,eventId:id(42),kind:"hug",revision:pair.revision,createdAt:now}))[0],202);
+  loseAfterAck=true;
+  assert.deepEqual(await inbox().check(),{result:"saved",kind:"hug",acknowledged:false});
+  assert.equal(rows.size,2);
+  assert.deepEqual(await inbox().check(),{result:"empty"}); // durable record survived the lost response
+  assert.deepEqual(await (await web("pause",{paused:true},cookie)).json(),{result:"connected",incomingPaused:true,scope:statusBody.scope});
   assert.equal((await web("peek",{},cookie)).status,409);
   const gone=await web("disconnect",{},cookie);
   assert.deepEqual(await gone.json(),{result:"disconnected"});
   assert.match(gone.headers.get("set-cookie"),/Max-Age=0$/);
   assert.equal((await web("send",{eventId:id(9),kind:"heart",createdAt:now},cookie)).status,503);
   assert.deepEqual(await (await web("forget",{},cookie)).json(),{result:"forgotten"});
+});
+
+
+test("web inbox waits for store commit and rejects an invalid signal before acknowledgement",async()=>{
+  const note={result:"available",scope:id(8),eventId:id(9),kind:"heart",revision:1,createdAt:now,expiresAt:now+86400000};
+  let commit,acks=0;
+  const pending=new Promise(resolve=>{commit=resolve});
+  const inbox=makeWebInbox({origin,clock:()=>now,store:{putOnce:()=>pending},fetcher:async(url)=>{
+    if(url.endsWith("/peek"))return Response.json(note);
+    acks++;return Response.json({result:"removed"});
+  }});
+  const first=inbox.check();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(await inbox.check(),{result:"busy"});assert.equal(acks,0);
+  commit(true);
+  assert.deepEqual(await first,{result:"saved",kind:"heart",acknowledged:true});assert.equal(acks,1);
+  const bad=makeWebInbox({origin,clock:()=>now,store:{putOnce(){assert.fail("invalid record persisted")}},fetcher:async()=>Response.json({...note,kind:"private free text"})});
+  assert.deepEqual(await bad.check(),{result:"unconfirmed"});
 });

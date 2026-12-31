@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>Anchor synthetic IndexedDB test</title>
+<pre id="result">Running</pre>
+<script type="module">
+import {makeIndexedDbInbox} from "./circle-web-inbox.mjs";
+const id=n=>n.toString(16).padStart(64,"0"),now=Date.now();
+const note=n=>({scope:id(1),eventId:id(n),kind:"heart",revision:1,createdAt:now,expiresAt:now+86400000});
+const assert=(ok,label)=>{if(!ok)throw new Error(label)};
+try{
+ const first=makeIndexedDbInbox();await first.clear();
+ assert(await first.putOnce(note(2),now)===true,"first commit");
+ const reopened=makeIndexedDbInbox();
+ assert(await reopened.putOnce(note(2),now)===false,"recreated store deduplication");
+ let conflict=false;try{await reopened.putOnce({...note(2),kind:"love"},now)}catch{conflict=true}
+ assert(conflict,"conflict rejected");
+ for(let i=3;i<=67;i++)assert(await reopened.putOnce(note(i),now)===true,"bounded put");
+ const db=await new Promise((resolve,reject)=>{const req=indexedDB.open("anchor-circle-inbox",1);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
+ const readCount=()=>new Promise((resolve,reject)=>{const req=db.transaction("notes").objectStore("notes").count();req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
+ assert(await readCount()===64,"bounded count");
+ await reopened.clear();
+ assert(await readCount()===0,"clear");
+ db.close();
+ document.getElementById("result").textContent="PASS: commit, reopen, deduplication, conflict rejection, 64-note cap, clear";
+}catch(e){document.getElementById("result").textContent="FAIL: "+e.message}
+</script>
