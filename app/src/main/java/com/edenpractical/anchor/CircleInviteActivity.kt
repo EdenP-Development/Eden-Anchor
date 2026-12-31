@@ -133,7 +133,8 @@ class CircleInviteActivity:Activity() {
             panel.addView(label(if(count==1)"You're connected" else "$count connections",20f,ink,true))
             val person=connectedPairs.singleOrNull()
             if(person!=null){
-                action("Send a little note"){chooseNote(person.pairId)}
+                action("❤️  Send a heart"){sendNote(person.pairId,CircleSignal.HEART)}
+                action("Send a little note",false){chooseNote(person.pairId)}
                 action(if(person.incomingPaused)"Resume incoming notes" else "Pause incoming notes",false){
                     runOperation({ it.pause(person.pairId,!person.incomingPaused) }) { result->
                         status=if(result?.outcome==CirclePairOutcome.ACTIVE)
@@ -210,12 +211,14 @@ class CircleInviteActivity:Activity() {
         val choices=CircleSignal.entries
         AlertDialog.Builder(this).setTitle("What would you like to say?")
             .setItems(choices.map { it.message }.toTypedArray()){_,index->
-                val kind=choices[index]
-                runOperation({ signalClient?.send(pairId,kind) ?: CircleClientResult.UNCONFIRMED }) { result->
-                    status=if(result==CircleClientResult.QUEUED)"Your note is ready for them to receive." else "Couldn't confirm that the note was sent."
-                    loadValuesThenRender()
-                }
+                sendNote(pairId,choices[index])
             }.setNegativeButton("Not now",null).show()
+    }
+    private fun sendNote(pairId:String,kind:CircleSignal) {
+        runOperation({ signalClient?.send(pairId,kind) ?: CircleClientResult.UNCONFIRMED }) { result->
+            status=if(result==CircleClientResult.QUEUED)"Your note is ready for them to receive." else "Couldn't confirm that the note was sent."
+            loadValuesThenRender()
+        }
     }
     private fun share(link:CircleInviteLink) {
         try {codec?.let { startActivity(it.shareIntent(link)) }}catch(_:Exception){status="Couldn't open sharing. Try again."}

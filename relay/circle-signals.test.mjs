@@ -107,3 +107,21 @@ test("queue survives ledger reinitialization and concurrent duplicate claim is b
   assert.deepEqual(Object.keys(f.db.prepare("SELECT * FROM circle_signals").get()).sort(),
     ["created_at","event_id","expires_at","kind","pair_id","queued_at","recipient","revision","sender"]);
 });
+
+test("upgrade existing fixed-signal queue without losing notes; send a heart",async t=>{
+  const f=await fixture(t), e=f.event(1);
+  // Recreate the legacy schema before reopening the ledger.
+  const schema=f.db.prepare("SELECT sql FROM sqlite_master WHERE name='circle_signals'").get().sql;
+  f.db.exec("DROP TABLE circle_signals");
+  f.db.exec(schema.replace(",'heart'",""));
+  assert.equal((await f.enqueue(f.a,e)).result,"queued");
+  const upgraded=new CircleLedger(f.adapter);
+  const received=await upgraded.nextSignalWithCredential({registry:f.registry,token:f.b.token,now});
+  assert.equal(received.signal.kind,"love");
+  assert.equal((await upgraded.acknowledgeSignalWithCredential({registry:f.registry,token:f.b.token,pairId:e.pairId,eventId:e.eventId,revision:e.revision,now})).result,"removed");
+  const heart=f.event(2,"heart");
+  assert.equal((await upgraded.enqueueWithCredential({registry:f.registry,token:f.a.token,event:heart,now})).result,"queued");
+  assert.equal((await upgraded.nextSignalWithCredential({registry:f.registry,token:f.b.token,now})).signal.kind,"heart");
+  assert.equal(connectionText("heart"),"❤️");
+  assert.equal((await new CircleLedger(f.adapter).nextSignalWithCredential({registry:f.registry,token:f.b.token,now})).signal.kind,"heart");
+});
