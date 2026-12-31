@@ -36,9 +36,16 @@ try{
     check(prepared.status===200&&prepared.body.result==="prepared","prepare failed");
     noScriptCookie();
     check((await post("accept",body,"omit")).body.result==="not_prepared","accepted without pending cookie");
-    let lost=false;
-    try{await post("accept",body)}catch{lost=true}
-    check(lost,"commit response was not lost");
+    let lost=false,unexpected;
+    try{
+      const response=await post("accept",body);
+      // Chromium may retry a transport-level interruption. A retry must never
+      // claim a new connection. The server separately asserts the committed
+      // response was actually dropped exactly once.
+      lost=response.status===409&&response.body.result==="unconfirmed";
+      unexpected=response.status+":"+String(response.body.result).slice(0,32);
+    }catch{lost=true}
+    check(lost,"commit response was not lost: "+(unexpected??"unknown"));
     sessionStorage.setItem("anchor-smoke-stage","recover");
     location.reload();
   }
