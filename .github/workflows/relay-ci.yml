@@ -27,3 +27,9 @@ jobs:
           export CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           test -x "$CHROME_BIN"
           node relay/circle-web-inbox-smoke.mjs
+      - name: Browser invite HTTPS cookie smoke
+        run: |
+          set -euo pipefail
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -x "$CHROME_BIN"
+          node relay/circle-web-cookie-smoke.mjs
