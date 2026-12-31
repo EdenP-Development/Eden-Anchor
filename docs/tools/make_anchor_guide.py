@@ -43,7 +43,7 @@ def feature(x,top,w,h,heading,body):
     assert end>=top-h+7,(heading,end,top-h)
 bg(1)
 title('Eden Anchor',M,733,34,teal)
-intro='I made this app to help with things like remembering to take medication, keeping up with a daily routine, writing things down, and knowing who to reach out to when you need help. Life gets busy, and sometimes things just get hard. I hope having these tools in one place can make life a little easier for my wife, myself, and anyone else who finds them useful.'
+intro='I made this app to help with things like remembering to take medication, keeping up with a daily routine, writing things down, and knowing who to reach out to when you need help. Life gets busy, and sometimes things just get hard. I hope having it all in one place makes things a little easier for us.'
 y=para(intro,M,704,CW,12,17)
 title('Some of what it does',M,y-24,18)
 top=y-36; w=(CW-12)/2; h=86
