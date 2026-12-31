@@ -62,7 +62,7 @@ class CircleInviteActivity:Activity() {
     private fun action(value:String,primary:Boolean=true,enabled:Boolean=true,onTap:()->Unit) {
         panel.addView(Button(this).apply {
             text=value;isAllCaps=false;textSize=16f;minHeight=dp(52);isEnabled=enabled
-            setTextColor(if(primary)Color.WHITE else teal);background=background(if(primary)teal else soft)
+            setTextColor(if(primary)Color.WHITE else teal);background=this@CircleInviteActivity.background(if(primary)teal else soft)
             alpha=if(enabled)1f else .55f
             setOnClickListener {onTap()}
         },LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8)})
