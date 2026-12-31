@@ -298,8 +298,7 @@ class MainActivity : Activity() {
         val support=flexibleRow()
         support.addView(button("Reach out",false){quickReachOut()},flexibleSlot())
         support.addView(button("My safety plan",false){openTab("My safety plan")},flexibleSlot(true,true))
-        content.addView(support)
-        content.addView(button("My circle",false){openTab("My circle")})
+        content.addView(support,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) })
         val allTasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
         val tasks=allTasks.filter { it.occursOn(day) }
         fun status(t:DailyTask)=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
@@ -323,7 +322,11 @@ class MainActivity : Activity() {
             val row=flexibleRow()
             row.addView(button("Quick check-in",false) { openTab("Check-in") },flexibleSlot())
             row.addView(button("Take a moment",false) { chooseGrounding() },flexibleSlot(true,true))
-            content.addView(row,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(2);bottomMargin=dp(10) })
+            content.addView(row,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(2);bottomMargin=dp(6) })
+            val everyday=flexibleRow()
+            everyday.addView(button("My circle",false){openTab("My circle")},flexibleSlot())
+            everyday.addView(button(focusLabel,false){openTab("Focus")},flexibleSlot(true,true))
+            content.addView(everyday,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
         }
         val pending=tasks.filter { status(it)=="UNCONFIRMED" }
         val recordedTasks=tasks.filter { status(it)!="UNCONFIRMED" }
@@ -431,7 +434,6 @@ class MainActivity : Activity() {
             panel.addView(text(appointmentTime(upcoming),15f,muted))
             panel.addView(button("Appointments & refills",false) { openTab("Appointments") })
         }
-        content.addView(button(focusLabel,false) { openTab("Focus") })
         if(data.optBoolean("showConsistency",true)) {
             val streak=consistencySummary(false)
             val label=if(streak.current==0) "See my progress" else "${streak.current} day check-in streak"
@@ -830,17 +832,24 @@ class MainActivity : Activity() {
     }
     private fun settingsMenu() {
         section("Settings")
-        val menu=card()
-        menu.addView(button("Reminder settings",false) { openTab("Reminders") })
-        menu.addView(button("Personal preferences",false) { openTab("Personal preferences") })
-        menu.addView(button("Import a starter profile",false) { chooseStarterProfile() })
-        menu.addView(button("Reset starter profile",false) { resetStarterProfile() })
-        menu.addView(button("Keep a copy of my notebook",false) { chooseNotebookBackup() })
-        menu.addView(button("Bring back my notebook",false) { chooseNotebookRestore() })
-        menu.addView(button("Phone time & balance",false) { openTab("Balance settings") })
-        menu.addView(button("Help & setup",false) { openTab("Help") })
-        menu.addView(button("A little guide to Anchor",false) { showGuide() })
-        menu.addView(button("Updates",false) { showUpdateDetails=false;openTab("About") })
+        val everyday=card()
+        everyday.addView(text("Make it yours",18f,ink,true))
+        everyday.addView(button("Reminder settings",false) { openTab("Reminders") })
+        everyday.addView(button("Personal preferences",false) { openTab("Personal preferences") })
+        everyday.addView(button("Phone time & balance",false) { openTab("Balance settings") })
+        val notebook=card()
+        notebook.addView(text("Your notebook",18f,ink,true))
+        notebook.addView(button("Keep a copy of my notebook",false) { chooseNotebookBackup() })
+        notebook.addView(button("Bring back my notebook",false) { chooseNotebookRestore() })
+        val profile=card()
+        profile.addView(text("Starter profiles",18f,ink,true))
+        profile.addView(button("Import a starter profile",false) { chooseStarterProfile() })
+        profile.addView(button("Reset starter profile",false) { resetStarterProfile() })
+        val help=card()
+        help.addView(text("Help and updates",18f,ink,true))
+        help.addView(button("Help & setup",false) { openTab("Help") })
+        help.addView(button("A little guide to Anchor",false) { showGuide() })
+        help.addView(button("Updates",false) { showUpdateDetails=false;openTab("About") })
         content.addView(button("Back to my notebook",false) { openTab(settingsReturn) })
     }
     private fun chooseNotebookBackup() {
@@ -1609,11 +1618,11 @@ class MainActivity : Activity() {
         immediate.addView(button("Reach out") { quickReachOut() },flexibleSlot())
         immediate.addView(button("My safety plan",false) { openTab("My safety plan") },flexibleSlot(true,true))
         support.addView(immediate)
-        val tools=flexibleRow()
-        tools.addView(button("Take a moment",false) { chooseGrounding() },flexibleSlot())
-        tools.addView(button("Who I can reach out to",false) { supportSituation=null;openTab("Support people") },flexibleSlot(true,true))
-        support.addView(tools)
-        support.addView(button("My circle",false){openTab("My circle")})
+        support.addView(button("Take a moment",false){chooseGrounding()})
+        val peopleTools=flexibleRow()
+        peopleTools.addView(button("Who I can reach out to",false){supportSituation=null;openTab("Support people")},flexibleSlot())
+        peopleTools.addView(button("My circle",false){openTab("My circle")},flexibleSlot(true,true))
+        support.addView(peopleTools,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(6) })
         support.addView(text(if(people.isEmpty()) "Add someone you trust when you're ready." else "${people.size} people in your circle",14f,muted))
         fields.forEachIndexed { i,(key,label) ->
             val value=previous.optString(key,"").trim()
@@ -2243,12 +2252,13 @@ class MainActivity : Activity() {
             empty.addView(button("Add someone"){supportPersonEditor(null)})
         } else {
             content.addView(text("Send a little note",18f,ink,true))
+            content.addView(text("Choose a person, then a note. Your texting app opens so you can decide whether to send it.",14f,muted))
             people.forEach { person ->
                 val panel=card()
                 panel.addView(text(person.name,20f,ink,true))
                 if(person.relationship.isNotBlank())panel.addView(text(person.relationship,15f,muted))
                 if(SupportContactActions.available(person.phone)) {
-                    panel.addView(button("Send a little note"){chooseCircleNote(person.id)}.apply {
+                    panel.addView(button("Send a little note",false){chooseCircleNote(person.id)}.apply {
                         contentDescription="Send a little note to "+person.name
                     })
                 } else {
@@ -2258,7 +2268,7 @@ class MainActivity : Activity() {
             }
             content.addView(button("+ Add someone",false){supportPersonEditor(null)})
         }
-        content.addView(text("Your texting app opens with the message ready. You decide whether to send it. Direct messages in Anchor aren't available yet.",14f,muted))
+        content.addView(text("Direct messages in Anchor aren't available yet. Nothing is sent automatically.",14f,muted))
         content.addView(button("Support people",false){supportSituation=null;openTab("Support people")})
     }
     private fun chooseCircleNote(id:String) {
