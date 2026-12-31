@@ -18,6 +18,27 @@ enum class ReachNeed(val label:String,val situations:Set<SupportSituation>,val p
         "Something good happened today. Can I tell you about it?",
         "Hey, this made me smile and I wanted to share it.",
         "I've got a little bit of good news!")),
+    DAY_SHARE("Tell someone about my day",emptySet(),listOf(
+        "Can I tell you about something that happened today?",
+        "I've got a bit of my day I'd like to share with you.",
+        "There's something from today I wanted to tell you about when you have time.",
+        "I thought of something I wanted to talk to you about today.",
+        "Got a moment later? I'd like to tell you a little about my day.",
+        "I want to share one of the little things that happened today.")),
+    DAY_ASK("Ask about someone's day",emptySet(),listOf(
+        "What was the best part of your day?",
+        "How did today go for you? I'd like to hear a little about it.",
+        "Anything funny or unexpected happen today?",
+        "What was on your mind most today?",
+        "Was there something you were looking forward to today? How did it go?",
+        "What's one thing from your day you'd like to tell me about?")),
+    DAY_BOTH("Catch up with each other",emptySet(),listOf(
+        "I'd like to hear about your day, and tell you a little about mine.",
+        "Let's catch up when you have a minute. How have things been going?",
+        "Can we tell each other a little about what we've been up to?",
+        "I'd like to share a good moment from my day. What about yours?",
+        "Want to swap a little story about today?",
+        "When we're both free, I'd love to hear what today was like for you.")),
     LISTEN("I just need someone to listen",setOf(SupportSituation.LISTENING),listOf(
         "Can I talk to you for a bit? I think I just need someone to listen.",
         "I've got some things on my mind. Could I tell you about them?",
@@ -46,6 +67,13 @@ enum class ReachNeed(val label:String,val situations:Set<SupportSituation>,val p
         "I'm having a hard moment. I don't know how to explain it yet. Can we talk?",
         "I don't quite know what I need, but I'd like someone to talk to.",
         "Something's on my mind and I can't find the words yet. Could you check in with me?"));
+
+    fun writingIdea():String? = when(this) {
+        DAY_SHARE -> "Think of one moment, even an ordinary one. What happened, and what would you like them to know?"
+        DAY_ASK -> "Ask about something they did, noticed or enjoyed. Give them room to answer when they can."
+        DAY_BOTH -> "Share one thing about your day, then make room for theirs. It doesn't have to be a big story."
+        else -> null
+    }
 
     fun matches(people:List<SupportPerson>):List<SupportPerson> =
         if(situations.isEmpty()) people else people.filter { person -> person.situations.any { it in situations } }
