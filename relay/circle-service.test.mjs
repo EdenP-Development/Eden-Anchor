@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {makePrivateCircleService,publicCirclePage} from "./circle-service.mjs";
 import {makeWebCircleClient,parseWebInvite} from "./circle-web-client.mjs";
+import {makeCircleWebSession} from "./circle-web-session.mjs";
 const origin="https://example.invalid",now=1800000000000,key="a".repeat(64);
 const id=n=>n.toString(16).padStart(64,"0");
 function fixture(t,enabled=true,bootstrapGrant,operatorKey=key){
@@ -139,4 +140,50 @@ test("browser invite parser rejects wrong origin, path, query and malformed frag
       origin+"/circle/invite#"+fragment+".x","http://example.invalid/circle/invite#"+fragment,
       "https://user@example.invalid/circle/invite#"+fragment,origin+"/circle/invite#"+id(1)])
     assert.equal(parseWebInvite(link,origin),null);
+});
+
+test("browser session survives client recreation without a script-visible token",async t=>{
+  const f=fixture(t);
+  const [,grant]=await f.call("/v1/operator/enrollment/approve",key);
+  const [,first]=await f.call("/v1/circle/enrollment/redeem",null,{code:grant.code,consent:true});
+  const [,invite]=await f.call("/v1/circle/invite/create-link",first.token,{consent:true});
+  const newAdapter=()=>makeCircleWebSession({origin,clock:()=>now,handle:async req=>{
+    const [status,body]=await f.call(new URL(req.url).pathname,req.headers.get("authorization")?.slice(7),await req.json());
+    return Response.json(body,{status});
+  }});
+  let adapter=newAdapter();
+  async function web(route,body,sessionCookie,from=origin,site="same-origin",method="POST"){
+    return adapter(new Request(origin+"/v1/web/"+route,{method,headers:{"content-type":"application/json",origin:from,"sec-fetch-site":site,
+      ...(sessionCookie?{cookie:sessionCookie}:{})},...(method==="POST"?{body:JSON.stringify(body)}:{})}));
+  }
+  const accept={inviteId:invite.inviteId,secret:invite.secret,consent:true};
+  assert.equal((await web("accept",accept,null,"https://other.invalid")).status,403);
+  assert.equal((await web("accept",accept,null,origin,"cross-site")).status,403);
+  assert.equal((await web("accept",{...accept,consent:false})).status,400);
+  assert.equal((await web("accept",accept,null,origin,"same-origin","GET")).status,405);
+  const r=await web("accept",accept);
+  assert.equal(r.status,201);assert.deepEqual(await r.json(),{result:"connected"});
+  assert.equal(r.headers.get("cache-control"),"no-store");
+  const set=r.headers.get("set-cookie");
+  assert.match(set,/^__Host-AnchorCircle=[a-f0-9]{64}\.[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=7776000$/);
+  const cookie=set.split(";")[0];
+  adapter=newAdapter();
+  assert.equal((await web("status",{})).status,401);
+  assert.equal((await web("status",{},cookie+"; "+cookie)).status,401);
+  assert.deepEqual(await (await web("status",{},cookie)).json(),{result:"connected",incomingPaused:false});
+  assert.equal((await web("accept",accept,cookie)).status,409);
+  assert.equal((await web("send",{eventId:id(8),kind:"heart",createdAt:now},cookie)).status,202);
+  const [,next]=await f.call("/v1/circle/signals/next",first.token,{});
+  assert.equal(next.signal.kind,"heart");
+  const [,pair]=await f.call("/v1/circle/invite/status",first.token,{inviteId:invite.inviteId});
+  assert.equal((await f.call("/v1/circle/signals/send",first.token,{pairId:pair.pairId,eventId:id(41),kind:"love",revision:pair.revision,createdAt:now}))[0],202);
+  assert.deepEqual(await (await web("peek",{},cookie)).json(),{result:"available",kind:"love"});
+  assert.deepEqual(await (await web("peek",{},cookie)).json(),{result:"available",kind:"love"});
+  assert.deepEqual(await (await web("pause",{paused:true},cookie)).json(),{result:"connected",incomingPaused:true});
+  assert.equal((await web("peek",{},cookie)).status,409);
+  const gone=await web("disconnect",{},cookie);
+  assert.deepEqual(await gone.json(),{result:"disconnected"});
+  assert.match(gone.headers.get("set-cookie"),/Max-Age=0$/);
+  assert.equal((await web("send",{eventId:id(9),kind:"heart",createdAt:now},cookie)).status,503);
+  assert.deepEqual(await (await web("forget",{},cookie)).json(),{result:"forgotten"});
 });
