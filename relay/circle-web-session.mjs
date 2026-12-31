@@ -1,24 +1,25 @@
-// EA-WEB03A: synthetic-only same-origin HttpOnly session adapter.
+// EA-WEB04B: synthetic-only same-origin HttpOnly session adapter.
 // Not registered with circle-worker; never use with real invites before review.
 import {boundedJson,keys,id,reply} from "./circle-signal-adapter.mjs";
 import {privateOrigin} from "./circle-service.mjs";
-const NAME="__Host-AnchorCircle";
+const NAME="__Host-AnchorCircle",PENDING="__Host-AnchorPending";
 const prefix="/v1/web/";
-const routes=new Set(["accept","status","send","peek","ack","pause","disconnect","forget"]);
+const routes=new Set(["prepare","accept","recover","status","send","peek","ack","pause","disconnect","forget"]);
 const kinds=new Set(["thinking_of_you","love","hug","here_for_you","talk_when_free","heart"]);
-const TTL=90*86400000;
-const cookie=(token,pairId,age)=>NAME+"="+token+"."+pairId+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+age;
-const clear=NAME+"=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0";
-function session(header){
-  const matching=(header??"").split(";").map(s=>s.trim()).filter(s=>s.startsWith(NAME+"="));
+const TTL=90*86400000,PENDING_TTL=300000;
+const enrollmentRoutes=new Set(["prepare","accept","recover"]);
+const cookie=(name,token,pairId,age)=>name+"="+token+"."+pairId+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+age;
+const clear=name=>name+"=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0";
+function session(header,name=NAME){
+  const matching=(header??"").split(";").map(s=>s.trim()).filter(s=>s.startsWith(name+"="));
   if(!matching.length)return {state:"missing"};
   if(matching.length!==1)return {state:"invalid"};
-  const [token,pairId,...rest]=matching[0].slice(NAME.length+1).split(".");
+  const [token,pairId,...rest]=matching[0].slice(name.length+1).split(".");
   return id(token)&&id(pairId)&&!rest.length?{state:"valid",token,pairId}:{state:"invalid"};
 }
 function result(name,status=200,extra={},setCookie){
   const r=reply(name,status,extra);
-  if(setCookie)r.headers.set("set-cookie",setCookie);
+  if(setCookie)for(const value of Array.isArray(setCookie)?setCookie:[setCookie])r.headers.append("set-cookie",value);
   return r;
 }
 const safeInt=n=>Number.isSafeInteger(n)&&n>=0;
@@ -27,8 +28,10 @@ async function inboxScope(s){
   const bytes=new TextEncoder().encode("anchor-web-inbox-v1:"+s.token+":"+s.pairId);
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
 }
-export function makeCircleWebSession({origin,handle,clock=Date.now}){
+export function makeCircleWebSession({origin,handle,enrollment,admit,clock=Date.now}){
   if(typeof origin!=="string"||privateOrigin(origin)!==origin||typeof handle!=="function")throw new TypeError("Invalid session config");
+  if(enrollment!==undefined&&(!["prepareWebInvite","commitWebInvite","recoverWebInvite"].every(k=>typeof enrollment?.[k]==="function")||typeof admit!=="function"))
+    throw new TypeError("Enrollment requires internal pairing and admission gate");
   async function forward(route,body,token){
     const r=await handle(new Request(origin+"/v1/circle/"+route,{
       method:"POST",headers:{"content-type":"application/json",...(token?{authorization:"Bearer "+token}:{})},body:JSON.stringify(body)}));
@@ -49,24 +52,49 @@ export function makeCircleWebSession({origin,handle,clock=Date.now}){
       // No CORS, GET mutations, browser-supplied Authorization, or cross-site fetch.
       const site=request.headers.get("sec-fetch-site");
       if(request.headers.get("origin")!==origin||(site&&site!=="same-origin")||request.headers.has("authorization"))return result("denied",403);
+      if(enrollmentRoutes.has(route)){
+        if(!enrollment)return result("unavailable",404);
+        if(admit()!==true)return result("limited",429);
+      }
       let body;
       try{body=await boundedJson(request)}catch(e){return result("invalid",e instanceof RangeError?413:400)}
-      const s=session(request.headers.get("cookie"));
+      const header=request.headers.get("cookie"),s=session(header),pending=session(header,PENDING);
+      const clearBoth=[clear(NAME),clear(PENDING)];
       if(route==="forget"){
         if(!keys(body,""))return result("invalid",400);
-        return result("forgotten",200,{},clear); // local cookie only; not remote revocation
+        return result("forgotten",200,{},clearBoth); // local cookie only; not remote revocation
       }
-      if(route==="accept"){
+      // Explicit consent and the server-created pending cookie must round-trip
+      // BEFORE any link is spent. Never fall back to the older one-step enrollment.
+      if(enrollmentRoutes.has(route)){
         if(s.state!=="missing")return result("already_connected",409);
-        if(!keys(body,"consent,inviteId,secret")||!id(body.inviteId)||!id(body.secret)||body.consent!==true)return result("invalid",400);
-        const r=await forward("invite/accept-link-new",body),b=r.body,now=clock();
-        if(r.status===403)return result("denied",403);
-        if(r.status===429)return result("limited",429);
-        if(r.status!==201||!keys(b,"expiresAt,generation,pairId,result,revision,token")||b.result!=="linked"||
-          b.pairId!==body.inviteId||!id(b.token)||b.generation!==1||!safeInt(b.revision)||b.revision<1||
-          !safeInt(now)||!safeInt(b.expiresAt)||b.expiresAt<=now||b.expiresAt>now+TTL)return result("unconfirmed",503);
-        // Token and pair ID stay in the host-only HTTP cookie; never include them in JSON.
-        return result("connected",201,{},cookie(b.token,b.pairId,Math.floor((b.expiresAt-now)/1000)));
+        if(pending.state==="invalid")return result("invalid",400);
+        const now=clock();
+        if(!safeInt(now))return result("unconfirmed",503);
+        if(route==="recover"){
+          if(!keys(body,""))return result("invalid",400);
+        }else if(!keys(body,"consent,inviteId,secret")||!id(body.inviteId)||!id(body.secret)||body.consent!==true)return result("invalid",400);
+        if(route==="prepare"){
+          if(pending.state!=="missing")return result("pending",409);
+          const prepared=await enrollment.prepareWebInvite({...body,now});
+          if(prepared?.result==="denied")return result("denied",403);
+          if(prepared?.result==="limited")return result("limited",429);
+          if(!keys(prepared,"expiresAt,proof,result")||prepared.result!=="prepared"||!id(prepared.proof)||
+            !safeInt(prepared.expiresAt)||prepared.expiresAt-now<1000||prepared.expiresAt>now+PENDING_TTL)return result("unconfirmed",503);
+          return result("prepared",200,{},cookie(PENDING,prepared.proof,body.inviteId,Math.floor((prepared.expiresAt-now)/1000)));
+        }
+        if(pending.state!=="valid")return result("not_prepared",409);
+        if(route==="accept"&&body.inviteId!==pending.pairId)return result("denied",403);
+        const committed=route==="accept"
+          ?await enrollment.commitWebInvite({...body,proof:pending.token,now})
+          :await enrollment.recoverWebInvite({inviteId:pending.pairId,proof:pending.token,now});
+        if(committed?.result==="denied")return result("unconfirmed",409);
+        if(committed?.result==="limited")return result("limited",429);
+        if(!keys(committed,"expiresAt,result")||committed.result!=="connected"||!safeInt(committed.expiresAt)||
+          committed.expiresAt-now<1000||committed.expiresAt>now+TTL||!await active(pending))return result("unconfirmed",503);
+        // Keep the short pending cookie until its natural expiry: if promotion
+        // response is lost, the original proof can still recover; active wins.
+        return result("connected",route==="accept"?201:200,{},cookie(NAME,pending.token,pending.pairId,Math.floor((committed.expiresAt-now)/1000)));
       }
       if(s.state!=="valid")return result("not_connected",401);
       if(route==="status"||route==="peek"||route==="disconnect"){
@@ -111,8 +139,9 @@ export function makeCircleWebSession({origin,handle,clock=Date.now}){
         return updated?.incomingPaused===body.paused?result("connected",200,{incomingPaused:updated.incomingPaused,scope:await inboxScope(s)}):result("unconfirmed",503);
       }
       const r=await forward("pair/disconnect",{pairId:s.pairId},s.token);
-      return r.status===200&&keys(r.body,"result")&&r.body.result==="revoked"?result("disconnected",200,{},clear):result("unconfirmed",503);
+      return r.status===200&&keys(r.body,"result")&&r.body.result==="revoked"?result("disconnected",200,{},clearBoth):result("unconfirmed",503);
     }catch{return result("unconfirmed",503)}
   };
 }
+
 
