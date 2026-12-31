@@ -83,8 +83,13 @@ class QuickReachOutTest {
                 i.waitForIdleSync()
                 i.runOnMainSync { find(activity.window.decorView,"Talk about today")!!.performClick() }
                 i.waitForIdleSync()
-                val choice=i.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Tell someone about my day")
-                    ?.firstOrNull { it.text?.toString()=="Tell someone about my day" }
+                var choice:android.view.accessibility.AccessibilityNodeInfo?=null
+                for(attempt in 0 until 30) {
+                    choice=i.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Tell someone about my day")
+                        ?.firstOrNull { it.text?.toString()=="Tell someone about my day" }
+                    if(choice!=null)break
+                    android.os.SystemClock.sleep(100)
+                }
                 assertNotNull(choice)
                 i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                 i.waitForIdleSync()
