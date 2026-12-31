@@ -2,7 +2,8 @@
 // No routes, network calls, or automatic enrollment. Only explicitly approved
 // internal enrollment may call issue(); never expose this as an unrestricted API.
 const HEX=/^[0-9a-f]{64}$/;
-const TTL=90*86400000;
+const TTL=90*86400000, DAY=86400000;
+export const enrollmentLimits=Object.freeze({ttl:15*60000,open:4,daily:16,activeDevices:16});
 const time=x=>Number.isSafeInteger(x)&&x>=0&&x<=Number.MAX_SAFE_INTEGER-TTL;
 const isCredential=x=>typeof x==="string"&&HEX.test(x);
 function hex(bytes){return Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");}
@@ -20,20 +21,68 @@ export const credentialLifetimeMs=TTL;
 export class CircleDeviceRegistry {
   constructor(db){
     this.db=db;
-    db.transaction(()=>db.run(`CREATE TABLE IF NOT EXISTS circle_devices (
+    db.transaction(()=>{db.run(`CREATE TABLE IF NOT EXISTS circle_devices (
       id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
       issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
       generation INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0,
-      CHECK(generation>=1), CHECK(revoked IN (0,1)))`));
+      CHECK(generation>=1), CHECK(revoked IN (0,1)))`);
+      db.run(`CREATE TABLE IF NOT EXISTS circle_enrollment (id TEXT PRIMARY KEY, code_hash TEXT UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','used','cancelled')))`);
+    });
   }
+  // Internal synthetic bootstrap only. Never expose as a request route.
   async issue(now){
     if(!time(now))throw new TypeError("Invalid server time");
+    const prepared=await this.#prepareInstall();
+    return this.db.transaction(()=>this.#insertInstall(prepared,now));
+  }
+  async #prepareInstall(){
     const deviceId=randomHex(),token=randomHex(),hash=await digest(token);
-    this.db.transaction(()=>this.db.run(
-      "INSERT INTO circle_devices(id,token_hash,issued_at,expires_at,generation) VALUES (?,?,?,?,1)",
-      deviceId,hash,now,now+TTL));
-    // Token returned ONCE. Never store plaintext, expose in logs or include in notebook backup.
+    return {deviceId,token,hash};
+  }
+  #insertInstall({deviceId,token,hash},now){
+    this.db.run("INSERT INTO circle_devices(id,token_hash,issued_at,expires_at,generation) VALUES (?,?,?,?,1)",
+      deviceId,hash,now,now+TTL);
     return {deviceId,token,generation:1,expiresAt:now+TTL};
+  }
+  // Trusted operator only; no endpoint or automatic grant mint.
+  // Deliver one-use code via an independently verified private channel.
+  async approveEnrollment(now){
+    if(!time(now))throw new TypeError("Invalid server time");
+    const grantId=randomHex(),code=randomHex(),hash=await digest(code);
+    return this.db.transaction(()=>{
+      this.db.run("DELETE FROM circle_enrollment WHERE created_at<?",now-2*DAY);
+      const open=Number(this.db.get("SELECT COUNT(*) n FROM circle_enrollment WHERE state='open' AND expires_at>?",now).n);
+      const daily=Number(this.db.get("SELECT COUNT(*) n FROM circle_enrollment WHERE created_at>?",now-DAY).n);
+      if(open>=enrollmentLimits.open||daily>=enrollmentLimits.daily)return {result:"limited"};
+      this.db.run("INSERT INTO circle_enrollment(id,code_hash,created_at,expires_at,state) VALUES (?,?,?,?,'open')",
+        grantId,hash,now,now+enrollmentLimits.ttl);
+      return {result:"approved",grantId,code,expiresAt:now+enrollmentLimits.ttl};
+    });
+  }
+  // Trusted operator cancellation; cannot revoke a redeemed install by grant ID.
+  cancelEnrollment(grantId,now){
+    if(!isCredential(grantId)||!time(now))return {result:"denied"};
+    return this.db.transaction(()=>{
+      const row=this.db.get("SELECT state,created_at,expires_at FROM circle_enrollment WHERE id=?",grantId);
+      if(!row||row.state!=="open"||now<row.created_at||now>=row.expires_at)return {result:"denied"};
+      this.db.run("UPDATE circle_enrollment SET state='cancelled',code_hash=NULL WHERE id=?",grantId);
+      return {result:"cancelled"};
+    });
+  }
+  // Approval and one-use code must be presented. Consume in the SAME
+  // transaction as install creation. Rate limit attempts at future service boundary.
+  async redeemEnrollment({code,consent,now}){
+    if(consent!==true||!isCredential(code)||!time(now))return {result:"denied"};
+    const hash=await digest(code),prepared=await this.#prepareInstall();
+    return this.db.transaction(()=>{
+      const row=this.db.get("SELECT id,state,created_at,expires_at FROM circle_enrollment WHERE code_hash=?",hash);
+      if(!row||row.state!=="open"||now<row.created_at||now>=row.expires_at)return {result:"denied"};
+      const active=Number(this.db.get("SELECT COUNT(*) n FROM circle_devices WHERE revoked=0 AND expires_at>?",now).n);
+      if(active>=enrollmentLimits.activeDevices)return {result:"unavailable"};
+      const install=this.#insertInstall(prepared,now);
+      this.db.run("UPDATE circle_enrollment SET state='used',code_hash=NULL WHERE id=?",row.id);
+      return {result:"enrolled",...install};
+    });
   }
   #verified(hash,now){
     const row=this.db.get("SELECT id,issued_at,expires_at,generation,revoked FROM circle_devices WHERE token_hash=?",hash);
