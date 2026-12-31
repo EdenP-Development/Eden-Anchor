@@ -33,7 +33,31 @@ internal class CircleConnectionController(private val store:CircleLocalStore,
         } catch(_:Exception) { unknown() }
     }
 
-    fun createLink(consent:Boolean)=withCredential { c->client.createLink(c,consent) }
+    fun createLink(consent:Boolean)=withCredential { c->
+        val result=client.createLink(c,consent)
+        if(result.outcome==CirclePairOutcome.OPEN){
+            val inviteId=result.inviteId?:return@withCredential unknown()
+            val expiresAt=result.expiresAt?:return@withCredential unknown()
+            if(!store.rememberInvite(c,CirclePendingInvite(inviteId,expiresAt),clock()))return@withCredential unknown()
+        }
+        result
+    }
+    fun pendingInvites()=store.pendingInvites(clock())
+    fun connectedCount()=store.pairs(clock()).size
+    fun isEnrolled()=store.credentialForRequest(clock())!=null
+    fun checkInvitation(inviteId:String)=withCredential { c->
+        if(store.pendingInvites(clock()).none { it.inviteId==inviteId })return@withCredential denied()
+        val response=establish(c,client.inviteStatus(c,inviteId))
+        if(response.outcome in setOf(CirclePairOutcome.ACTIVE,CirclePairOutcome.CLOSED)){
+            if(!store.removeInvite(c,inviteId,clock()))return@withCredential unknown()
+        }
+        response
+    }
+    fun cancelInvitation(inviteId:String)=withCredential { c->
+        if(store.pendingInvites(clock()).none { it.inviteId==inviteId })return@withCredential denied()
+        val result=client.cancel(c,inviteId)
+        if(result.outcome==CirclePairOutcome.CANCELLED&&!store.removeInvite(c,inviteId,clock()))unknown() else result
+    }
     /** Accept the link explicitly. New recipients do not enter a separate enrollment code. */
     fun acceptLink(inviteId:String,secret:String,consent:Boolean):CirclePairReply=synchronized(lock) {
         try {
