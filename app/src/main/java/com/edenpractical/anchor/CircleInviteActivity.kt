@@ -94,7 +94,7 @@ class CircleInviteActivity:Activity() {
             action(if(busy)"Getting things ready…" else "Get started",true,!busy){
                 runOperation({ it.enroll(activation.code,true) }) { result->
                     if(result==CirclePairOutcome.ENROLLED){
-                        setup=null;status="You're ready to invite someone.";loadValuesThenRender()
+                        setup=null;setIntent(Intent(this,CircleInviteActivity::class.java));status="You're ready to invite someone.";loadValuesThenRender()
                     } else {status="Couldn't finish setting up this phone. Ask for a new setup link.";render()}
                 }
             }
@@ -109,7 +109,7 @@ class CircleInviteActivity:Activity() {
             action(if(busy)"Connecting…" else "Accept invitation",true,!busy){
                 runOperation({ it.acceptLink(link.inviteId,link.secret,true) }) { result->
                     if(result?.outcome==CirclePairOutcome.ACTIVE){
-                        incoming=null;status="You're connected.";loadValuesThenRender()
+                        incoming=null;setIntent(Intent(this,CircleInviteActivity::class.java));status="You're connected.";loadValuesThenRender()
                     }else {status="Couldn't confirm the connection. Try again or ask for a new link.";render()}
                 }
             }
