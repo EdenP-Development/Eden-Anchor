@@ -82,7 +82,7 @@ jobs:
           script: |
             gradle --no-daemon :app:connectedDebugAndroidTest
             python -c "import glob,xml.etree.ElementTree as E; roots=[E.parse(p).getroot() for p in glob.glob('app/build/outputs/androidTest-results/connected/debug/**/TEST-*.xml',recursive=True)]; assert sum(int(r.attrib['tests']) for r in roots)  >=154; assert all(int(r.attrib.get(k,'0'))==0 for r in roots for k in ('failures','errors','skipped'))"
-            python -c "import glob,xml.etree.ElementTree as E; roots=[E.parse(p).getroot() for p in glob.glob('app/build/outputs/androidTest-results/connected/debug/**/TEST-*CircleSignalClientTest.xml',recursive=True)]; assert sum(int(r.attrib['tests']) for r in roots)>=4"
+            python -c "import glob,xml.etree.ElementTree as E; roots=[E.parse(p).getroot() for p in glob.glob('app/build/outputs/androidTest-results/connected/debug/**/TEST-*.xml',recursive=True)]; cases=[c for r in roots for c in r.iter('testcase') if c.get('classname','').split('.')[-1]=='CircleSignalClientTest']; assert len(cases)>=4"
             adb -s "$ANDROID_SERIAL" install -r app/build/outputs/apk/debug/app-debug.apk
             adb -s "$ANDROID_SERIAL" shell am force-stop com.edenpractical.anchor.qa
             adb -s "$ANDROID_SERIAL" shell am start -W -n com.edenpractical.anchor.qa/com.edenpractical.anchor.MainActivity
