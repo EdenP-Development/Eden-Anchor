@@ -10,18 +10,18 @@ import {CircleDeviceRegistry} from "./circle-device-registry.mjs";
 import {makeWebInbox} from "./circle-web-inbox.mjs";
 const origin="https://example.invalid",now=1800000000000,key="a".repeat(64);
 const id=n=>n.toString(16).padStart(64,"0");
-function fixture(t,enabled=true,bootstrapGrant,operatorKey=key){
+function fixture(t,enabled=true,bootstrapGrant,operatorKey=key,webEnabled=false){
   const db=new DatabaseSync(":memory:");t.after(()=>db.close());
   const adapter={run:(s,...a)=>db.prepare(s).run(...a),get:(s,...a)=>db.prepare(s).get(...a),
     transaction(fn){db.exec("BEGIN IMMEDIATE");try{const r=fn();db.exec("COMMIT");return r}catch(e){db.exec("ROLLBACK");throw e}}};
   let time=now;
-  let handle=makePrivateCircleService({db:adapter,origin,enabled,operatorKey,bootstrapGrant,clock:()=>time});
+  let handle=makePrivateCircleService({db:adapter,origin,enabled,webEnabled,operatorKey,bootstrapGrant,clock:()=>time});
   const call=async(path,token,body=null,method="POST",host=origin)=>{
     const r=await handle(new Request(host+path,{method,headers:{"content-type":"application/json",...(token?{authorization:"Bearer "+token}:{})},
       ...(body===null?{}:{body:JSON.stringify(body)})}));
     assert.equal(r.headers.get("cache-control"),"no-store");return [r.status,await r.json()];
   };
-  return {db,adapter,call,setTime:n=>time=n,reopen:()=>{handle=makePrivateCircleService({db:adapter,origin,enabled,operatorKey,bootstrapGrant,clock:()=>time})}};
+  return {db,adapter,call,request:req=>handle(req),setTime:n=>time=n,reopen:()=>{handle=makePrivateCircleService({db:adapter,origin,enabled,webEnabled,operatorKey,bootstrapGrant,clock:()=>time})}};
 }
 test("private service connects two installations via one invite and relays a fixed personal signal",async t=>{
   const f=fixture(t);
@@ -315,4 +315,50 @@ test("web handshake fails closed on missing, foreign, expired or replayed pendin
   // Public/native service still has no web route or browser-provided proof field.
   assert.equal((await f.call("/v1/web/prepare",null,body))[0],404);
   assert.equal((await f.call("/v1/circle/invite/accept-link-new",null,{...body,proof:id(2)}))[0],400);
+});
+
+test("composed web admission shares native budget and remains disabled by default",async t=>{
+  const body={inviteId:id(1),secret:id(2),consent:true};
+  const request=(f,route,payload=body,headers={},host=origin)=>f.request(new Request(host+"/v1/web/"+route,{method:"POST",
+    headers:{"content-type":"application/json",origin,"sec-fetch-site":"same-origin",...headers},body:JSON.stringify(payload)}));
+  const off=fixture(t),disabled=fixture(t,false,undefined,key,true),on=fixture(t,true,undefined,key,true);
+  assert.equal((await request(off,"prepare")).status,404);
+  assert.equal((await request(disabled,"prepare")).status,404);
+  assert.equal((await request(on,"unknown")).status,404);
+  assert.equal((await request(on,"prepare",body,{origin:"https://other.invalid"})).status,403);
+  assert.equal((await request(on,"prepare",body,{},"https://other.invalid")).status,404);
+  for(let i=0;i<12;i++)assert.equal((await on.call("/v1/circle/invite/accept-link-new",null,{}))[0],400);
+  for(let i=0;i<12;i++)assert.equal((await request(on,"prepare")).status,403);
+  assert.equal((await request(on,"prepare")).status,429);
+  assert.equal((await on.call("/v1/circle/invite/accept-link-new",null,{}))[0],429);
+  on.reopen();
+  assert.equal((await request(on,"recover",{})).status,429);
+  assert.equal(on.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n,0);
+  on.setTime(now+60000);
+  assert.equal((await request(on,"recover",{})).status,409);
+});
+
+test("composed service recovers browser invite via current cookie and uses one outer admission per request",async t=>{
+  const f=fixture(t,true,undefined,key,true);
+  const [,grant]=await f.call("/v1/operator/enrollment/approve",key);
+  const [,first]=await f.call("/v1/circle/enrollment/redeem",null,{code:grant.code,consent:true});
+  const [,link]=await f.call("/v1/circle/invite/create-link",first.token,{consent:true});
+  const body={inviteId:link.inviteId,secret:link.secret,consent:true};
+  const web=(route,payload,cookie)=>f.request(new Request(origin+"/v1/web/"+route,{method:"POST",
+    headers:{"content-type":"application/json",origin,"sec-fetch-site":"same-origin",...(cookie?{cookie}:{})},body:JSON.stringify(payload)}));
+  const prep=await web("prepare",body);assert.equal(prep.status,200);
+  const pending=prep.headers.get("set-cookie").split(";")[0];
+  const accepted=await web("accept",body,pending);assert.equal(accepted.status,201);
+  f.reopen();
+  const recovered=await web("recover",{},pending);assert.equal(recovered.status,200);
+  const cookie=recovered.headers.get("set-cookie").split(";")[0];
+  const status=await web("status",{},cookie);assert.equal(status.status,200);
+  assert.equal((await status.json()).result,"connected");
+  // Three native requests and four web requests. Internal pair status never
+  // consumes a second outer budget or opens an operator route.
+  assert.equal(f.db.prepare("SELECT n FROM circle_admission WHERE scope='all'").get().n,7);
+  assert.equal(f.db.prepare("SELECT n FROM circle_admission WHERE scope='admit'").get().n,4);
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n,2);
+  assert.equal((await web("disconnect",{},cookie)).status,200);
+  assert.equal((await web("recover",{},pending)).status,409);
 });
