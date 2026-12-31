@@ -76,15 +76,16 @@ y=section('Good things, goals and helpful resources','Keep pictures and memories
 y=section('Help remembering things','There are home-screen shortcuts, optional tap tags (NFC), and photos you can add to tasks. If you want, you can see how much time you spend on selected apps. You can also make a password-protected backup. A tap or photo does not prove you took your medicine.',y)
 title('Things I am still working on',M,y-2,19)
 y=para('I would like people on Android and iPhone to be able to connect, send a quick note or heart, and receive reminders to check on someone who asks for that kind of help. Those parts are still being built and tested, so do not rely on automatic alerts yet.',M,y-13,CW,11.1,15.5)
-title('Suggestions',M,y-30,19)
-y=para('If you have any ideas about what could help, or what I should do differently, I would like to hear them. For example:',M,y-42,CW,11.1,15.3)
-for q in ['Things that would be helpful to keep track of.','Ways to help someone stay on track without overwhelming them.','Things that might be useful to talk about during therapy or appointments.']:
-    y=para('•  '+q,M+5,y-5,CW-5,10.8,14.6)
-box_top=y-17;box_h=97
-c.setFillColor(soft);c.roundRect(M,box_top-box_h,CW,box_h,9,fill=1,stroke=0)
-label('Privacy and limitations',M+12,box_top-19,11)
-end=para('Your records stay on your phone by default. You choose what to share. This app is not meant to replace a therapist, doctor, or the people in your life. It does not give medical advice or monitor emergencies. Reminders can be delayed; keep your usual care plan and emergency contacts available.',M+12,box_top-28,CW-24,10.5,14.2)
-assert end>=box_top-box_h+8,(end,box_top-box_h)
-assert box_top-box_h>50,box_top-box_h
+# Additional example screens in the space left by the removed sections.
+strip_top=y-20
+screens=[('Support-people','My support people'),('Mood-history','Mood over time'),('My-resources','My resources')]
+ih=strip_top-83
+iw=ih*1080/2340
+for i,(name,cap) in enumerate(screens):
+    x=M+(CW/3)*i+(CW/3-iw)/2; bottom=strip_top-ih
+    c.setFillColor(soft);c.roundRect(x-4,bottom-4,iw+8,ih+8,8,fill=1,stroke=0)
+    c.drawImage(str(im_dir/(name+'.png')),x,bottom,width=iw,height=ih,mask='auto')
+    c.setFont('InterBold',10);c.setFillColor(teal);c.drawCentredString(x+iw/2,bottom-16,cap)
+c.setFillColor(muted);c.setFont('Inter',8.7);c.drawCentredString(W/2,54,'Screens from the app, using example information.')
 c.showPage();c.save()
 print(out)
