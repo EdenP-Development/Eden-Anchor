@@ -14,7 +14,7 @@ export class PrivateAnchorCircle extends DurableObject {
       transaction:fn=>storage.transactionSync(fn)
     };
     this.handle=makePrivateCircleService({db,origin:env.CIRCLE_ORIGIN,enabled:env.CIRCLE_ENABLED==="1",
-      operatorKey:env.CIRCLE_OPERATOR_KEY});
+      operatorKey:env.CIRCLE_OPERATOR_KEY,bootstrapGrant:env.CIRCLE_BOOTSTRAP_GRANT});
   }
   // HTTP-shaped flow keeps Request body streaming and Response headers intact.
   async fetch(request){return this.handle(request)}

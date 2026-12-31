@@ -18,9 +18,20 @@ async function digest(token){
 }
 export const credentialLifetimeMs=TTL;
 
+// Server-approved digest only; fixed lifetime, never plaintext setup code.
+function parseBootstrap(value){
+  if(typeof value!=="string"||value.length>256)return null;
+  try{
+    const g=JSON.parse(value);
+    if(!g||Object.keys(g).sort().join(",")!=="codeHash,createdAt,expiresAt"||
+      !isCredential(g.codeHash)||!time(g.createdAt)||g.expiresAt!==g.createdAt+enrollmentLimits.ttl)return null;
+    return Object.freeze(g);
+  }catch{return null;}
+}
 export class CircleDeviceRegistry {
-  constructor(db){
+  constructor(db,bootstrapGrant){
     this.db=db;
+    this.bootstrap=parseBootstrap(bootstrapGrant);
     db.transaction(()=>{db.run(`CREATE TABLE IF NOT EXISTS circle_devices (
       id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
       issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
@@ -90,7 +101,17 @@ export class CircleDeviceRegistry {
     const hash=await digest(code),prepared=await this.#prepareInstall();
     return this.db.transaction(()=>{
       const row=this.db.get("SELECT id,state,created_at,expires_at FROM circle_enrollment WHERE code_hash=?",hash);
-      if(!row||row.state!=="open"||now<row.created_at||now>=row.expires_at)return {result:"denied"};
+      if(!row){
+        // First installation only, approved through secret storage. Atomic consume and issue.
+        const g=this.bootstrap;
+        if(!g||g.codeHash!==hash||now<g.createdAt||now>=g.expiresAt||
+          this.db.get("SELECT id FROM circle_enrollment WHERE id=?",hash)||
+          Number(this.db.get("SELECT COUNT(*) n FROM circle_devices").n)!==0)return {result:"denied"};
+        this.db.run("INSERT INTO circle_enrollment(id,code_hash,created_at,expires_at,state) VALUES (?,NULL,?,?,'used')",
+          hash,g.createdAt,g.expiresAt);
+        return {result:"enrolled",...this.#insertInstall(prepared,now)};
+      }
+      if(row.state!=="open"||now<row.created_at||now>=row.expires_at)return {result:"denied"};
       const active=Number(this.db.get("SELECT COUNT(*) n FROM circle_devices WHERE revoked=0 AND expires_at>?",now).n);
       if(active>=enrollmentLimits.activeDevices)return {result:"unavailable"};
       const install=this.#insertInstall(prepared,now);
