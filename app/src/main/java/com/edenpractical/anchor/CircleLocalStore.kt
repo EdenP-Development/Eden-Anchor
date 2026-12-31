@@ -8,6 +8,7 @@ import org.json.JSONObject
 internal class CircleCredential(val token:String,val generation:Long,val expiresAt:Long) {
     override fun toString()="CircleCredential(redacted)"
 }
+internal data class CirclePendingInvite(val inviteId:String,val expiresAt:Long)
 internal data class CirclePair(val pairId:String,val revision:Long,val incomingPaused:Boolean)
 internal data class CircleInboxItem(val pairId:String,val eventId:String,val kind:CircleSignal,
     val revision:Long,val createdAt:Long,val expiresAt:Long)
@@ -20,7 +21,7 @@ internal enum class CircleAccept { STORED, ALREADY_STORED, REJECTED, FULL;
  */
 internal class CircleLocalStore(context:Context) {
     private val file=PrivateStore.circleStore(context)
-    private data class State(val credential:CircleCredential?,val pairs:List<CirclePair>,val inbox:List<CircleInboxItem>,val closed:Set<String>)
+    private data class State(val credential:CircleCredential?,val pairs:List<CirclePair>,val inbox:List<CircleInboxItem>,val closed:Set<String>,val pending:List<CirclePendingInvite> = emptyList())
     companion object {
         private val lock=Any()
         private var sessionMarker=Any()
@@ -47,7 +48,8 @@ internal class CircleLocalStore(context:Context) {
     private fun read():State {
         val root=file.read()
         if(root.length()==0)return State(null,emptyList(),emptyList(),emptySet())
-        root.exact("credential","pairs","inbox","closed")
+        if(root.has("pending"))root.exact("credential","pairs","inbox","closed","pending")
+        else root.exact("credential","pairs","inbox","closed")
         val c=root.getJSONObject("credential").apply { exact("token","generation","expiresAt") }
         val credential=CircleCredential(c.string("token"),c.long("generation"),c.long("expiresAt"))
         require(id(credential.token)&&credential.generation>=1&&credential.expiresAt>0)
@@ -71,18 +73,28 @@ internal class CircleLocalStore(context:Context) {
         require(closed.length()<=CLOSED_LIMIT)
         val closedIds=(0 until closed.length()).map { closed.opt(it) as? String ?: error("Invalid connection field") }
         require(closedIds.all { id(it) }&&closedIds.distinct().size==closedIds.size&&parsedPairs.none { it.pairId in closedIds })
-        return State(credential,parsedPairs,parsedInbox,closedIds.toSet())
+        val pending=root.optJSONArray("pending")?:JSONArray()
+        require(!root.has("pending")||root.optJSONArray("pending")!=null)
+        require(pending.length()<=32)
+        val invites=(0 until pending.length()).map { i->
+            val p=pending.getJSONObject(i).apply { exact("inviteId","expiresAt") }
+            CirclePendingInvite(p.string("inviteId"),p.long("expiresAt")).also { require(id(it.inviteId)&&it.expiresAt>0) }
+        }
+        require(invites.map { it.inviteId }.distinct().size==invites.size)
+        return State(credential,parsedPairs,parsedInbox,closedIds.toSet(),invites)
     }
     private fun write(s:State) {
         val c=s.credential
-        if(c==null){require(s.pairs.isEmpty()&&s.inbox.isEmpty()&&s.closed.isEmpty());file.write(JSONObject());return}
+        if(c==null){require(s.pairs.isEmpty()&&s.inbox.isEmpty()&&s.closed.isEmpty()&&s.pending.isEmpty());file.write(JSONObject());return}
         file.write(JSONObject().put("credential",JSONObject().put("token",c.token).put("generation",c.generation).put("expiresAt",c.expiresAt))
             .put("pairs",JSONArray().apply { s.pairs.forEach { p->
                 put(JSONObject().put("pairId",p.pairId).put("revision",p.revision).put("incomingPaused",p.incomingPaused))
             } }).put("inbox",JSONArray().apply { s.inbox.forEach { item->
                 put(JSONObject().put("pairId",item.pairId).put("eventId",item.eventId).put("kind",item.kind.wireKind)
                     .put("revision",item.revision).put("createdAt",item.createdAt).put("expiresAt",item.expiresAt))
-            } }).put("closed",JSONArray(s.closed.toList())))
+            } }).put("closed",JSONArray(s.closed.toList())).put("pending",JSONArray().apply { s.pending.forEach {
+                put(JSONObject().put("inviteId",it.inviteId).put("expiresAt",it.expiresAt))
+            } }))
     }
     /** Process-local marker prevents an in-flight enrollment from restoring a forgotten session. */
     fun enrollmentMarker():Any?=synchronized(lock) { if(read().credential==null)sessionMarker else null }
@@ -105,6 +117,23 @@ internal class CircleLocalStore(context:Context) {
     fun forgetAuthenticatedPair(expected:CircleCredential,pairId:String,now:Long):Boolean=synchronized(lock) {
         if(!credentialCurrent(expected,now))return@synchronized false
         forgetPair(pairId);true
+    }
+    fun pendingInvites(now:Long):List<CirclePendingInvite> = synchronized(lock) {
+        val s=read()
+        if(s.credential?.let { validCredential(it,now) }!=true)emptyList()
+        else s.pending.filter { now-it.expiresAt<=2*DAY }
+    }
+    fun rememberInvite(expected:CircleCredential,invite:CirclePendingInvite,now:Long):Boolean=synchronized(lock) {
+        if(!credentialCurrent(expected,now)||!id(invite.inviteId)||invite.expiresAt<=now||invite.expiresAt>now+1_200_000)return@synchronized false
+        val s=read();val retained=s.pending.filter { now-it.expiresAt<=2*DAY&&it.inviteId!=invite.inviteId }
+        if(retained.size>=32)return@synchronized false
+        write(s.copy(pending=retained+invite));true
+    }
+    fun removeInvite(expected:CircleCredential,inviteId:String,now:Long):Boolean=synchronized(lock) {
+        if(!credentialCurrent(expected,now))return@synchronized false
+        val s=read()
+        if(s.pending.any { it.inviteId==inviteId })write(s.copy(pending=s.pending.filterNot { it.inviteId==inviteId }))
+        true
     }
     fun credentialForRequest(now:Long):CircleCredential?=synchronized(lock) { read().credential?.takeIf { validCredential(it,now) } }
     fun install(credential:CircleCredential,now:Long):Boolean=synchronized(lock) {
