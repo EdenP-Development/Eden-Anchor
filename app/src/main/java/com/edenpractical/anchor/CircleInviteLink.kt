@@ -10,6 +10,9 @@ import java.net.URI
 internal class CircleInviteLink(val inviteId:String,val secret:String) {
     override fun toString()="CircleInviteLink(redacted)"
 }
+internal class CircleSetupLink(val code:String) {
+    override fun toString()="CircleSetupLink(redacted)"
+}
 internal class CircleInviteLinkCodec(origin:String) {
     private val base=URI(origin).also {
         require(it.scheme=="https"&&it.host!=null&&it.port==-1&&it.rawUserInfo==null&&
@@ -30,6 +33,18 @@ internal class CircleInviteLinkCodec(origin:String) {
             if(parts.size!=2||!parts.all { id.matches(it) })return null
             CircleInviteLink(parts[0],parts[1])
         } catch(_:Exception) { null }
+    }
+    /** Private, one-use first-device link; never put the code in the path or query. */
+    fun decodeSetup(link:String):CircleSetupLink? {
+        if(link.length>512)return null
+        return try {
+            val uri=URI(link)
+            if(uri.scheme!="https"||uri.host!=base.host||uri.port!=-1||uri.rawUserInfo!=null||
+                uri.rawPath!="/circle/setup"||uri.rawQuery!=null)return null
+            val code=uri.rawFragment?:return null
+            if(!id.matches(code))return null
+            CircleSetupLink(code)
+        } catch(_:Exception){null}
     }
     /** Use with an explicit user tap. Android chooser sends nothing itself. */
     fun shareIntent(invite:CircleInviteLink):Intent=Intent.createChooser(
