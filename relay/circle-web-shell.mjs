@@ -5,6 +5,7 @@ import {parseWebInvite} from "./circle-web-client.mjs";
 const $=id=>document.getElementById(id);
 const setNotice=text=>{$("notice").textContent=text};
 const origin=location.origin;
+$("install").hidden=matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;
 let invite=parseWebInvite(location.href,origin)?location.href:null;
 if(location.hash)history.replaceState(null,"",location.pathname);
 let client,store,inbox,state=null,busy=false,confirmedAction=null;
