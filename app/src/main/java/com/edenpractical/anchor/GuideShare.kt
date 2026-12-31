@@ -40,6 +40,14 @@ object GuideShare {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
+    fun viewIntent(context:Context,uri:Uri):Intent {
+        require(allowed(context,uri))
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri,"application/pdf")
+            clipData=ClipData.newUri(context.contentResolver,"Eden Anchor guide",uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
     fun save(context:Context,destination:Uri) {
         require(destination.scheme=="content")
         context.resources.openRawResource(R.raw.eden_anchor_guide).use { input ->
