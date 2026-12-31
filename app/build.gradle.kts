@@ -28,7 +28,13 @@ android {
     }
     buildTypes {
         debug { applicationIdSuffix = ".qa"; versionNameSuffix = "-qa" }
-        release { isMinifyEnabled = false }
+        release {
+            isMinifyEnabled = false
+            // Hosted association and denial smoke run 52886668393 passed. QA remains offline by default.
+            val releaseOrigin = circleOrigin.ifEmpty { "https://eden-anchor-circle.playerj-d-eden.workers.dev" }
+            buildConfigField("String", "CIRCLE_ORIGIN", "\"" + releaseOrigin + "\"")
+            manifestPlaceholders["circleHost"] = releaseOrigin.removePrefix("https://")
+        }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
