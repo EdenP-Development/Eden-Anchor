@@ -63,4 +63,34 @@ class QuickReachOutTest {
             } finally { i.runOnMainSync { activity.finish() } }
         } finally { store.write(prior) }
     }
+    @Test fun everydayConversationCanBeOpenedAndCancelledWithoutSendingOrSaving() {
+        val i=InstrumentationRegistry.getInstrumentation()
+        val ctx=i.targetContext
+        val store=PrivateStore(ctx)
+        val prior=store.read()
+        val fixture=JSONObject()
+        SupportPeople.write(fixture,SupportPerson("fixture-day","Example person",phone="5550100"))
+        try {
+            store.write(fixture)
+            val activity=i.startActivitySync(Intent(ctx,MainActivity::class.java)
+                .putExtra("anchor_tab","My circle").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            fun find(v:View,label:String):Button? {
+                if(v is Button && v.text.toString()==label)return v
+                if(v is ViewGroup)for(n in 0 until v.childCount)find(v.getChildAt(n),label)?.let{return it}
+                return null
+            }
+            try {
+                i.waitForIdleSync()
+                i.runOnMainSync { find(activity.window.decorView,"Talk about today")!!.performClick() }
+                i.waitForIdleSync()
+                val choice=i.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Tell someone about my day")
+                    ?.firstOrNull { it.text?.toString()=="Tell someone about my day" }
+                assertNotNull(choice)
+                i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                i.waitForIdleSync()
+                assertEquals(fixture.toString(),store.read().toString())
+            } finally { i.runOnMainSync { activity.finish() } }
+        } finally { store.write(prior) }
+    }
+
 }
