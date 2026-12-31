@@ -1,0 +1,20 @@
+name: Anchor hosted private connectivity
+on:
+  pull_request:
+    branches: [main]
+    paths: ['relay/hosted-smoke.mjs', '.github/workflows/circle-hosted-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  hosted-denial-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node relay/hosted-smoke.mjs
