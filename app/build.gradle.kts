@@ -7,7 +7,13 @@ val resolvedVersionCode = anchorVersionCode?.toIntOrNull() ?: 1
 require(anchorVersionCode == null || (anchorVersionCode == resolvedVersionCode.toString() && resolvedVersionCode in 100001..2100000000)) { "Invalid Anchor delivery versionCode" }
 require(anchorVersionName == null || Regex("0\\.1\\.[1-9][0-9]*").matches(anchorVersionName)) { "Invalid Anchor delivery versionName" }
 
+// A trusted build may supply the verified HTTPS invitation/service origin.
+val circleOrigin = providers.gradleProperty("anchorCircleOrigin").orNull ?: ""
+require(circleOrigin.isEmpty() || Regex("https://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\\.[a-z]{2,}").matches(circleOrigin)) { "Invalid Circle origin" }
+val circleHost = circleOrigin.removePrefix("https://").ifEmpty { "anchor-invite.invalid" }
+
 android {
+    buildFeatures { buildConfig = true }
     namespace = "com.edenpractical.anchor"
     compileSdk = 36
     defaultConfig {
@@ -16,6 +22,8 @@ android {
         targetSdk = 36
         versionCode = resolvedVersionCode
         versionName = anchorVersionName ?: "0.1"
+        buildConfigField("String", "CIRCLE_ORIGIN", "\"" + circleOrigin + "\"")
+        manifestPlaceholders["circleHost"] = circleHost
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
