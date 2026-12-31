@@ -60,10 +60,16 @@ class CircleSignalClientTest {
                 else->error("Unexpected route")
             }
         },{now})
-        assertEquals(CircleClientResult.STORED_ACK_PENDING,client.pollOne())
+        var alerts=0
+        val alert:(CircleInboxItem)->Unit={ item->
+            assertEquals(item,store.inbox(now).single())
+            alerts++
+        }
+        assertEquals(CircleClientResult.STORED_ACK_PENDING,client.pollOne(alert))
         assertEquals(1,acks)
-        assertEquals(CircleClientResult.RECEIVED,client.pollOne())
+        assertEquals(CircleClientResult.RECEIVED,client.pollOne(alert))
         assertEquals(2,acks)
+        assertEquals(1,alerts)
         assertEquals(1,store.inbox(now).size)
     }
     @Test fun staleCredentialCannotPersistOrAck()=withStore { store->

@@ -2,6 +2,7 @@
     <uses-feature android:name="android.hardware.nfc" android:required="false"/>
     <uses-permission android:name="android.permission.NFC"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
@@ -22,6 +23,7 @@
                 <data android:path="/circle/setup"/>
             </intent-filter>
         </activity>
+        <service android:name=".CircleNoteCheckService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
         <provider android:name=".AnchorPhotoProvider" android:authorities="${applicationId}.photo-share"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/anchor_photo_share_paths"/>

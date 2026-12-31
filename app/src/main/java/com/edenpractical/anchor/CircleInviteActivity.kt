@@ -155,7 +155,12 @@ class CircleInviteActivity:Activity() {
                 }
             }else panel.addView(label("Sending to individual people will be available once connections can be named.",15f,muted))
             action("Check for new notes",false){
-                runOperation({ signalClient?.pollOne() ?: CircleClientResult.UNCONFIRMED }) { result->
+                runOperation({ ctl->
+                    val single=connectedPairs.singleOrNull()
+                    if(single!=null&&ctl.refresh(single.pairId).outcome!=CirclePairOutcome.ACTIVE)
+                        CircleClientResult.UNCONFIRMED
+                    else signalClient?.pollOne() ?: CircleClientResult.UNCONFIRMED
+                }) { result->
                     status=when(result){
                         CircleClientResult.EMPTY->"No new notes."
                         CircleClientResult.RECEIVED,CircleClientResult.STORED_ACK_PENDING->"You have a note."
@@ -163,10 +168,23 @@ class CircleInviteActivity:Activity() {
                     };loadValuesThenRender()
                 }
             }
+            if(connectedPairs.size==1||CircleNoteAlerts.enabled(this)){
+                val alerts=CircleNoteAlerts.enabled(this)
+                action(if(alerts)"Turn off note alerts" else "Tell me when a note comes in",false){
+                    if(alerts){CircleNoteAlerts.disable(this);status="Note alerts are off.";render()}
+                    else if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),460)
+                    }else enableNoteAlerts()
+                }
+                if(alerts)panel.addView(label("Your phone checks for little notes in the background. It may take a while.",14f,muted))
+            }
             if(inbox.isNotEmpty()){
                 panel.addView(label("Little notes for you",18f,ink,true))
                 inbox.take(12).forEach { note->panel.addView(label(note.kind.message,18f,teal,true)) }
             }
+        }
+        if(count==0&&CircleNoteAlerts.enabled(this)){
+            action("Turn off note alerts",false){CircleNoteAlerts.disable(this);status="Note alerts are off.";render()}
         }
         if(enrolled){
             action("Share invitation link"){
@@ -207,6 +225,15 @@ class CircleInviteActivity:Activity() {
         } else panel.addView(label("This phone isn't set up to send invitations yet. You can open a link someone sends you.",16f,muted))
         action("Back to My circle",false){finish()}
     }
+    private fun enableNoteAlerts() {
+        status=if(CircleNoteAlerts.enable(this))"I'll let you know when a little note comes in."
+            else "Couldn't turn on note alerts. Check your phone's notification settings."
+        render()
+    }
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray) {
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode==460)enableNoteAlerts()
+    }
     private fun chooseNote(pairId:String) {
         val choices=CircleSignal.entries
         AlertDialog.Builder(this).setTitle("What would you like to say?")
@@ -215,7 +242,10 @@ class CircleInviteActivity:Activity() {
             }.setNegativeButton("Not now",null).show()
     }
     private fun sendNote(pairId:String,kind:CircleSignal) {
-        runOperation({ signalClient?.send(pairId,kind) ?: CircleClientResult.UNCONFIRMED }) { result->
+        runOperation({ ctl->
+            if(ctl.refresh(pairId).outcome!=CirclePairOutcome.ACTIVE)CircleClientResult.REJECTED
+            else signalClient?.send(pairId,kind) ?: CircleClientResult.UNCONFIRMED
+        }) { result->
             status=if(result==CircleClientResult.QUEUED)"Your note is ready for them to receive." else "Couldn't confirm that the note was sent."
             loadValuesThenRender()
         }

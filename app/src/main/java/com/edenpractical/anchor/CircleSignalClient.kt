@@ -114,7 +114,7 @@ internal class CircleSignalClient(private val store:CircleLocalStore,private val
             else CircleClientResult.UNCONFIRMED
         } catch (_:Exception) { CircleClientResult.UNCONFIRMED }
     }
-    fun pollOne():CircleClientResult=synchronized(lock) {
+    fun pollOne(onNewNote:((CircleInboxItem)->Unit)?=null):CircleClientResult=synchronized(lock) {
         var durable=false
         try {
             val credential=store.credentialForRequest(clock())?:return@synchronized CircleClientResult.REJECTED
@@ -129,8 +129,12 @@ internal class CircleSignalClient(private val store:CircleLocalStore,private val
                 CircleSignal.entries.single { it.wireKind==s.string("kind") },s.number("revision"),
                 s.number("createdAt"),s.number("expiresAt"))
             require(id.matches(item.pairId)&&id.matches(item.eventId))
-            if(!store.accept(item,clock(),credential).mayAcknowledge)return@synchronized CircleClientResult.REJECTED
+            val accepted=store.accept(item,clock(),credential)
+            if(!accepted.mayAcknowledge)return@synchronized CircleClientResult.REJECTED
             durable=true
+            // Only the first durable receipt can produce an alert; ACK retries do not.
+            if(accepted==CircleAccept.STORED&&store.isCurrent(credential,item.pairId,item.revision,clock(),true))
+                runCatching { onNewNote?.invoke(item) }
             if(!store.isCurrent(credential,item.pairId,item.revision,clock(),true))return@synchronized CircleClientResult.STORED_ACK_PENDING
             val ack=transport.post(CircleRoute.ACK,credential,JSONObject().put("pairId",item.pairId)
                 .put("eventId",item.eventId).put("revision",item.revision))
