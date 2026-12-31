@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {makePrivateCircleService,publicCirclePage} from "./circle-service.mjs";
+import {makeWebCircleClient,parseWebInvite} from "./circle-web-client.mjs";
 const origin="https://example.invalid",now=1800000000000,key="a".repeat(64);
 const id=n=>n.toString(16).padStart(64,"0");
 function fixture(t,enabled=true,bootstrapGrant,operatorKey=key){
@@ -102,4 +103,40 @@ test("bootstrap fails closed if absent, invalid, disabled, future or expired or 
   const [,grant]=await f.call("/v1/operator/enrollment/approve",key);
   assert.equal((await f.call(redeem,null,{code:grant.code,consent:true}))[0],201);
   assert.equal((await f.call(redeem,null,body))[0],403);
+});
+
+test("browser companion uses existing Android link and fixed-note wire protocol",async t=>{
+  const f=fixture(t);
+  const [,grant]=await f.call("/v1/operator/enrollment/approve",key);
+  const [,first]=await f.call("/v1/circle/enrollment/redeem",null,{code:grant.code,consent:true});
+  const [,invite]=await f.call("/v1/circle/invite/create-link",first.token,{consent:true});
+  const link=origin+"/circle/invite#"+invite.inviteId+"."+invite.secret;
+  let browserCalls=0;
+  const browser=makeWebCircleClient({origin,clock:()=>now,random:()=>new Uint8Array(32).fill(9),
+    fetcher:async(url,options)=>{
+      browserCalls++;
+      assert.equal(new URL(url).origin,origin);assert.equal(new URL(url).hash,"");
+      assert.equal(options.redirect,"error");assert.equal(options.cache,"no-store");assert.equal(options.credentials,"omit");
+      const [status,body]=await f.call(new URL(url).pathname,options.headers.authorization?.slice(7),JSON.parse(options.body));
+      return Response.json(body,{status});
+    }});
+  assert.deepEqual(await browser.acceptLink(link,false),{result:"denied"});assert.equal(browserCalls,0);
+  assert.deepEqual(await browser.acceptLink("https://other.invalid"+new URL(link).pathname+new URL(link).hash,true),{result:"invalid"});assert.equal(browserCalls,0);
+  assert.deepEqual(await browser.acceptLink(link,true),{result:"connected"});
+  const [,pair]=await f.call("/v1/circle/invite/status",first.token,{inviteId:invite.inviteId});
+  assert.deepEqual(await browser.send("custom text"),{result:"invalid"});
+  assert.deepEqual(await browser.send("heart"),{result:"queued"});
+  const [,next]=await f.call("/v1/circle/signals/next",first.token,{});
+  assert.equal(next.signal.kind,"heart");
+  assert.equal((await f.call("/v1/circle/signals/send",first.token,{pairId:pair.pairId,eventId:id(45),kind:"love",revision:pair.revision,createdAt:now}))[0],202);
+  assert.deepEqual(await browser.peek(),{result:"available",kind:"love"});
+  assert.deepEqual(await browser.peek(),{result:"available",kind:"love"}); // no ACK
+});
+test("browser invite parser rejects wrong origin, path, query and malformed fragments",()=>{
+  const fragment=id(1)+"."+id(2);
+  assert.deepEqual(parseWebInvite(origin+"/circle/invite#"+fragment,origin),{inviteId:id(1),secret:id(2)});
+  for(const link of [origin+"/circle/setup#"+fragment,origin+"/circle/invite?x=1#"+fragment,
+      origin+"/circle/invite#"+fragment+".x","http://example.invalid/circle/invite#"+fragment,
+      "https://user@example.invalid/circle/invite#"+fragment,origin+"/circle/invite#"+id(1)])
+    assert.equal(parseWebInvite(link,origin),null);
 });

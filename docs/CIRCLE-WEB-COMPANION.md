@@ -1,0 +1,16 @@
+# EA-WEB01 — Cross-platform Circle companion
+
+Owner direction 2026-12-31: Android remains the primary full app; an installable web companion should let iPhone family members participate in the same private circle without a paid Apple developer membership. Native iOS remains a later option. Hub reviewed d28131ff1a00889a6cd3037d66d4e7e0c60d56c1 (unchanged); ESIP, current Android and private Circle handoff consulted. Base bfb261ecb15c135d8f04009dfad75da089fe9035. Independent of Android UI03 #104; preserve active verification and signing.
+
+## Stage 1: shared protocol
+
+The existing deployed-service architecture has one-use fragment invites, explicit consent, bounded enrollment, authenticated pair status and fixed signals. The new browser protocol module uses the same contract without creating an additional server, account or payment plan. Same-origin HTTPS only; no redirects, browser credentials, URL tokens, logging or silent requests. Explicit acceptance checks the link, consent, exact response schema, clock and credential expiry; status refresh before sending or checking. Fixed existing signal kinds only, no private journals or free text transmitted. A queued signal is not delivered. Preview receive intentionally does not ACK before a future durable inbox. Local Node 24 real SQLite service tests 8/8 passed, including synthetic Android-side invite -> browser accept -> heart -> Android receive and Android-side love -> browser preview. No actual browser, iPhone or deployed endpoint tested.
+
+## Next stages
+
+1. Choose durable browser enrollment/credential lifecycle before enabling any live acceptance. Prefer a same-origin protected session architecture with server-side token isolation or equivalent reviewed credential protection; address CSRF, expiry, lost responses, explicit disconnect and local clearing. Browser storage differs from the Android Keystore. Do not consume a real invitation using the in-memory test client.
+2. Build compact teal web shell: open invite, explicitly accept, install to Home Screen, Little notes, check notes, connection pause/disconnect; preserve manual real-person contact. No live endpoint until secure persistence is verified.
+3. Add a manifest/icons and narrowly scoped service worker. Cache only public static assets, never invitations, API responses, personal notes or credentials. Test real iPhone Safari/Home Screen lifecycle and Android browser/desktop fallback.
+4. Evaluate permission-based Web Push (iOS/iPadOS 16.4+ Home Screen apps), generic notification payload, explicit enable/pause/revoke, actual two-device delivery and bounded retry. See https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/. No claim of background delivery, SMS, clinical monitoring or emergency reliability.
+5. Expand optional personal routine/journal tools later; local-first, user-controlled sharing and explicit separate scope. Native iOS widgets, NFC and device usage require a separate native design. No APK for iOS.
+6. Only deploy after synthetic and physical acceptance, service review and owner-authorized existing infrastructure use. No live enrollment grant, private profiles, credentials, deployment, signing/publication or billing changes in this PR.
