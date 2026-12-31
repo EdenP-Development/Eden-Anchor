@@ -323,10 +323,10 @@ class MainActivity : Activity() {
             row.addView(button("Quick check-in",false) { openTab("Check-in") },flexibleSlot())
             row.addView(button("Take a moment",false) { chooseGrounding() },flexibleSlot(true,true))
             content.addView(row,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(2);bottomMargin=dp(6) })
-            val everyday=flexibleRow()
-            everyday.addView(button("My circle",false){openTab("My circle")},flexibleSlot())
-            everyday.addView(button(focusLabel,false){openTab("Focus")},flexibleSlot(true,true))
-            content.addView(everyday,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
+            content.addView(button("My circle",false){openTab("My circle")}.apply {
+                background=RippleDrawable(ColorStateList.valueOf(Color.argb(42,18,109,112)),surface(Color.TRANSPARENT,12),null)
+                layoutParams=LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) }
+            })
         }
         val pending=tasks.filter { status(it)=="UNCONFIRMED" }
         val recordedTasks=tasks.filter { status(it)!="UNCONFIRMED" }
@@ -434,6 +434,7 @@ class MainActivity : Activity() {
             panel.addView(text(appointmentTime(upcoming),15f,muted))
             panel.addView(button("Appointments & refills",false) { openTab("Appointments") })
         }
+        content.addView(button(focusLabel,false) { openTab("Focus") })
         if(data.optBoolean("showConsistency",true)) {
             val streak=consistencySummary(false)
             val label=if(streak.current==0) "See my progress" else "${streak.current} day check-in streak"
