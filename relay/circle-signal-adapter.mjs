@@ -2,20 +2,20 @@
 // This is deliberately NOT wired to the public Worker or an enrollment route.
 const ID=/^[a-f0-9]{64}$/;
 const MAX_BYTES=1024;
-const keys=(value,expected)=>value!==null&&typeof value==="object"&&!Array.isArray(value)&&
+export const keys=(value,expected)=>value!==null&&typeof value==="object"&&!Array.isArray(value)&&
   Object.keys(value).length===(expected?expected.split(",").length:0)&&Object.keys(value).sort().join(",")===expected;
-const id=x=>typeof x==="string"&&ID.test(x);
+export const id=x=>typeof x==="string"&&ID.test(x);
 const revision=x=>Number.isSafeInteger(x)&&x>=1;
 const routes=new Set(["/v1/circle/signals/send","/v1/circle/signals/next","/v1/circle/signals/ack"]);
 const status={queued:202,available:200,empty:200,removed:200,unavailable:404,
   denied:403,invalid:400,expired:400,duplicate:409,limited:429,paused:403};
-function reply(result,code,extra={}){
+export function reply(result,code,extra={}){
   return new Response(JSON.stringify({result,...extra}),{status:code,headers:{
     "content-type":"application/json; charset=utf-8","cache-control":"no-store",
     "x-content-type-options":"nosniff","referrer-policy":"no-referrer"
   }});
 }
-async function boundedJson(request){
+export async function boundedJson(request){
   if(!request.body||request.headers.get("content-type")?.split(";")[0].trim().toLowerCase()!=="application/json")
     throw new TypeError("Invalid body");
   const len=request.headers.get("content-length");
