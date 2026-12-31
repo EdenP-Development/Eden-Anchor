@@ -13,14 +13,13 @@ import {CircleDeviceRegistry} from "./circle-device-registry.mjs";
 import {CircleLedger} from "./circle-ledger.mjs";
 import {CirclePairing} from "./circle-pairing.mjs";
 import {makePrivateCircleService} from "./circle-service.mjs";
-import {makeCircleWebSession} from "./circle-web-session.mjs";
 const shell=process.env.ANCHOR_SHELL_SMOKE==="1";
 const origin="https://anchor.test",dir=fileURLToPath(new URL(".",import.meta.url));
 const profile=await mkdtemp(join(tmpdir(),"anchor-cookie-smoke-"));
 const db=new DatabaseSync(":memory:");
 const storage={run:(s,...a)=>db.prepare(s).run(...a),get:(s,...a)=>db.prepare(s).get(...a),
   transaction(fn){db.exec("BEGIN IMMEDIATE");try{const r=fn();db.exec("COMMIT");return r}catch(e){db.exec("ROLLBACK");throw e}}};
-let chrome,socket,server,dropped=0,sent=0,enrollmentCalls=0,serverFailure=false;
+let chrome,socket,server,dropped=0,sent=0,serverFailure=false;
 const statuses=[];
 function send(ws,id,method,params={}){
   return new Promise((resolve,reject)=>{
@@ -43,8 +42,7 @@ try{
   const registry=new CircleDeviceRegistry(storage),ledger=new CircleLedger(storage),pairing=new CirclePairing(registry,ledger);
   const first=await registry.issue(Date.now()),invite=await pairing.create({token:first.token,now:Date.now(),consent:true,link:true});
   assert.equal(invite.result,"open");
-  const native=makePrivateCircleService({db:storage,origin,enabled:true});
-  const web=makeCircleWebSession({origin,handle:native,enrollment:pairing,admit:()=>++enrollmentCalls<=20});
+  const native=makePrivateCircleService({db:storage,origin,enabled:true,webEnabled:true});
   const files=new Map([["/",["circle-web-cookie-smoke.html","text/html; charset=utf-8"]],
     ["/circle-web-cookie-smoke-page.mjs",["circle-web-cookie-smoke-page.mjs","text/javascript; charset=utf-8"]]]);
   if(shell){
@@ -64,7 +62,7 @@ try{
       if(req.method!=="POST"||!req.url.startsWith("/v1/web/")){res.writeHead(404).end();return}
       const chunks=[];let size=0;
       for await(const chunk of req){size+=chunk.length;if(size>2048){req.destroy();return}chunks.push(chunk)}
-      const response=await web(new Request(origin+req.url,{method:"POST",headers:req.headers,body:Buffer.concat(chunks)}));
+      const response=await native(new Request(origin+req.url,{method:"POST",headers:req.headers,body:Buffer.concat(chunks)}));
       statuses.push(req.url.slice(8)+":"+response.status);
       if(req.url==="/v1/web/accept"&&response.status===201){
         // Simulate loss after transaction has committed, before response headers.
