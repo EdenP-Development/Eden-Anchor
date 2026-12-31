@@ -43,14 +43,14 @@ def feature(x,top,w,h,heading,body):
     assert end>=top-h+7,(heading,end,top-h)
 bg(1)
 title('Eden Anchor',M,733,34,teal)
-intro='Eden Anchor is an Android app for organizing everyday routines, recording how you feel, keeping personal journals and preparing a support plan. It was made for personal use and can be set up around each person’s needs.'
+intro='I made this app to help with things like remembering to take medication, keeping up with a daily routine, writing things down, and knowing who to reach out to when you need help. Life gets busy, and sometimes things just get hard. I hope having these tools in one place can make life a little easier for my wife, myself, and anyone else who finds them useful.'
 y=para(intro,M,704,CW,12,17)
-title('Main features',M,y-24,18)
+title('Some of what it does',M,y-24,18)
 top=y-36; w=(CW-12)/2; h=86
-feature(M,top,w,h,'Daily routines and reminders','Set medication and self-care reminders, journal time, daily tasks and repeat nudges. Record what actually happened.')
-feature(M+w+12,top,w,h,'Mood check-ins','Pick how you feel, add a note if you want, and look back at mood history and everyday progress.')
-feature(M,top-h-10,w,h,'Notebooks and journals','Write about good things, goals, triggers, hard days or anything you need. Keep a note to write on paper later.')
-feature(M+w+12,top-h-10,w,h,'Personal support plans','Save warning signs, helpful actions, grounding tools, resources and people who can help.')
+feature(M,top,w,h,'Daily routines and reminders','Set times for medicine, eating, journaling or other things you need to do. Check them off or record what happened.')
+feature(M+w+12,top,w,h,'Mood check-ins','Tap how you are feeling. Add a note if you want, and look back at how you have felt over time.')
+feature(M,top-h-10,w,h,'Notebooks and journals','Make different notebooks for your thoughts, good things, goals or triggers. Write here or save a thought for your paper journal.')
+feature(M+w+12,top-h-10,w,h,'Personal support plans','Write down what to do when you notice things getting hard, what helps you calm down and who you can reach out to.')
 strip_top=top-2*h-24
 label('App screens',M,strip_top-2,11.5)
 screens=[('Today-populated','My routine'),('Check-in','Quick check-in'),('Notebook-shelf','My notebooks')]
@@ -63,27 +63,27 @@ for i,(name,cap) in enumerate(screens):
     c.setFillColor(soft);c.roundRect(x-4,y-4,iw+8,ih+8,8,fill=1,stroke=0)
     c.drawImage(str(im_dir/(name+'.png')),x,y,width=iw,height=ih,mask='auto')
     c.setFont('InterBold',10);c.setFillColor(teal);c.drawCentredString(x+iw/2,y-16,cap)
-c.setFillColor(muted);c.setFont('Inter',8.7);c.drawCentredString(W/2,62,'Screens from the test app with fictional example records.')
+c.setFillColor(muted);c.setFont('Inter',8.7);c.drawCentredString(W/2,62,'Screens from the app, using example information.')
 c.showPage()
 
 bg(2)
-title('Support and other tools',M,738,25,teal)
+title('Other things it can do',M,738,25,teal)
 y=714
 def section(heading,body,top):
     label(heading,M,top,12.5);return para(body,M,top-9,CW,11.1,15.3)-20
-y=section('Support contacts','Save trusted contacts, the situations they can help with, their strengths and limitations, and when they are available. Reach out by call or a text you choose to send. You can also contact someone just to talk.',y-9)
-y=section('Memories, goals and resources','Save meaningful photos, memories, personal goals, helpful articles, books and links. Optional streaks show how consistently you have recorded your routines and check-ins.',y)
-y=section('Optional accountability tools','Home-screen shortcuts, NFC tags, photo notes and selected-app usage estimates can help you remember and reflect on tasks. All are optional; a photo or tag does not prove medication was taken. Personal data can be backed up with a passphrase.',y)
-title('Features in development',M,y-2,19)
-y=para('Private connections between Android and iPhone users, quick notes and reactions, and optional notifications to trusted supporters when a task is not confirmed. These features are still being tested and are not ready for dependable automatic delivery.',M,y-13,CW,11.1,15.5)
-title('Feedback and care-team input',M,y-30,19)
-y=para('Suggestions are welcome, especially about:',M,y-42,CW,11.1,15.3)
-for q in ['Useful routines, warning signs and ways to record them.','Reminder and accountability settings that are helpful without being overwhelming.','What information might be useful to share at appointments.']:
+y=section('People you can reach out to','Make a list of people you trust and what each person is good at helping with. Not everyone is the right person for every situation. You can call or text them if you need help, or just want someone to talk to.',y-9)
+y=section('Good things, goals and helpful resources','Keep pictures and memories that mean something to you, things you want to work on, and links to helpful articles or books. There are also streaks if you like keeping track of your progress.',y)
+y=section('Help remembering things','There are home-screen shortcuts, optional tap tags (NFC), and photos you can add to tasks. If you want, you can see how much time you spend on selected apps. You can also make a password-protected backup. A tap or photo does not prove you took your medicine.',y)
+title('Things I am still working on',M,y-2,19)
+y=para('I would like people on Android and iPhone to be able to connect, send a quick note or heart, and receive reminders to check on someone who asks for that kind of help. Those parts are still being built and tested, so do not rely on automatic alerts yet.',M,y-13,CW,11.1,15.5)
+title('Suggestions',M,y-30,19)
+y=para('If you have any ideas about what could help, or what I should do differently, I would like to hear them. For example:',M,y-42,CW,11.1,15.3)
+for q in ['Things that would be helpful to keep track of.','Ways to help someone stay on track without overwhelming them.','Things that might be useful to talk about during therapy or appointments.']:
     y=para('•  '+q,M+5,y-5,CW-5,10.8,14.6)
-box_top=y-17;box_h=87
+box_top=y-17;box_h=97
 c.setFillColor(soft);c.roundRect(M,box_top-box_h,CW,box_h,9,fill=1,stroke=0)
 label('Privacy and limitations',M+12,box_top-19,11)
-end=para('Personal records are kept locally by default. Sharing is optional. Anchor does not diagnose, give medication instructions, or monitor emergencies. Phone notifications can be delayed or disabled. Keep your usual care plan, medication guidance, and emergency contacts available outside the app.',M+12,box_top-28,CW-24,10.5,14.2)
+end=para('Your records stay on your phone by default. You choose what to share. This app is not meant to replace a therapist, doctor, or the people in your life. It does not give medical advice or monitor emergencies. Reminders can be delayed; keep your usual care plan and emergency contacts available.',M+12,box_top-28,CW-24,10.5,14.2)
 assert end>=box_top-box_h+8,(end,box_top-box_h)
 assert box_top-box_h>50,box_top-box_h
 c.showPage();c.save()
