@@ -86,6 +86,19 @@ export class CircleLedger {
     this.db.run("DELETE FROM circle_signals WHERE pair_id=?",pairId);
     return "revoked";
   }
+  // Durable member-only state, independent of short-lived invitation records.
+  // No partner identity, pause status or activity history is returned.
+  async pairStateWithCredential({registry,token,pairId,now}) {
+    if(registry?.db!==this.db||!isId(pairId)||!isTime(now))return {result:"denied"};
+    return (await registry.withCredential(token,now,p=>{
+      const row=this.db.get("SELECT * FROM circle_pairs WHERE id=?",pairId);
+      if(!row||![row.inviter,row.invitee].includes(p.deviceId))return {result:"denied"};
+      if(row.state!=="active"||![row.inviter,row.invitee].every(id=>registry.isActiveDeviceInTransaction(id,now)))
+        return {result:"closed"};
+      const incomingPaused=Boolean(row[p.deviceId===row.inviter?"inviter_paused":"invitee_paused"]);
+      return {result:"active",pairId,revision:row.revision,incomingPaused};
+    }))??{result:"denied"};
+  }
   async pauseWithCredential({registry,token,pairId,paused,now}) {
     if(registry?.db!==this.db||!isTime(now))return "denied";
     return (await registry.withCredential(token,now,p=>this.#pauseInTransaction(pairId,p.deviceId,paused)))??"denied";
