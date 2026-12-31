@@ -16,9 +16,9 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class MyCircleTest {
     @Test fun fixedNotesAreExplicitTextDraftsOnly() {
-        val expected=listOf("I'm thinking of you","I love you","Sending you a hug","I'm here for you","Let's talk when we're free")
+        val expected=listOf("I'm thinking of you","I love you","Sending you a hug","I'm here for you","Let's talk when we're free","❤️")
         assertEquals(expected,CircleSignal.entries.map { it.message })
-        assertEquals(listOf("thinking_of_you","love","hug","here_for_you","talk_when_free"),CircleSignal.entries.map { it.wireKind })
+        assertEquals(listOf("thinking_of_you","love","hug","here_for_you","talk_when_free","heart"),CircleSignal.entries.map { it.wireKind })
         for(signal in CircleSignal.entries) {
             val draft=signal.draft("5550100")!!
             assertEquals(Intent.ACTION_SENDTO,draft.action)
