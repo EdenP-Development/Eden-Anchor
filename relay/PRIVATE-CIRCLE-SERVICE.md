@@ -1,0 +1,20 @@
+# Private Circle service deployment handoff
+
+Scope: one small, invite-only personal circle. This is deliberately not a public multi-tenant service or a clinical notification system. The existing push pilot worker is separate and unchanged.
+
+## Source and runtime
+Entry module: `relay/circle-worker.mjs`. Binding `ANCHOR_PRIVATE_CIRCLE` to exported SQLite-backed Durable Object class `PrivateAnchorCircle`, initial migration creates that new SQLite class. The binding coordinates one private circle. If broader use is ever required, design per-circle isolation before opening enrollment. The transaction adapter uses Cloudflare storage.transactionSync and SQLite cursors; see Cloudflare's official SQLite Durable Object docs:
+https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/
+
+Use existing Cloudflare account connection / cf CLI per hub guidance. Do not create unrelated resources or paid subscriptions. For a new project use cf rather than introducing Wrangler. Deployment metadata: compatibility date at least 2024-04-03, ES module entry, SQLite class migration, the binding above. No secrets in repository/config/console logs. Default disabled; configure CIRCLE_ENABLED=1 only after isolated synthetic verification. No analytics/request-body logging. CIRCLE_ORIGIN must be the exact deployed HTTPS origin, CIRCLE_SIGNING_FINGERPRINT the public certificate fingerprint of the established permanent package, CIRCLE_OPERATOR_KEY a randomly generated 64-hex secret stored only in server secret storage. Never include operator key in an APK or URL.
+
+## First use
+1. Deploy disabled, then configure approved private endpoint, verified app association and signing profile.
+2. Enable for synthetic test only. Verify exact host, TLS and assetlinks.json. Operator-only POST /v1/operator/enrollment/approve (no body, server key) issues a bounded one-use setup code; never log or commit it. Initial inviter needs one private setup link; UI handling for setup link is still outstanding.
+3. A configured Android build can then mint an invitation, share it privately, accept once on an enrolled or new phone, and send fixed personal signals. Do not claim delivery until real two-device verification.
+4. Disable CIRCLE_ENABLED for immediate request shutdown; keep existing private records local. Do not use a public multi-tenant identifier or share operator access.
+
+Cloudflare docs on HTTP-shaped Durable Object flows: https://developers.cloudflare.com/durable-objects/best-practices/create-durable-object-stubs-and-send-requests/
+App association binds the existing signed application package, not QA. No actual Worker deployed or billing/product change made by this source milestone.
+
+Tests: `node --test relay/circle-service.test.mjs` exercises operator authorization, initial redemption, link acceptance, fixed-kind send/next/ack, global bounded admission and association response with an in-memory SQLite adapter. This is not a real Cloudflare runtime test; verify the actual binding in an isolated deployment before real use. No personal notes or clinical records in the relay.
