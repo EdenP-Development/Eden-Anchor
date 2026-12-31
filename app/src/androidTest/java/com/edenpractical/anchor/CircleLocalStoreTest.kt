@@ -92,4 +92,24 @@ class CircleLocalStoreTest {
         assertEquals(CircleAccept.STORED,c.accept(item(999,created=now+day),now+day))
         assertEquals(1,c.inbox(now+day).size)
     }
+    @Test fun privateContactNameSurvivesRevisionAndIsRemovedOnDisconnect()=withStore { c->
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        assertTrue(c.install(credential(),now))
+        assertFalse(c.labelPair(id(2),"Test name",now))
+        assertTrue(c.applyPair(CirclePair(id(2),2,false),now))
+        assertFalse(c.labelPair(id(2),"x".repeat(49),now))
+        assertFalse(c.labelPair(id(2),"Test\nname",now))
+        assertTrue(c.labelPair(id(2)," Test name ",now))
+        assertEquals(mapOf(id(2) to "Test name"),CircleLocalStore(ctx).labels(now))
+        assertTrue(c.applyPair(CirclePair(id(2),3,true),now))
+        assertEquals("Test name",c.labels(now)[id(2)])
+        val data=File(ctx.noBackupFilesDir,"anchor-circle-local-v1.enc").readBytes().toString(Charsets.UTF_8)
+        assertFalse(data.contains("Test name"))
+        assertTrue(c.labelPair(id(2),"",now))
+        assertTrue(c.labels(now).isEmpty())
+        assertTrue(c.labelPair(id(2),"Test name",now))
+        c.forgetPair(id(2))
+        assertTrue(c.labels(now).isEmpty())
+    }
+
 }

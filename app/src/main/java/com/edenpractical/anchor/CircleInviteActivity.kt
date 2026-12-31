@@ -1,6 +1,7 @@
 package com.edenpractical.anchor
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -28,6 +29,12 @@ class CircleInviteActivity:Activity() {
     private var status=""
     private var enrolled=false
     private var count=0
+    private var circleStore:CircleLocalStore?=null
+    private var signalClient:CircleSignalClient?=null
+    private var connectedPairs:List<CirclePair> = emptyList()
+    private var inbox:List<CircleInboxItem> = emptyList()
+    private var names:Map<String,String> = emptyMap()
+    private data class CircleViewState(val enrolled:Boolean,val pairs:List<CirclePair>,val pending:List<CirclePendingInvite>,val inbox:List<CircleInboxItem>,val names:Map<String,String>)
     private var pending:List<CirclePendingInvite> = emptyList()
     private var unavailable=false
     private lateinit var panel:LinearLayout
@@ -43,7 +50,10 @@ class CircleInviteActivity:Activity() {
         val origin=BuildConfig.CIRCLE_ORIGIN
         if(origin.isNotEmpty())runCatching {
             codec=CircleInviteLinkCodec(origin)
-            controller=CircleConnectionController(CircleLocalStore(this),CirclePairingClient(CircleHttpsTransport(origin)))
+            val store=CircleLocalStore(this);circleStore=store
+            val transport=CircleHttpsTransport(origin)
+            controller=CircleConnectionController(store,CirclePairingClient(transport))
+            signalClient=CircleSignalClient(store,transport)
         }
         if(intent.action==Intent.ACTION_VIEW){
             incoming=intent.dataString?.let { codec?.decode(it) }
@@ -116,11 +126,73 @@ class CircleInviteActivity:Activity() {
             action("Not now",false,!busy){finish()}
             return
         }
-        panel.addView(label("Invite someone",28f,ink,true))
-        panel.addView(label("Send a private link to someone you trust. They open it and accept.",16f,muted))
+        panel.addView(label(if(count>0)"Little notes" else "Invite someone",28f,ink,true))
+        if(count==0)panel.addView(label("Send a private link to someone you trust. They open it and accept.",16f,muted))
         if(status.isNotBlank())panel.addView(label(status,16f,teal,true))
         if(busy){panel.addView(label("Give me a moment…",16f,muted));return}
-        if(count>0)panel.addView(label(if(count==1)"1 connection" else "$count connections",18f,ink,true))
+        if(count>0){
+            val person=connectedPairs.singleOrNull()
+            if(person!=null){
+                val name=names[person.pairId]
+                panel.addView(label(name?:"You're connected",22f,ink,true))
+                action("❤️  Send a heart"){sendNote(person.pairId,CircleSignal.HEART)}
+                action("Send a little note",false){chooseNote(person.pairId)}
+                action(if(name==null)"Add their name" else "Change name",false){editConnectionName(person.pairId,name.orEmpty())}
+                action(if(person.incomingPaused)"Resume incoming notes" else "Pause incoming notes",false){
+                    runOperation({ it.pause(person.pairId,!person.incomingPaused) }) { result->
+                        status=if(result?.outcome==CirclePairOutcome.ACTIVE)
+                            (if(result.incomingPaused==true)"Incoming notes paused." else "Incoming notes resumed.")
+                            else "Couldn't confirm that change. Try again."
+                        loadValuesThenRender()
+                    }
+                }
+                action("Disconnect",false){
+                    AlertDialog.Builder(this).setTitle("Disconnect?")
+                        .setMessage("This stops direct notes for this connection. Your private records stay on your phone.")
+                        .setNegativeButton("Not now",null).setPositiveButton("Disconnect"){_,_->
+                            runOperation({ it.disconnect(person.pairId) }) { result->
+                                status=if(result?.outcome==CirclePairOutcome.REVOKED)"Disconnected." else "Couldn't confirm disconnection. Try again."
+                                loadValuesThenRender()
+                            }
+                        }.show()
+                }
+            }else {
+                panel.addView(label("$count connections",20f,ink,true))
+                panel.addView(label("Individual notes are available for one connection right now.",15f,muted))
+            }
+            action("Check for new notes",false){
+                runOperation({ ctl->
+                    val single=connectedPairs.singleOrNull()
+                    if(single!=null&&ctl.refresh(single.pairId).outcome!=CirclePairOutcome.ACTIVE)
+                        CircleClientResult.UNCONFIRMED
+                    else signalClient?.pollOne() ?: CircleClientResult.UNCONFIRMED
+                }) { result->
+                    status=when(result){
+                        CircleClientResult.EMPTY->"No new notes."
+                        CircleClientResult.RECEIVED,CircleClientResult.STORED_ACK_PENDING->"You have a note."
+                        else->"Couldn't check for notes. Try again."
+                    };loadValuesThenRender()
+                }
+            }
+            if(connectedPairs.size==1||CircleNoteAlerts.enabled(this)){
+                val alerts=CircleNoteAlerts.enabled(this)
+                action(if(alerts)"Turn off note alerts" else "Tell me when a note comes in",false){
+                    if(alerts){CircleNoteAlerts.disable(this);status="Note alerts are off.";render()}
+                    else if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),460)
+                    }else enableNoteAlerts()
+                }
+                if(alerts)panel.addView(label("Your phone checks for little notes in the background. It may take a while.",14f,muted))
+            }
+            if(inbox.isNotEmpty()){
+                val from=connectedPairs.singleOrNull()?.let { names[it.pairId] }
+                panel.addView(label(if(from==null)"Little notes for you" else "Little notes from "+from,18f,ink,true))
+                inbox.take(12).forEach { note->panel.addView(label(note.kind.message,18f,teal,true)) }
+            }
+        }
+        if(count==0&&CircleNoteAlerts.enabled(this)){
+            action("Turn off note alerts",false){CircleNoteAlerts.disable(this);status="Note alerts are off.";render()}
+        }
         if(enrolled){
             action("Share invitation link"){
                 runOperation({ it.createLink(true) }) { result->
@@ -160,13 +232,69 @@ class CircleInviteActivity:Activity() {
         } else panel.addView(label("This phone isn't set up to send invitations yet. You can open a link someone sends you.",16f,muted))
         action("Back to My circle",false){finish()}
     }
+    private fun editConnectionName(pairId:String,initial:String) {
+        val field=android.widget.EditText(this).apply {
+            hint="Their name or nickname"
+            setSingleLine(true)
+            isSaveEnabled=false
+            filters=arrayOf(android.text.InputFilter.LengthFilter(48))
+            setText(initial)
+            setSelection(text.length)
+        }
+        val holder=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(8),dp(24),0);addView(field)
+        }
+        val dialog=AlertDialog.Builder(this).setTitle("Who is this?")
+            .setMessage("This name is just for you, on this phone.")
+            .setView(holder).setNegativeButton("Not now",null).setPositiveButton("Save",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name=field.text.toString().trim()
+                if(name.isNotEmpty()&&!CircleLocalStore.validLabel(name)){
+                    field.error="Use a short name or nickname.";return@setOnClickListener
+                }
+                dialog.dismiss()
+                runOperation({circleStore?.labelPair(pairId,name,System.currentTimeMillis())==true}) { saved->
+                    status=if(saved==true)"" else "Couldn't save that name. Try again."
+                    loadValuesThenRender()
+                }
+            }
+        }
+        dialog.show()
+    }
+    private fun enableNoteAlerts() {
+        status=if(CircleNoteAlerts.enable(this))"I'll let you know when a little note comes in."
+            else "Couldn't turn on note alerts. Check your phone's notification settings."
+        render()
+    }
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray) {
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode==460)enableNoteAlerts()
+    }
+    private fun chooseNote(pairId:String) {
+        val choices=CircleSignal.entries
+        AlertDialog.Builder(this).setTitle("What would you like to say?")
+            .setItems(choices.map { it.message }.toTypedArray()){_,index->
+                sendNote(pairId,choices[index])
+            }.setNegativeButton("Not now",null).show()
+    }
+    private fun sendNote(pairId:String,kind:CircleSignal) {
+        runOperation({ ctl->
+            if(ctl.refresh(pairId).outcome!=CirclePairOutcome.ACTIVE)CircleClientResult.REJECTED
+            else signalClient?.send(pairId,kind) ?: CircleClientResult.UNCONFIRMED
+        }) { result->
+            status=if(result==CircleClientResult.QUEUED)"Your note is ready for them to receive." else "Couldn't confirm that the note was sent."
+            loadValuesThenRender()
+        }
+    }
     private fun share(link:CircleInviteLink) {
         try {codec?.let { startActivity(it.shareIntent(link)) }}catch(_:Exception){status="Couldn't open sharing. Try again."}
     }
     private fun reload() { loadValuesThenRender() }
     private fun loadValuesThenRender() {
-        runOperation({ Triple(it.isEnrolled(),it.connectedCount(),it.pendingInvites()) }) { snap->
-            if(snap!=null){enrolled=snap.first;count=snap.second;pending=snap.third}
+        runOperation({ val t=System.currentTimeMillis();val s=circleStore?:error("Unavailable")
+            CircleViewState(it.isEnrolled(),s.pairs(t),it.pendingInvites(),s.inbox(t),s.labels(t)) }) { snap->
+            if(snap!=null){enrolled=snap.enrolled;connectedPairs=snap.pairs;count=connectedPairs.size;pending=snap.pending;inbox=snap.inbox;names=snap.names}
             else status="Couldn't open your connections. Try again later."
             render()
         }

@@ -23,11 +23,20 @@ export class CircleLedger {
         pair_id TEXT NOT NULL, event_id TEXT NOT NULL, sender TEXT NOT NULL, at INTEGER NOT NULL,
         PRIMARY KEY(pair_id,event_id))`);
       db.run("CREATE INDEX IF NOT EXISTS circle_claim_direction ON circle_claims(pair_id,sender,at)");
-      db.run(`CREATE TABLE IF NOT EXISTS circle_signals (
+      const signalTable=name=>`CREATE TABLE IF NOT EXISTS ${name} (
         pair_id TEXT NOT NULL, event_id TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
-        kind TEXT NOT NULL CHECK(kind IN ('thinking_of_you','love','hug','here_for_you','talk_when_free')),
+        kind TEXT NOT NULL CHECK(kind IN ('thinking_of_you','love','hug','here_for_you','talk_when_free','heart')),
         revision INTEGER NOT NULL, created_at INTEGER NOT NULL, queued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
-        PRIMARY KEY(pair_id,event_id), CHECK(sender<>recipient))`);
+        PRIMARY KEY(pair_id,event_id), CHECK(sender<>recipient))`;
+      db.run(signalTable("circle_signals"));
+      // Preserve existing queued notes when upgrading a deployed fixed-kind ledger.
+      const schema=db.get("SELECT sql FROM sqlite_master WHERE type='table' AND name='circle_signals'");
+      if(!schema.sql.includes("'heart'")){
+        db.run(signalTable("circle_signals_heart"));
+        db.run("INSERT INTO circle_signals_heart(pair_id,event_id,sender,recipient,kind,revision,created_at,queued_at,expires_at) SELECT pair_id,event_id,sender,recipient,kind,revision,created_at,queued_at,expires_at FROM circle_signals");
+        db.run("DROP TABLE circle_signals");
+        db.run("ALTER TABLE circle_signals_heart RENAME TO circle_signals");
+      }
       db.run("CREATE INDEX IF NOT EXISTS circle_signal_recipient ON circle_signals(recipient,queued_at)");
     });
   }

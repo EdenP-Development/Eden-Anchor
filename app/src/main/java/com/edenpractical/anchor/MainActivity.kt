@@ -2279,16 +2279,61 @@ class MainActivity : Activity() {
     private fun chooseCircleNote(id:String) {
         val person=SupportPeople.read(data).firstOrNull { it.id==id } ?: return
         if(!SupportContactActions.available(person.phone))return
-        val choices=CircleSignal.entries
+        val quick=QuickNotes(this)
+        val saved=runCatching { quick.read() }.getOrElse { emptyList() }
+        val choices=CircleSignal.entries.map { it.message }+saved
+        fun openText(message:String) {
+            val current=runCatching { SupportPeople.read(store.read()).firstOrNull { it.id==id } }.getOrNull()
+            if(current==null || current.phone!=person.phone) {
+                Toast.makeText(this,"Contact details changed. Check them and try again.",Toast.LENGTH_LONG).show()
+                return
+            }
+            val draft=SupportContactActions.message(current.phone,message)
+            if(draft!=null)try { startActivity(draft) } catch (_:android.content.ActivityNotFoundException) {
+                Toast.makeText(this,"No text messaging app available.",Toast.LENGTH_LONG).show()
+            }
+        }
         AlertDialog.Builder(this).setTitle("A little note to "+person.name)
-            .setItems(choices.map { it.message }.toTypedArray()) { _,index ->
-                val current=runCatching { SupportPeople.read(store.read()).firstOrNull { it.id==id } }.getOrNull()
-                if(current==null || current.phone!=person.phone) {
-                    Toast.makeText(this,"Contact details changed. Check them and try again.",Toast.LENGTH_LONG).show()
-                } else {
-                    val draft=choices[index].draft(current.phone)
-                    if(draft!=null)try { startActivity(draft) } catch (_:android.content.ActivityNotFoundException) {
-                        Toast.makeText(this,"No text messaging app available.",Toast.LENGTH_LONG).show()
+            .setItems((choices+listOf("Write my own…","Manage saved notes")).toTypedArray()) { _,index ->
+                when {
+                    index<choices.size->openText(choices[index])
+                    index==choices.size->{
+                        val field=edit("What do you want to say?","").apply {
+                            isSaveEnabled=false
+                            filters=arrayOf(android.text.InputFilter.LengthFilter(QuickNotes.MAX_LENGTH))
+                        }
+                        val box=LinearLayout(this).apply {
+                            orientation=LinearLayout.VERTICAL
+                            setPadding(24,8,24,8)
+                            addView(field)
+                        }
+                        val save=android.widget.CheckBox(this).apply { text="Save for next time" }
+                        box.addView(save)
+                        val dialog=AlertDialog.Builder(this).setTitle("A little note").setView(box)
+                            .setNegativeButton("Cancel",null).setPositiveButton("Open text",null).create()
+                        dialog.setOnShowListener {
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                                val message=field.text.toString().trim()
+                                if(!QuickNotes.valid(message)){field.error="Write a little something first.";return@setOnClickListener}
+                                if(save.isChecked && runCatching { quick.save(message) }.isFailure){
+                                    Toast.makeText(this,"Couldn't save this note. Uncheck save to send it once, or remove an old note.",Toast.LENGTH_LONG).show()
+                                    return@setOnClickListener
+                                }
+                                dialog.dismiss();openText(message)
+                            }
+                        }
+                        dialog.show()
+                    }
+                    else->{
+                        if(saved.isEmpty())Toast.makeText(this,"No saved notes yet.",Toast.LENGTH_SHORT).show()
+                        else AlertDialog.Builder(this).setTitle("Remove a saved note")
+                            .setItems(saved.toTypedArray()){_,i->
+                                AlertDialog.Builder(this).setMessage("Remove this shortcut from your phone?")
+                                    .setNegativeButton("Keep it",null).setPositiveButton("Remove"){_,_->
+                                        if(runCatching { quick.remove(saved[i]) }.isFailure)
+                                            Toast.makeText(this,"Couldn't remove the note. Try again.",Toast.LENGTH_LONG).show()
+                                    }.show()
+                            }.setNegativeButton("Done",null).show()
                     }
                 }
             }.setNegativeButton("Not now",null).show()

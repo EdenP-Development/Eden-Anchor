@@ -8,7 +8,8 @@ const LABELS=Object.freeze({
   love:"I love you",
   hug:"Sending you a hug",
   here_for_you:"I'm here for you",
-  talk_when_free:"Let's talk when we're free"
+  talk_when_free:"Let's talk when we're free",
+  heart:"❤️"
 });
 const KINDS=new Set(Object.keys(LABELS));
 export const connectionText=kind=>KINDS.has(kind)?LABELS[kind]:null;

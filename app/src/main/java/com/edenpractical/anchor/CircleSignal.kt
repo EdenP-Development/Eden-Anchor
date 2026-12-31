@@ -6,7 +6,8 @@ enum class CircleSignal(val wireKind:String,val message:String) {
     LOVE("love","I love you"),
     HUG("hug","Sending you a hug"),
     HERE("here_for_you","I'm here for you"),
-    TALK("talk_when_free","Let's talk when we're free");
+    TALK("talk_when_free","Let's talk when we're free"),
+    HEART("heart","❤️");
 
     fun draft(number:String)=SupportContactActions.message(number,message)
 }
