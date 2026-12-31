@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
-import {makePrivateCircleService,publicCirclePage} from "./circle-service.mjs";
+import {makePrivateCircleService,publicCirclePage,isCirclePost} from "./circle-service.mjs";
 import {makeWebCircleClient,parseWebInvite} from "./circle-web-client.mjs";
 import {makeCircleWebSession} from "./circle-web-session.mjs";
 import {CirclePairing} from "./circle-pairing.mjs";
@@ -361,4 +361,33 @@ test("composed service recovers browser invite via current cookie and uses one o
   assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n,2);
   assert.equal((await web("disconnect",{},cookie)).status,200);
   assert.equal((await web("recover",{},pending)).status,409);
+});
+
+test("web assets and routes are exact, default off, same-origin and install entry never contains an invite",async()=>{
+  const settings={origin,enabled:true,webEnabled:true};
+  assert.equal(isCirclePost("/v1/web/prepare"),false);
+  assert.equal(isCirclePost("/v1/web/prepare",true),true);
+  assert.equal(isCirclePost("/v1/web/prepare","1"),false);
+  assert.equal(isCirclePost("/v1/web/unknown",true),false);
+  assert.equal(isCirclePost("/v1/circle/signals/send"),true);
+  const get=(path,config=settings)=>publicCirclePage(new Request(origin+path),config);
+  assert.equal((await get("/circle/web",{origin,enabled:true})).status,404);
+  assert.match(await get("/circle/invite",{origin,enabled:true}).text(),/Open this link on your phone/);
+  assert.equal(get("/circle/web",{origin,enabled:false,webEnabled:true}).status,404);
+  const page=get("/circle/invite");assert.equal(page.status,200);
+  const text=await page.text();assert.match(text,/manifest\.webmanifest/);assert.match(text,/apple-touch-icon/);
+  assert.match(page.headers.get("content-security-policy"),/frame-ancestors 'none'/);
+  assert.match(page.headers.get("content-security-policy"),/manifest-src 'self'/);
+  assert.equal(page.headers.get("cache-control"),"no-store");
+  const manifest=await get("/circle/web/manifest.webmanifest").json();
+  assert.equal(manifest.start_url,"/circle/web");assert.equal(manifest.display,"standalone");assert.equal(manifest.id,"/circle/web");
+  for(const icon of manifest.icons){
+    const r=get(icon.src);assert.equal(r.status,200);assert.equal(r.headers.get("content-type"),"image/png");
+    const bytes=new DataView(await r.arrayBuffer()),[w,h]=icon.sizes.split("x").map(Number);
+    assert.equal(bytes.getUint32(0),0x89504e47);assert.equal(bytes.getUint32(16),w);assert.equal(bytes.getUint32(20),h);
+  }
+  for(const path of ["/circle/web/manifest.webmanifest?x=1","/circle/web/circle-web-cookie-smoke.mjs","/circle/web/circle-service.mjs","/circle/web/unknown","/circle/web/../circle-web-icons.mjs"])
+    assert.equal(get(path).status,404);
+  assert.equal(publicCirclePage(new Request("https://else.invalid/circle/web"),settings).status,404);
+  assert.match(await get("/circle/setup").text(),/Open this link on your phone/);
 });
