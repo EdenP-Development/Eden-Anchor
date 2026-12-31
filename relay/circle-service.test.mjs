@@ -4,6 +4,9 @@ import {DatabaseSync} from "node:sqlite";
 import {makePrivateCircleService,publicCirclePage} from "./circle-service.mjs";
 import {makeWebCircleClient,parseWebInvite} from "./circle-web-client.mjs";
 import {makeCircleWebSession} from "./circle-web-session.mjs";
+import {CirclePairing} from "./circle-pairing.mjs";
+import {CircleLedger} from "./circle-ledger.mjs";
+import {CircleDeviceRegistry} from "./circle-device-registry.mjs";
 import {makeWebInbox} from "./circle-web-inbox.mjs";
 const origin="https://example.invalid",now=1800000000000,key="a".repeat(64);
 const id=n=>n.toString(16).padStart(64,"0");
@@ -18,7 +21,7 @@ function fixture(t,enabled=true,bootstrapGrant,operatorKey=key){
       ...(body===null?{}:{body:JSON.stringify(body)})}));
     assert.equal(r.headers.get("cache-control"),"no-store");return [r.status,await r.json()];
   };
-  return {db,call,setTime:n=>time=n,reopen:()=>{handle=makePrivateCircleService({db:adapter,origin,enabled,operatorKey,bootstrapGrant,clock:()=>time})}};
+  return {db,adapter,call,setTime:n=>time=n,reopen:()=>{handle=makePrivateCircleService({db:adapter,origin,enabled,operatorKey,bootstrapGrant,clock:()=>time})}};
 }
 test("private service connects two installations via one invite and relays a fixed personal signal",async t=>{
   const f=fixture(t);
@@ -148,7 +151,7 @@ test("browser session survives client recreation without a script-visible token"
   const [,grant]=await f.call("/v1/operator/enrollment/approve",key);
   const [,first]=await f.call("/v1/circle/enrollment/redeem",null,{code:grant.code,consent:true});
   const [,invite]=await f.call("/v1/circle/invite/create-link",first.token,{consent:true});
-  const newAdapter=()=>makeCircleWebSession({origin,clock:()=>now,handle:async req=>{
+  const newAdapter=()=>makeCircleWebSession({origin,clock:()=>now,admit:()=>true,enrollment:new CirclePairing(new CircleDeviceRegistry(f.adapter),new CircleLedger(f.adapter)),handle:async req=>{
     const [status,body]=await f.call(new URL(req.url).pathname,req.headers.get("authorization")?.slice(7),await req.json());
     return Response.json(body,{status});
   }});
@@ -162,12 +165,26 @@ test("browser session survives client recreation without a script-visible token"
   assert.equal((await web("accept",accept,null,origin,"cross-site")).status,403);
   assert.equal((await web("accept",{...accept,consent:false})).status,400);
   assert.equal((await web("accept",accept,null,origin,"same-origin","GET")).status,405);
-  const r=await web("accept",accept);
+  assert.equal((await web("accept",accept)).status,409);
+  const prepare=await web("prepare",accept);
+  assert.deepEqual(await prepare.json(),{result:"prepared"});
+  const pending=prepare.headers.get("set-cookie");
+  assert.match(pending,/^__Host-AnchorPending=[a-f0-9]{64}\.[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=300$/);
+  const pendingCookie=pending.split(";")[0];
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n,1);
+  assert.equal((await web("recover",{},pendingCookie)).status,409);
+  const r=await web("accept",accept,pendingCookie);
   assert.equal(r.status,201);assert.deepEqual(await r.json(),{result:"connected"});
   assert.equal(r.headers.get("cache-control"),"no-store");
   const set=r.headers.get("set-cookie");
   assert.match(set,/^__Host-AnchorCircle=[a-f0-9]{64}\.[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=7776000$/);
   const cookie=set.split(";")[0];
+  // Even if the successful promotion response is lost, the pending cookie suffices.
+  adapter=newAdapter();
+  const recovered=await web("recover",{},pendingCookie);
+  assert.equal(recovered.status,200);assert.deepEqual(await recovered.json(),{result:"connected"});
+  assert.equal(recovered.headers.get("set-cookie"),set);
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n,2);
   adapter=newAdapter();
   assert.equal((await web("status",{})).status,401);
   assert.equal((await web("status",{},cookie+"; "+cookie)).status,401);
@@ -238,4 +255,64 @@ test("web inbox waits for store commit and rejects an invalid signal before ackn
   assert.deepEqual(await first,{result:"saved",kind:"heart",acknowledged:true});assert.equal(acks,1);
   const bad=makeWebInbox({origin,clock:()=>now,store:{putOnce(){assert.fail("invalid record persisted")}},fetcher:async()=>Response.json({...note,kind:"private free text"})});
   assert.deepEqual(await bad.check(),{result:"unconfirmed"});
+});
+
+
+test("web handshake fails closed on missing, foreign, expired or replayed pending proof and denied admission",async t=>{
+  const f=fixture(t);
+  const [,grant]=await f.call("/v1/operator/enrollment/approve",key);
+  const [,first]=await f.call("/v1/circle/enrollment/redeem",null,{code:grant.code,consent:true});
+  const [,link]=await f.call("/v1/circle/invite/create-link",first.token,{consent:true});
+  const [,other]=await f.call("/v1/circle/invite/create-link",first.token,{consent:true});
+  const body={inviteId:link.inviteId,secret:link.secret,consent:true};
+  const enrollment=new CirclePairing(new CircleDeviceRegistry(f.adapter),new CircleLedger(f.adapter));
+  let admitted=true,time=now,calls=0;
+  const handle=async req=>{
+    const [status,json]=await f.call(new URL(req.url).pathname,req.headers.get("authorization")?.slice(7),await req.json());
+    return Response.json(json,{status});
+  };
+  const web=makeCircleWebSession({origin,clock:()=>time,enrollment,admit:()=>{calls++;return admitted},handle});
+  const req=(route,body={},cookie,from=origin)=>new Request(origin+"/v1/web/"+route,{method:"POST",
+    headers:{"content-type":"application/json",origin:from,"sec-fetch-site":"same-origin",...(cookie?{cookie}:{})},body:JSON.stringify(body)});
+  const count=()=>f.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n;
+  assert.throws(()=>makeCircleWebSession({origin,enrollment,handle}),/admission/);
+  const disabled=makeCircleWebSession({origin,handle});
+  assert.equal((await disabled(req("accept",body))).status,404);
+  assert.equal((await web(req("prepare",body,null,"https://other.invalid"))).status,403);
+  assert.equal(calls,0);
+  admitted=false;
+  assert.equal((await web(req("prepare",body))).status,429);
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_web_pending").get().n,0);
+  admitted=true;
+  const prepared=await web(req("prepare",body));
+  const cookie=prepared.headers.get("set-cookie").split(";")[0];
+  assert.equal((await web(req("prepare",body,cookie))).status,409);
+  assert.equal((await web(req("accept",body,cookie+"; "+cookie))).status,400);
+  assert.equal((await web(req("accept",{inviteId:other.inviteId,secret:other.secret,consent:true},cookie))).status,403);
+  const forged="__Host-AnchorPending="+id(2)+"."+link.inviteId;
+  assert.equal((await web(req("accept",body,forged))).status,409);
+  assert.equal((await web(req("recover",{},forged))).status,409);
+  assert.equal((await web(req("recover",{proof:id(2)},cookie))).status,400);
+  assert.equal(count(),1);
+  time=now+300000;f.setTime(time);
+  assert.equal((await web(req("accept",body,cookie))).status,409);
+  assert.equal((await web(req("recover",{},cookie))).status,409);
+  const fresh=await web(req("prepare",body));
+  const freshCookie=fresh.headers.get("set-cookie").split(";")[0];
+  const connected=await web(req("accept",body,freshCookie));
+  assert.equal(connected.status,201);
+  const activeCookie=connected.headers.get("set-cookie").split(";")[0];
+  assert.equal((await web(req("prepare",body,activeCookie))).status,409);
+  assert.equal((await web(req("accept",body,activeCookie+"; "+freshCookie))).status,409);
+  assert.equal((await web(req("recover",{},forged))).status,409);
+  assert.equal(count(),2);
+  assert.equal((await f.call("/v1/circle/pair/disconnect",first.token,{pairId:link.inviteId}))[0],200);
+  assert.equal((await web(req("recover",{},freshCookie))).status,409);
+  const forgotten=await web(req("forget",{},activeCookie+"; "+freshCookie));
+  assert.equal(forgotten.status,200);
+  assert.equal(forgotten.headers.getSetCookie().length,2);
+  assert.ok(forgotten.headers.getSetCookie().every(c=>c.endsWith("Max-Age=0")));
+  // Public/native service still has no web route or browser-provided proof field.
+  assert.equal((await f.call("/v1/web/prepare",null,body))[0],404);
+  assert.equal((await f.call("/v1/circle/invite/accept-link-new",null,{...body,proof:id(2)}))[0],400);
 });
