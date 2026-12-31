@@ -1,0 +1,73 @@
+{
+  "format": 1,
+  "entry": "circle-worker.mjs",
+  "modules": [
+    {
+      "name": "circle-device-registry.mjs",
+      "bytes": 9622,
+      "sha256": "862fb0baf2512128a8673933e0c191f98a8765905ca1f7606d799b2e92d2ed0a"
+    },
+    {
+      "name": "circle-ledger.mjs",
+      "bytes": 12988,
+      "sha256": "ecdba9cf0a173c3c07ddb0281a115e155f051f5da6b1a4fab6f3c1d858f2e521"
+    },
+    {
+      "name": "circle-origin.mjs",
+      "bytes": 263,
+      "sha256": "2cc611ef18b7fcf86d659917a7b17055f64ec02ac9e22866db321d26d0d767e2"
+    },
+    {
+      "name": "circle-pairing-adapter.mjs",
+      "bytes": 5079,
+      "sha256": "408f467c95e7c377957a81298d2a32cd25ecae866d5eb7e640cf33cec3695842"
+    },
+    {
+      "name": "circle-pairing.mjs",
+      "bytes": 10854,
+      "sha256": "052e8f0c505263fb2aa0891f71e8dd32427df64f8436872b9835e80cc62f4e2b"
+    },
+    {
+      "name": "circle-policy.mjs",
+      "bytes": 2159,
+      "sha256": "c45d2de97daf3196e85e86460bd4eaee554a81f9a9560f89575cda823b4d3aaa"
+    },
+    {
+      "name": "circle-service.mjs",
+      "bytes": 5874,
+      "sha256": "752aa2f91159a84fe7c98a3f7baa20bf076602791ee494218fdfc966cde6ccb7"
+    },
+    {
+      "name": "circle-signal-adapter.mjs",
+      "bytes": 4085,
+      "sha256": "4231a820169b90e19c1343775e356c4da820fceedd502cef00418cc8f12b33a7"
+    },
+    {
+      "name": "circle-web-assets.generated.mjs",
+      "bytes": 31817,
+      "sha256": "ed783bc82025220379867615d4ea7e2fd067e1b963a8345929a9d2ab4d2c718a"
+    },
+    {
+      "name": "circle-web-assets.mjs",
+      "bytes": 1430,
+      "sha256": "ca865f9f86d2a386177550365fa19327a4bddc97f9147801abd57d0f347aa7cc"
+    },
+    {
+      "name": "circle-web-icons.mjs",
+      "bytes": 111701,
+      "sha256": "0182d390dce71b38809fec835a8f698ea26a2bd710400e1979bbea36e1f2a2d8"
+    },
+    {
+      "name": "circle-web-session.mjs",
+      "bytes": 10166,
+      "sha256": "8368e717a51ac4f4f14ddaf738a1319f2f6fb58a25e2cc9288dca4d940050931"
+    },
+    {
+      "name": "circle-worker.mjs",
+      "bytes": 1902,
+      "sha256": "32116948a86aaeb22e2792482abc3bc0b3fa535e2e9798265693cf7e64da1600"
+    }
+  ],
+  "totalBytes": 207940,
+  "packageSha256": "c11791d9dc6bd9383fe5c8bdbdbe954693c39a411835dbd1d2ab8498ff63838b"
+}
