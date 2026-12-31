@@ -19,6 +19,7 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https" android:host="${circleHost}" android:path="/circle/invite"/>
+                <data android:path="/circle/setup"/>
             </intent-filter>
         </activity>
         <provider android:name=".AnchorPhotoProvider" android:authorities="${applicationId}.photo-share"
