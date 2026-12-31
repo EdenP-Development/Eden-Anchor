@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     private var showUpdateDetails=false
     private val notebookTabs = listOf("Today","Check-in","My notebooks","History","Plan")
     private var settingsReturn = "Today"
+    private var circleReturn = "Today"
     private var remindersReturn = "Today"
     private val ink = Color.rgb(24,43,47)
     private val accent = Color.rgb(18,109,112)
@@ -76,7 +77,7 @@ class MainActivity : Activity() {
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
-            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About","Settings","Personal preferences","My Balance","Balance settings","My notebooks","My resources","My safety plan","Appointments") } ?: requestedTab(intent) ?: "Today"
+            tab = savedInstanceState?.getString("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Help","Mood history","Support people","Consistency","Focus","Add task","My Anchors","About","Settings","Personal preferences","My Balance","Balance settings","My notebooks","My resources","My safety plan","Appointments","My circle") } ?: requestedTab(intent) ?: "Today"
             if(tab=="My notebooks") {
                 notebookFilter=savedInstanceState?.getString("notebook_kind")?.let { runCatching { NotebookKind.valueOf(it) }.getOrNull() }
                 customNotebookFilter=savedInstanceState?.getString("notebook_id")
@@ -84,6 +85,7 @@ class MainActivity : Activity() {
                 paperFilter=savedInstanceState?.getBoolean("notebook_paper")?:false
             }
             settingsReturn=savedInstanceState?.getString("settings_return")?.takeIf { it in notebookTabs } ?: "Today"
+            circleReturn=savedInstanceState?.getString("circle_return")?.takeIf { it in listOf("Today","Plan") } ?: "Today"
             remindersReturn=savedInstanceState?.getString("reminders_return")?.takeIf { it in listOf("Today","Settings","Help") } ?: "Today"
             val taskId=savedInstanceState?.getString("scheduled_task")
             val date=savedInstanceState?.getString("scheduled_day")
@@ -99,6 +101,7 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(outState)
         outState.putString("anchor_tab",tab)
         outState.putString("settings_return",settingsReturn)
+        outState.putString("circle_return",circleReturn)
         outState.putString("reminders_return",remindersReturn)
         if(tab=="My notebooks") {
             outState.putString("notebook_kind",notebookFilter?.name)
@@ -110,7 +113,7 @@ class MainActivity : Activity() {
         pendingPhoto?.let { outState.putString("photo_task",it.first);outState.putString("photo_day",it.second.toString()) }
     }
     private fun requestedTab(intent: Intent): String? =
-        intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Focus","Add task","My notebooks","Appointments") }
+        intent.getStringExtra("anchor_tab")?.takeIf { it in listOf("Today","Check-in","History","Plan","Reminders","Focus","Add task","My notebooks","Appointments","My circle") }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); nfcScanner.cancel(); pendingPhoto=null; setIntent(intent)
         if(ready) { requestedTab(intent)?.let { openTab(it) } ?: render() }
@@ -127,7 +130,7 @@ class MainActivity : Activity() {
                     Reminders.rebuild(this)
                     lastExact=exact
                 }
-                if (tab in listOf("Today","Reminders","Focus","Help","Settings","Personal preferences","My Balance","Balance settings")) render()
+                if (tab in listOf("Today","Reminders","Focus","Help","Settings","Personal preferences","My Balance","Balance settings","My circle")) render()
             }
             catch (_: Exception) { ready = false; setContentView(TextView(this).apply { text = "Records unavailable. No data was reset." }) }
         }
@@ -195,12 +198,14 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if(tab=="My notebooks" && !notebookShelfSelected()) {resetNotebookView();render()}
+        else if(tab=="My circle") openTab(circleReturn)
         else super.onBackPressed()
     }
     private fun openTab(next:String) {
         if(next=="My notebooks")resetNotebookView()
         else if(tab=="My notebooks")notebookQuery=""
         if(next=="Settings" && tab in notebookTabs) settingsReturn=tab
+        if(next=="My circle" && tab in listOf("Today","Plan")) circleReturn=tab
         if(next=="Balance settings" && tab=="My Balance") settingsReturn="Today"
         if(next=="Reminders" && tab!="Reminders") remindersReturn=if(tab in listOf("Settings","Help")) tab else "Today"
         scheduledCheckIn=null; tab=next; render()
@@ -242,7 +247,7 @@ class MainActivity : Activity() {
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
         },LinearLayout.LayoutParams(dp(32),dp(32)).apply { marginEnd=dp(8) })
         heading.addView(brandGroup,LinearLayout.LayoutParams(0,-2,1f))
-        val parentTab=when(tab) { "My notebooks" -> if(notebookShelfSelected()) null else "My notebooks"; "Settings" -> settingsReturn; "Reminders" -> remindersReturn; else -> AnchorLayout.parent(tab,scheduledCheckIn!=null) }
+        val parentTab=when(tab) { "My notebooks" -> if(notebookShelfSelected()) null else "My notebooks"; "Settings" -> settingsReturn; "Reminders" -> remindersReturn; "My circle" -> circleReturn; else -> AnchorLayout.parent(tab,scheduledCheckIn!=null) }
         val help=button(if(parentTab==null) "Settings" else "Back",false) { openTab(parentTab ?: "Settings") }.apply {
             background=surface(Color.TRANSPARENT,12);textSize=14f
             if(parentTab!=null) contentDescription="Back to "+parentTab
@@ -264,7 +269,7 @@ class MainActivity : Activity() {
             val navRow=LinearLayout(this)
             labels.forEach { destination ->
                 val label=if(destination=="My notebooks") "Notebooks" else destination
-                val selected=tab==destination || (tab in listOf("Mood history","Consistency") && destination=="History") || (tab in listOf("Support people","My Anchors","My resources","My safety plan","Appointments") && destination=="Plan") || (tab in listOf("Focus","Add task","My Balance") && destination=="Today") || (tab in listOf("Settings","Help","About","Personal preferences","Balance settings") && destination==settingsReturn) || (tab=="Reminders" && destination==(if(remindersReturn=="Today") "Today" else settingsReturn))
+                val selected=tab==destination || (tab in listOf("Mood history","Consistency") && destination=="History") || (tab in listOf("Support people","My Anchors","My resources","My safety plan","Appointments") && destination=="Plan") || (tab in listOf("Focus","Add task","My Balance") && destination=="Today") || (tab in listOf("Settings","Help","About","Personal preferences","Balance settings") && destination==settingsReturn) || (tab=="Reminders" && destination==(if(remindersReturn=="Today") "Today" else settingsReturn)) || (tab=="My circle" && destination==circleReturn)
                 val item=button(label,selected) { openTab(destination) }.apply {
                     textSize=12f; minHeight=dp(if(stackRows()) 48 else 56); setPadding(dp(2),dp(4),dp(2),dp(4))
                     if(!stackRows()) {
@@ -282,7 +287,7 @@ class MainActivity : Activity() {
             nav.addView(navRow)
         }
         root.addView(nav); setContentView(root); root.requestApplyInsets()
-        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "My safety plan" -> safetyPlan(); "Appointments" -> appointments(); "Settings" -> settingsMenu(); "Balance settings" -> balanceSettings(); "My Balance" -> myBalance(); "My notebooks" -> myNotebooks(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "My resources" -> myResources(); "About" -> aboutUpdates(); else -> history() }
+        when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "My safety plan" -> safetyPlan(); "Appointments" -> appointments(); "My circle" -> myCircle(); "Settings" -> settingsMenu(); "Balance settings" -> balanceSettings(); "My Balance" -> myBalance(); "My notebooks" -> myNotebooks(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "My resources" -> myResources(); "About" -> aboutUpdates(); else -> history() }
     }
     private fun today() {
         val day=LocalDate.now()
@@ -294,6 +299,7 @@ class MainActivity : Activity() {
         support.addView(button("Reach out",false){quickReachOut()},flexibleSlot())
         support.addView(button("My safety plan",false){openTab("My safety plan")},flexibleSlot(true,true))
         content.addView(support)
+        content.addView(button("My circle",false){openTab("My circle")})
         val allTasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
         val tasks=allTasks.filter { it.occursOn(day) }
         fun status(t:DailyTask)=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
@@ -1607,6 +1613,7 @@ class MainActivity : Activity() {
         tools.addView(button("Take a moment",false) { chooseGrounding() },flexibleSlot())
         tools.addView(button("Who I can reach out to",false) { supportSituation=null;openTab("Support people") },flexibleSlot(true,true))
         support.addView(tools)
+        support.addView(button("My circle",false){openTab("My circle")})
         support.addView(text(if(people.isEmpty()) "Add someone you trust when you're ready." else "${people.size} people in your circle",14f,muted))
         fields.forEachIndexed { i,(key,label) ->
             val value=previous.optString(key,"").trim()
@@ -2225,6 +2232,51 @@ class MainActivity : Activity() {
         actions.addView(button("Call",false) { openSupportDialer(number) },flexibleSlot())
         actions.addView(button("Write a text",false) { draftSupportMessage(number) },flexibleSlot(true,true))
         panel.addView(actions)
+    }
+    private fun myCircle() {
+        section("My circle","You don't need a reason to say hello.")
+        val people=SupportPeople.read(data)
+        if(people.isEmpty()) {
+            val empty=card(fill=soft)
+            empty.addView(text("Someone on your mind?",20f,ink,true))
+            empty.addView(text("Add someone you care about, then send a little message whenever you like.",15f,muted))
+            empty.addView(button("Add someone"){supportPersonEditor(null)})
+        } else {
+            content.addView(text("Send a little note",18f,ink,true))
+            people.forEach { person ->
+                val panel=card()
+                panel.addView(text(person.name,20f,ink,true))
+                if(person.relationship.isNotBlank())panel.addView(text(person.relationship,15f,muted))
+                if(SupportContactActions.available(person.phone)) {
+                    panel.addView(button("Send a little note"){chooseCircleNote(person.id)}.apply {
+                        contentDescription="Send a little note to "+person.name
+                    })
+                } else {
+                    panel.addView(text("No phone number saved.",14f,muted))
+                    panel.addView(button("Add a phone number",false){supportPersonEditor(person)})
+                }
+            }
+            content.addView(button("+ Add someone",false){supportPersonEditor(null)})
+        }
+        content.addView(text("Your texting app opens with the message ready. You decide whether to send it. Direct messages in Anchor aren't available yet.",14f,muted))
+        content.addView(button("Support people",false){supportSituation=null;openTab("Support people")})
+    }
+    private fun chooseCircleNote(id:String) {
+        val person=SupportPeople.read(data).firstOrNull { it.id==id } ?: return
+        if(!SupportContactActions.available(person.phone))return
+        val choices=CircleSignal.entries
+        AlertDialog.Builder(this).setTitle("A little note to "+person.name)
+            .setItems(choices.map { it.message }.toTypedArray()) { _,index ->
+                val current=runCatching { SupportPeople.read(store.read()).firstOrNull { it.id==id } }.getOrNull()
+                if(current==null || current.phone!=person.phone) {
+                    Toast.makeText(this,"Contact details changed. Check them and try again.",Toast.LENGTH_LONG).show()
+                } else {
+                    val draft=choices[index].draft(current.phone)
+                    if(draft!=null)try { startActivity(draft) } catch (_:android.content.ActivityNotFoundException) {
+                        Toast.makeText(this,"No text messaging app available.",Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.setNegativeButton("Not now",null).show()
     }
     private fun supportPeople() {
         section("Support people","Different people can help in different ways. Who feels right for what you need?")
