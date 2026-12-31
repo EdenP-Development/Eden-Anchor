@@ -26,6 +26,7 @@ class AnchorIcon(private val kind:String, color:Int, private val size:Int, priva
             canvas.drawPath(p,paint)
         }
         when(kind) {
+            "Chevron" -> path(9f,5f,16f,12f,9f,19f)
             "Today" -> {
                 canvas.drawRoundRect(4f,5f,20f,21f,2f,2f,paint)
                 path(4f,10f,20f,10f);path(8f,3f,8f,7f);path(16f,3f,16f,7f)

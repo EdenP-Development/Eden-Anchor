@@ -71,9 +71,7 @@ class MainActivity : Activity() {
     private var importingMemory=false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // QA must remain screenshot-friendly for owner visual feedback. Persistent records stay protected.
-        if (packageName.endsWith(".qa")) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        ScreenPrivacy.apply(this)
         store = PrivateStore(this)
         try {
             data = store.read(); ready = true; Reminders.channel(this)
@@ -120,6 +118,7 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
+        ScreenPrivacy.apply(this)
         runCatching { PhotoShare.cleanup(this) }
         if (ready) {
             try {
@@ -162,10 +161,24 @@ class MainActivity : Activity() {
         text=label; isAllCaps=false; textSize=15f; minHeight=dp(48);minWidth=0;minimumWidth=0
         setTextColor(if(primary) Color.WHITE else accent)
         stateListAnimator=null; elevation=0f
-        background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,18,109,112)),surface(if(primary) accent else Color.rgb(230,243,241),12),null)
+        background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,18,109,112)),surface(if(primary) accent else paper,12,if(primary) null else Color.rgb(177,205,201)),null)
         setPadding(dp(12),dp(6),dp(12),dp(6))
         setOnClickListener { action() }
         layoutParams=LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(6) }
+    }
+    private fun rowLink(label:String,action:()->Unit)=button(label,false,action).apply {
+        gravity=Gravity.START or Gravity.CENTER_VERTICAL
+        setTextColor(ink)
+        background=RippleDrawable(ColorStateList.valueOf(Color.argb(35,18,109,112)),surface(Color.TRANSPARENT,8),null)
+        val arrow=AnchorIcon("Chevron",muted,dp(18));arrow.setBounds(0,0,dp(18),dp(18))
+        setCompoundDrawablesRelative(null,null,arrow,null);compoundDrawablePadding=dp(12)
+        setPadding(dp(2),dp(8),dp(4),dp(8))
+        layoutParams=LinearLayout.LayoutParams(-1,-2)
+    }
+    private fun groupHeading(label:String,parent:LinearLayout=content) {
+        parent.addView(text(label,17f,ink,true).apply {
+            if(Build.VERSION.SDK_INT>=28)isAccessibilityHeading=true
+        },LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(12);bottomMargin=dp(6) })
     }
     private fun edit(hint: String, initial: String = "", multiline: Boolean = false) = EditText(this).apply {
         this.hint=hint; setText(initial); setTextColor(ink); setHintTextColor(muted); textSize=16f
@@ -178,18 +191,18 @@ class MainActivity : Activity() {
     private fun card(parent: LinearLayout = content, fill: Int = paper): LinearLayout {
         val view=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL; background=surface(fill,16,if(fill==paper) Color.rgb(218,232,226) else null)
-            setPadding(dp(14),dp(10),dp(14),dp(10))
+            setPadding(dp(14),dp(12),dp(14),dp(12))
         }
-        parent.addView(view,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
+        parent.addView(view,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(12) })
         return view
     }
     private fun section(title:String, subtitle:String?=null) {
         val notebook=tab !in listOf("Settings","Help","About","Reminders","Personal preferences","Balance settings")
-        content.addView(text(title,if(notebook) 25f else 23f,ink,true).apply {
+        content.addView(text(title,if(notebook) 29f else 25f,ink,true).apply {
             if(notebook) typeface=Typeface.create("serif",Typeface.BOLD)
             if(Build.VERSION.SDK_INT>=28) isAccessibilityHeading=true
         })
-        if(subtitle!=null) content.addView(text(subtitle,15f,muted))
+        if(subtitle!=null) content.addView(text(subtitle,15f,muted),LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(5) })
         if(notebook) content.addView(View(this).apply { setBackgroundColor(Color.rgb(208,226,221)) },
             LinearLayout.LayoutParams(-1,dp(1)).apply { topMargin=dp(4);bottomMargin=dp(8) })
     }
@@ -258,6 +271,7 @@ class MainActivity : Activity() {
         }
         heading.addView(help,LinearLayout.LayoutParams(-2,-2))
         root.addView(heading)
+        root.addView(View(this).apply { setBackgroundColor(Color.rgb(218,232,226)) },LinearLayout.LayoutParams(-1,dp(1)))
         content = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(14),dp(6),dp(14),dp(12)) }
         val scroll = ScrollView(this).apply { isFillViewport=true; addView(content) }
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
@@ -286,6 +300,7 @@ class MainActivity : Activity() {
             }
             nav.addView(navRow)
         }
+        root.addView(View(this).apply { setBackgroundColor(Color.rgb(218,232,226)) },LinearLayout.LayoutParams(-1,dp(1)))
         root.addView(nav); setContentView(root); root.requestApplyInsets()
         when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "My safety plan" -> safetyPlan(); "Appointments" -> appointments(); "My circle" -> myCircle(); "Settings" -> settingsMenu(); "Balance settings" -> balanceSettings(); "My Balance" -> myBalance(); "My notebooks" -> myNotebooks(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "My resources" -> myResources(); "About" -> aboutUpdates(); else -> history() }
     }
@@ -319,14 +334,13 @@ class MainActivity : Activity() {
         val focusDue=FocusMode.due(data,now).size
         val focusLabel=when { !FocusMode.enabled(data) -> "Focus mode"; FocusMode.paused(data,now) -> "Focus paused"; focusDue>0 -> "Focus • $focusDue to review"; else -> "Focus active" }
         fun quickActions() {
+            groupHeading("A moment for you")
+            val panel=card()
             val row=flexibleRow()
             row.addView(button("Quick check-in",false) { openTab("Check-in") },flexibleSlot())
             row.addView(button("Take a moment",false) { chooseGrounding() },flexibleSlot(true,true))
-            content.addView(row,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(2);bottomMargin=dp(6) })
-            content.addView(button("My circle",false){openTab("My circle")}.apply {
-                background=RippleDrawable(ColorStateList.valueOf(Color.argb(42,18,109,112)),surface(Color.TRANSPARENT,12),null)
-                layoutParams=LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) }
-            })
+            panel.addView(row)
+            panel.addView(rowLink("My circle"){openTab("My circle")})
         }
         val pending=tasks.filter { status(it)=="UNCONFIRMED" }
         val recordedTasks=tasks.filter { status(it)!="UNCONFIRMED" }
@@ -371,8 +385,8 @@ class MainActivity : Activity() {
         }
         fun taskCard(t:DailyTask,highlight:Boolean=false) {
             val state=status(t); val due=t.occurrence(day,now.zone)
-            val tile=card(fill=paper)
-            if(highlight) tile.background=surface(paper,18,accent)
+            val tile=card(fill=if(highlight) soft else paper)
+            if(highlight) tile.background=surface(soft,18,accent)
             if(highlight) tile.addView(text(if(due.isAfter(now)) "Next up" else "Time to check in",13f,if(due.isAfter(now)) accent else warningInk,true))
             val row=flexibleRow()
             val labels=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
@@ -425,7 +439,7 @@ class MainActivity : Activity() {
             })
             if(showRecorded) recordedTasks.forEach { taskCard(it) }
         }
-        if(allTasks.isNotEmpty())content.addView(button("Manage schedule",false){scheduleList()})
+        if(allTasks.isNotEmpty())content.addView(rowLink("Manage schedule"){scheduleList()})
         // Longer-term tools and appointments remain available without competing with the next task.
         AppointmentNotebook.next(data,now.toLocalDateTime())?.let { upcoming ->
             val panel=card()
@@ -434,13 +448,15 @@ class MainActivity : Activity() {
             panel.addView(text(appointmentTime(upcoming),15f,muted))
             panel.addView(button("Appointments & refills",false) { openTab("Appointments") })
         }
-        content.addView(button(focusLabel,false) { openTab("Focus") })
+        groupHeading("Everyday tools")
+        val tools=card()
+        tools.addView(rowLink(focusLabel) { openTab("Focus") })
         if(data.optBoolean("showConsistency",true)) {
             val streak=consistencySummary(false)
             val label=if(streak.current==0) "See my progress" else "${streak.current} day check-in streak"
-            content.addView(button(label,false) { openTab("Consistency") })
+            tools.addView(rowLink(label) { openTab("Consistency") })
         }
-        if(BalancePreferences.selection(data).isNotEmpty()) content.addView(button("My Balance",false) { openTab("My Balance") })
+        if(BalancePreferences.selection(data).isNotEmpty()) tools.addView(rowLink("My Balance") { openTab("My Balance") })
         PersonalAnchors.preview(data,day)?.let { note ->
             val panel=card(fill=soft)
             panel.addView(text(note.kind.label,13f,accent,true))
@@ -835,23 +851,34 @@ class MainActivity : Activity() {
         section("Settings")
         val everyday=card()
         everyday.addView(text("Make it yours",18f,ink,true))
-        everyday.addView(button("Reminder settings",false) { openTab("Reminders") })
-        everyday.addView(button("Personal preferences",false) { openTab("Personal preferences") })
-        everyday.addView(button("Phone time & balance",false) { openTab("Balance settings") })
+        everyday.addView(rowLink("Reminder settings") { openTab("Reminders") })
+        everyday.addView(rowLink("Personal preferences") { openTab("Personal preferences") })
+        everyday.addView(rowLink("Phone time & balance") { openTab("Balance settings") })
         val notebook=card()
         notebook.addView(text("Your notebook",18f,ink,true))
-        notebook.addView(button("Keep a copy of my notebook",false) { chooseNotebookBackup() })
-        notebook.addView(button("Bring back my notebook",false) { chooseNotebookRestore() })
+        notebook.addView(rowLink("Keep a copy of my notebook") { chooseNotebookBackup() })
+        notebook.addView(rowLink("Bring back my notebook") { chooseNotebookRestore() })
         val profile=card()
         profile.addView(text("Starter profiles",18f,ink,true))
-        profile.addView(button("Import a starter profile",false) { chooseStarterProfile() })
-        profile.addView(button("Reset starter profile",false) { resetStarterProfile() })
+        profile.addView(rowLink("Import a starter profile") { chooseStarterProfile() })
+        profile.addView(rowLink("Reset starter profile") { resetStarterProfile() })
+        val privacy=card()
+        privacy.addView(text("Privacy",18f,ink,true))
+        privacy.addView(Switch(this).apply {
+            text="Allow screenshots";setTextColor(ink);textSize=16f;minHeight=dp(48)
+            isChecked=ScreenPrivacy.allows(this@MainActivity)
+            setOnCheckedChangeListener { _,allowed ->
+                ScreenPrivacy.setAllowed(this@MainActivity,allowed)
+                ScreenPrivacy.apply(this@MainActivity)
+            }
+        })
+        privacy.addView(text("Turn this off if you want to keep your notebook out of screenshots and screen recordings.",14f,muted))
         val help=card()
         help.addView(text("Help and updates",18f,ink,true))
-        help.addView(button("Help & setup",false) { openTab("Help") })
-        help.addView(button("A little guide to Anchor",false) { showGuide() })
-        help.addView(button("Updates",false) { showUpdateDetails=false;openTab("About") })
-        content.addView(button("Back to my notebook",false) { openTab(settingsReturn) })
+        help.addView(rowLink("Help & setup") { openTab("Help") })
+        help.addView(rowLink("A little guide to Anchor") { showGuide() })
+        help.addView(rowLink("Updates") { showUpdateDetails=false;openTab("About") })
+        content.addView(rowLink("Back to my notebook") { openTab(settingsReturn) })
     }
     private fun chooseNotebookBackup() {
         if(!ready || exportingNotebook)return
@@ -884,7 +911,9 @@ class MainActivity : Activity() {
             .setView(ScrollView(this).apply { addView(wrap) })
             .setNegativeButton("Cancel",null).setPositiveButton("Save private copy",null).create()
         dialog.setOnDismissListener { phrase.text.clear();confirm.text.clear() }
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             fun copy(field:EditText):CharArray=CharArray(field.text.length).also { field.text.getChars(0,it.size,it,0) }
             val first=copy(phrase);val second=copy(confirm)
@@ -956,7 +985,9 @@ class MainActivity : Activity() {
         val dialog=AlertDialog.Builder(this).setTitle("Open your private copy")
             .setView(wrap).setNegativeButton("Cancel",null).setPositiveButton("Open",null).create()
         dialog.setOnDismissListener { field.text.clear() }
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val phrase=CharArray(field.text.length).also { field.text.getChars(0,it.size,it,0) }
             if(!NotebookBackupExport.valid(phrase)) {
@@ -1614,17 +1645,19 @@ class MainActivity : Activity() {
             dialog.show()
         }
         val people=SupportPeople.read(data)
+        groupHeading("Support right now")
         val support=card(fill=soft)
         val immediate=flexibleRow()
         immediate.addView(button("Reach out") { quickReachOut() },flexibleSlot())
         immediate.addView(button("My safety plan",false) { openTab("My safety plan") },flexibleSlot(true,true))
         support.addView(immediate)
-        support.addView(button("Take a moment",false){chooseGrounding()})
-        val peopleTools=flexibleRow()
-        peopleTools.addView(button("Who I can reach out to",false){supportSituation=null;openTab("Support people")},flexibleSlot())
-        peopleTools.addView(button("My circle",false){openTab("My circle")},flexibleSlot(true,true))
-        support.addView(peopleTools,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(6) })
-        support.addView(text(if(people.isEmpty()) "Add someone you trust when you're ready." else "${people.size} people in your circle",14f,muted))
+        support.addView(rowLink("Take a moment"){chooseGrounding()})
+        groupHeading("Your people")
+        val peopleTools=card()
+        peopleTools.addView(rowLink("Who I can reach out to"){supportSituation=null;openTab("Support people")})
+        peopleTools.addView(rowLink("My circle"){openTab("My circle")})
+        peopleTools.addView(text(if(people.isEmpty()) "Add someone you trust when you're ready." else "${people.size} support people",14f,muted))
+        groupHeading("Your plan")
         fields.forEachIndexed { i,(key,label) ->
             val value=previous.optString(key,"").trim()
             if(i>=2 && value.isEmpty()) return@forEachIndexed
@@ -1643,11 +1676,11 @@ class MainActivity : Activity() {
             if(i>=2) panel.addView(text("Kept from your earlier plan. You can add this person to your support profiles.",14f,muted))
             if(i==3) supportContactButtons(panel,value)
         }
-        val personal=card(fill=soft)
-        personal.addView(text("My Anchors",20f,ink,true))
-        personal.addView(button("Open My Anchors",false) { openTab("My Anchors") })
-        personal.addView(button("My resources",false) { resourceFavorites=false;openTab("My resources") })
-        content.addView(button("Appointments & refills",false) { openTab("Appointments") })
+        groupHeading("Things that help")
+        val personal=card()
+        personal.addView(rowLink("Open My Anchors") { openTab("My Anchors") })
+        personal.addView(rowLink("My resources") { resourceFavorites=false;openTab("My resources") })
+        personal.addView(rowLink("Appointments & refills") { openTab("Appointments") })
         content.addView(text("Anchor does not monitor emergencies. Keep your care plan and urgent contacts accessible outside the app.",14f,muted))
     }
     private fun appointmentTime(item:NotebookAppointment):String =
@@ -2246,9 +2279,9 @@ class MainActivity : Activity() {
     private fun myCircle() {
         section("My circle","You don't need a reason to say hello.")
         val invite=card(fill=soft)
-        invite.addView(text("Connect with someone",18f,ink,true))
-        invite.addView(text(if(BuildConfig.CIRCLE_ORIGIN.isEmpty())"Private invitations aren't ready yet. You can still send a text." else "Send a link to someone you care about.",14f,muted))
-        invite.addView(button("Invite someone",false){startActivity(Intent(this,CircleInviteActivity::class.java))})
+        invite.addView(text("Little notes",21f,ink,true))
+        invite.addView(text(if(BuildConfig.CIRCLE_ORIGIN.isEmpty())"Private invitations aren't ready yet. You can still send a text." else "Send a heart, say I love you, or invite someone you care about.",14f,muted))
+        invite.addView(button("Little notes & invitations"){startActivity(Intent(this,CircleInviteActivity::class.java))})
         val people=SupportPeople.read(data)
         if(people.isEmpty()) {
             val empty=card(fill=soft)
@@ -2256,7 +2289,7 @@ class MainActivity : Activity() {
             empty.addView(text("Add someone you care about, then send a little message whenever you like.",15f,muted))
             empty.addView(button("Add someone"){supportPersonEditor(null)})
         } else {
-            content.addView(text("Send a little note",18f,ink,true))
+            groupHeading("Send a text")
             content.addView(text("Choose a person, then a note. Your texting app opens so you can decide whether to send it.",14f,muted))
             people.forEach { person ->
                 val panel=card()
@@ -2273,7 +2306,7 @@ class MainActivity : Activity() {
             }
             content.addView(button("+ Add someone",false){supportPersonEditor(null)})
         }
-        content.addView(text("Direct messages in Anchor aren't available yet. Nothing is sent automatically.",14f,muted))
+        content.addView(text("Connected notes and regular texts are separate. Choose what you want to send.",14f,muted))
         content.addView(button("Support people",false){supportSituation=null;openTab("Support people")})
     }
     private fun chooseCircleNote(id:String) {
@@ -2598,18 +2631,22 @@ class MainActivity : Activity() {
             browse.addView(button("Find a page",false){notebookSearch(true)},flexibleSlot())
             browse.addView(button("All pages",false){allNotebookPages=true;render()},flexibleSlot(true,true))
             content.addView(browse,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
-            fun shelfBook(parent:LinearLayout,label:String,pages:Int,action:()->Unit) {
+            fun shelfBook(parent:LinearLayout,label:String,pages:Int,index:Int,action:()->Unit) {
+                val covers=listOf(soft,Color.rgb(235,233,247),Color.rgb(251,239,220),Color.rgb(232,241,227),Color.rgb(240,232,237))
+                val coverColor=covers[index % covers.size]
                 val cover=LinearLayout(this).apply {
                     orientation=LinearLayout.VERTICAL
-                    background=surface(canvas,12,Color.rgb(208,226,221))
-                    setPadding(dp(4),0,dp(4),dp(4))
+                    background=surface(coverColor,12,Color.rgb(196,215,210))
+                    setPadding(dp(10),dp(2),dp(8),dp(5))
                 }
                 val open=button(label,false,action).apply {
                     gravity=Gravity.START or Gravity.CENTER_VERTICAL
                     background=RippleDrawable(ColorStateList.valueOf(Color.argb(42,18,109,112)),surface(Color.TRANSPARENT,12),null)
+                    setTextColor(ink);textSize=16f;setTypeface(typeface,Typeface.BOLD)
                     val icon=AnchorIcon("Notebooks",accent,dp(26))
                     icon.setBounds(0,0,dp(26),dp(26))
-                    setCompoundDrawablesRelative(icon,null,null,null)
+                    val arrow=AnchorIcon("Chevron",muted,dp(18));arrow.setBounds(0,0,dp(18),dp(18))
+                    setCompoundDrawablesRelative(icon,null,arrow,null)
                     compoundDrawablePadding=dp(10)
                     contentDescription="$label, $pages "+if(pages==1) "page" else "pages"
                     minHeight=dp(48)
@@ -2621,17 +2658,19 @@ class MainActivity : Activity() {
                 })
                 parent.addView(cover,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(6) })
             }
-            val own=card()
-            own.addView(text("Your notebooks",18f,ink,true))
-            if(custom.isEmpty())own.addView(text("Make a notebook for anything that matters to you.",14f,muted))
-            custom.forEach { n ->
-                shelfBook(own,n.name,entries.count { it.notebookId==n.id }) { customNotebookFilter=n.id;notebookFilter=null;showWritingIdeas=false;render() }
-            }
+            val own=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+            content.addView(own)
+            groupHeading("Your notebooks",own)
             if(custom.size<CustomNotebooks.LIMIT)own.addView(button("+ New notebook",false){customNotebookEditor(null)})
-            val builtIn=card()
-            builtIn.addView(text("More notebooks",18f,ink,true))
-            NotebookKind.entries.forEach { kind ->
-                shelfBook(builtIn,kind.label,entries.count { it.kind==kind&&it.notebookId.isBlank() }) {
+            if(custom.isEmpty())own.addView(text("Make a notebook for anything that matters to you.",14f,muted))
+            custom.forEachIndexed { index,n ->
+                shelfBook(own,n.name,entries.count { it.notebookId==n.id },index) { customNotebookFilter=n.id;notebookFilter=null;showWritingIdeas=false;render() }
+            }
+            val builtIn=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+            content.addView(builtIn)
+            groupHeading("More notebooks",builtIn)
+            NotebookKind.entries.forEachIndexed { index,kind ->
+                shelfBook(builtIn,kind.label,entries.count { it.kind==kind&&it.notebookId.isBlank() },index) {
                     notebookFilter=kind;customNotebookFilter=null;showWritingIdeas=false;render()
                 }
             }
@@ -2924,6 +2963,7 @@ class MainActivity : Activity() {
         insights.addView(button("Mood over time",false) { openTab("Mood history") },flexibleSlot())
         insights.addView(button("My progress",false) { openTab("Consistency") },flexibleSlot(true,true))
         content.addView(insights,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
+        groupHeading("Recent entries")
         val log=data.optJSONArray("responseLog")?:JSONArray()
         val checks=data.optJSONArray("checkIns")?:JSONArray()
         val all=mutableListOf<Pair<Boolean,JSONObject>>()

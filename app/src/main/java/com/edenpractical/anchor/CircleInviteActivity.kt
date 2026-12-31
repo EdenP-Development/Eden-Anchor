@@ -46,7 +46,7 @@ class CircleInviteActivity:Activity() {
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
-        if(!packageName.endsWith(".qa"))window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        ScreenPrivacy.apply(this)
         val origin=BuildConfig.CIRCLE_ORIGIN
         if(origin.isNotEmpty())runCatching {
             codec=CircleInviteLinkCodec(origin)
@@ -65,8 +65,9 @@ class CircleInviteActivity:Activity() {
         if(incoming!=null||setup!=null){render();return}
         reload()
     }
+    override fun onResume(){super.onResume();ScreenPrivacy.apply(this)}
     override fun onDestroy() {disposed=true;worker.shutdownNow();super.onDestroy()}
-    private fun background(color:Int)=GradientDrawable().apply {setColor(color);cornerRadius=dp(14).toFloat()}
+    private fun background(color:Int,outline:Boolean=false)=GradientDrawable().apply {setColor(color);cornerRadius=dp(12).toFloat();if(outline)setStroke(dp(1),Color.rgb(177,205,201))}
     private fun label(value:String,size:Float=16f,color:Int=ink,bold:Boolean=false)=TextView(this).apply {
         text=value;textSize=size;setTextColor(color);setPadding(0,dp(5),0,dp(5))
         if(bold)setTypeface(typeface,Typeface.BOLD)
@@ -74,7 +75,8 @@ class CircleInviteActivity:Activity() {
     private fun action(value:String,primary:Boolean=true,enabled:Boolean=true,onTap:()->Unit) {
         panel.addView(Button(this).apply {
             text=value;isAllCaps=false;textSize=16f;minHeight=dp(52);isEnabled=enabled
-            setTextColor(if(primary)Color.WHITE else teal);background=this@CircleInviteActivity.background(if(primary)teal else soft)
+            setTextColor(if(primary)Color.WHITE else teal);background=this@CircleInviteActivity.background(if(primary)teal else Color.rgb(255,254,250),!primary)
+            stateListAnimator=null; elevation=0f
             alpha=if(enabled)1f else .55f
             setOnClickListener {onTap()}
         },LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8)})
@@ -89,7 +91,7 @@ class CircleInviteActivity:Activity() {
         }
         val scroll=ScrollView(this).apply {isFillViewport=true;addView(panel)}
         setContentView(scroll)
-        panel.addView(label("My circle",20f,teal,true))
+        panel.addView(label("My circle",19f,teal,true))
         if(unavailable){
             panel.addView(label("Invite someone",28f,ink,true))
             panel.addView(label("Invitations aren't available in this build yet. You can still send a little note by text.",16f,muted))
