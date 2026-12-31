@@ -30,6 +30,16 @@ class CircleInviteLinkTest {
         assertNull(codec.decode(link.replace("#","?secret=")))
         assertEquals(Intent.ACTION_CHOOSER,codec.shareIntent(CircleInviteLink(id(2),id(3))).action)
     }
+    @Test fun firstPhoneSetupLinkUsesTrustedHostAndFragmentOnly() {
+        val link="https://example.invalid/circle/setup#"+id(5)
+        assertEquals(id(5),codec.decodeSetup(link)!!.code)
+        assertFalse(codec.decodeSetup(link).toString().contains(id(5)))
+        assertNull(codec.decode(link))
+        assertNull(codec.decodeSetup(link.replace("example.invalid","other.invalid")))
+        assertNull(codec.decodeSetup(link.replace("#","?code=")))
+        assertNull(codec.decodeSetup(link.replace("/circle/setup","/circle/invite")))
+        assertNull(codec.decodeSetup(link.replace("https:","http:")))
+    }
     @Test fun newRecipientNeedsOnlyExplicitLinkAcceptance()=withStore { store->
         var calls=0
         val controller=CircleConnectionController(store,CirclePairingClient(CirclePairTransport { route,c,body->

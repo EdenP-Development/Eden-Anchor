@@ -21,6 +21,7 @@ class CircleInviteActivity:Activity() {
     private var controller:CircleConnectionController?=null
     private var codec:CircleInviteLinkCodec?=null
     private var incoming:CircleInviteLink?=null
+    private var setup:CircleSetupLink?=null
     private var lastLink:CircleInviteLink?=null
     private var busy=false
     private var disposed=false
@@ -46,11 +47,12 @@ class CircleInviteActivity:Activity() {
         }
         if(intent.action==Intent.ACTION_VIEW){
             incoming=intent.dataString?.let { codec?.decode(it) }
+            setup=intent.dataString?.let { codec?.decodeSetup(it) }
             // Don't accept automatically, don't preserve the secret in saved instance state.
-            if(incoming==null)status="This invitation couldn't be opened. Ask for a new link."
+            if(incoming==null&&setup==null)status="This invitation couldn't be opened. Ask for a new link."
         }
         if(controller==null){unavailable=true;render();return}
-        if(incoming!=null){render();return}
+        if(incoming!=null||setup!=null){render();return}
         reload()
     }
     override fun onDestroy() {disposed=true;worker.shutdownNow();super.onDestroy()}
@@ -84,6 +86,21 @@ class CircleInviteActivity:Activity() {
             action("Back to My circle",false){finish()}
             return
         }
+        val activation=setup
+        if(activation!=null){
+            panel.addView(label("Let's get connected",28f,ink,true))
+            panel.addView(label("Set up this phone so you can invite someone you care about. Your journals, reminders and check-ins stay on your phone.",16f,muted))
+            if(status.isNotBlank())panel.addView(label(status,16f,teal,true))
+            action(if(busy)"Getting things ready…" else "Get started",true,!busy){
+                runOperation({ it.enroll(activation.code,true) }) { result->
+                    if(result==CirclePairOutcome.ENROLLED){
+                        setup=null;setIntent(Intent(this,CircleInviteActivity::class.java));status="You're ready to invite someone.";loadValuesThenRender()
+                    } else {status="Couldn't finish setting up this phone. Ask for a new setup link.";render()}
+                }
+            }
+            action("Not now",false,!busy){finish()}
+            return
+        }
         val link=incoming
         if(link!=null){
             panel.addView(label("Someone wants to connect",28f,ink,true))
@@ -92,7 +109,7 @@ class CircleInviteActivity:Activity() {
             action(if(busy)"Connecting…" else "Accept invitation",true,!busy){
                 runOperation({ it.acceptLink(link.inviteId,link.secret,true) }) { result->
                     if(result?.outcome==CirclePairOutcome.ACTIVE){
-                        incoming=null;status="You're connected.";loadValuesThenRender()
+                        incoming=null;setIntent(Intent(this,CircleInviteActivity::class.java));status="You're connected.";loadValuesThenRender()
                     }else {status="Couldn't confirm the connection. Try again or ask for a new link.";render()}
                 }
             }
