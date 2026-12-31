@@ -60,6 +60,7 @@ class MainActivity : Activity() {
     private var supportSituation:SupportSituation? = null
     private var scheduledCheckIn: Pair<String,LocalDate>? = null
     private val nfcScanner by lazy { NfcScanController(this) }
+    private var recentRoutineAnswer:String?=null
     private var pendingPhoto:Pair<String,LocalDate>?=null
     private val photoRequest=2201
     private val memoryPhotoRequest=2202
@@ -435,9 +436,15 @@ class MainActivity : Activity() {
                 val paired=NfcBindings.read(data,t.id)!=null
                 if(paired && state=="UNCONFIRMED") tile.addView(button("Scan NFC tag",highlight) { scanTask(t,day) })
                 tile.addView(button(if(state=="UNCONFIRMED") (if(t.kind==TaskKind.MEDICATION) "Did you take it?" else "How did it go?") else "Change my answer",highlight && !paired) { respond(t,day) })
+                if(state!="UNCONFIRMED" && RoutineAnswerNotes.canEdit(data,t.key(day))) {
+                    tile.addView(rowLink(if(RoutineAnswerNotes.read(data,t.key(day)).isBlank()) "Add a note" else "Edit note") { editRoutineAnswerNote(t,day) })
+                }
             }
         }
         next?.let { taskCard(it,true) }
+        tasks.firstOrNull { it.kind!=TaskKind.CHECK_IN && it.key(day)==recentRoutineAnswer && RoutineAnswerNotes.canEdit(data,it.key(day)) }?.let { task ->
+            if(!showRecorded) content.addView(rowLink("Add or edit a note on your last answer") { editRoutineAnswerNote(task,day) })
+        }
         quickActions()
         if(pending.size>1) {
             groupHeading("The rest of today")
@@ -1445,8 +1452,35 @@ class MainActivity : Activity() {
             log.put(JSONObject(event.toString()).put("occurrence",t.key(day)))
             all.put(t.key(day),event)
         }
-        if(saved) finishReminder(t)
+        if(saved) {
+            if(t.kind!=TaskKind.CHECK_IN) recentRoutineAnswer=t.key(day)
+            finishReminder(t)
+        }
         return saved
+    }
+    private fun editRoutineAnswerNote(task:DailyTask,day:LocalDate) {
+        val key=task.key(day)
+        if(task.kind==TaskKind.CHECK_IN || day!=LocalDate.now() || !RoutineAnswerNotes.canEdit(data,key))return
+        val time=data.optJSONObject("responses")?.optJSONObject(key)?.optString("time") ?: return
+        val original=RoutineAnswerNotes.read(data,key)
+        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8)) }
+        wrap.addView(text(task.title,16f,ink,true))
+        wrap.addView(text("Want to remember why things went differently? This note stays in your notebook and doesn't change your answer.",14f,muted))
+        val note=edit("I had to change plans because…",original,true).apply {
+            isSaveEnabled=false;filters=arrayOf(android.text.InputFilter.LengthFilter(RoutineAnswerNotes.MAX_LENGTH))
+        }
+        wrap.addView(note)
+        val dialog=AlertDialog.Builder(this).setTitle("What happened?").setView(ScrollView(this).apply { addView(wrap) })
+            .setNegativeButton("Cancel",null).setPositiveButton("Save note",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if(persist { copy ->
+                    require(day==LocalDate.now() && PrivateStore.tasks(copy).any { it.id==task.id && it.kind==task.kind && it.occursOn(day) })
+                    RoutineAnswerNotes.update(copy,key,time,original,note.text.toString())
+                }) { dialog.dismiss();recentRoutineAnswer=null;render() }
+            }
+        }
+        dialog.show()
     }
     private fun finishReminder(t:DailyTask) {
         getSystemService(NotificationManager::class.java).cancel(t.id,1)
@@ -3070,7 +3104,7 @@ class MainActivity : Activity() {
                     if(!check && x.optString("method")=="NFC_ASSISTED") dayCard.addView(text("Checked in using your tag",13f,muted))
                     val photoId=x.optString("photoId")
                     if(!check && PhotoRecords.exists(data,photoId)) dayCard.addView(rowLink("View photo") { reviewPhoto(photoId) })
-                    if(check && x.optString("note").isNotBlank()) dayCard.addView(text(x.optString("note")))
+                    if(x.optString("note").isNotBlank()) dayCard.addView(text(x.optString("note")))
                 }
             }
         }

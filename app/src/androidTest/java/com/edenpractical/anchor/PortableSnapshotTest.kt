@@ -33,6 +33,7 @@ class PortableSnapshotTest {
         val event=JSONObject().put("status","TAKEN").put("time",first.toString()).put("title",med.title).put("photoId",photoId)
         d.getJSONObject("responses").put(med.key(date),event)
         d.getJSONArray("responseLog").put(JSONObject(event.toString()).put("occurrence",med.key(date)))
+        RoutineAnswerNotes.update(d,med.key(date),first.toString(),"","Fixture context after a changed schedule")
         CustomNotebooks.write(d,CustomNotebook("fixture-book","Fixture book"))
         JournalEntries.write(d,JournalEntry("fixture-entry",NotebookKind.OTHER,"Fixture title","Unicode: 🐢\nFixture text",first,true,"fixture-book"))
         StarterPrompts.add(d,StarterPrompt("fixture-prompt",NotebookKind.OTHER,"Fixture idea","Fixture prompt","fixture-book"))

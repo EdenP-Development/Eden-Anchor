@@ -202,7 +202,8 @@ internal object PortableNotebookValidation {
     }
     private fun response(o:JSONObject,logged:Boolean) {
         val required=setOf("status","time","title") + if(logged) setOf("occurrence") else emptySet()
-        keys(o,required,setOf("method","photoId"))
+        keys(o,required,setOf("method","photoId","note"))
+        string(o,"note",RoutineAnswerNotes.MAX_LENGTH,optional=true)
         enumValue<Response>(string(o,"status",32,true))
         instant(o,"time")
         string(o,"title",LEGACY_TEXT_LIMIT,true)
