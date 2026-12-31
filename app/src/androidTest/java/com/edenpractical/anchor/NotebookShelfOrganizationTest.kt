@@ -24,7 +24,7 @@ class NotebookShelfOrganizationTest {
         val sample=JSONObject()
         val book=CustomNotebook("synthetic-book","Example notebook for longer thoughts")
         CustomNotebooks.write(sample,book)
-        JournalEntries.write(sample,JournalEntry("custom-page",NotebookKind.DAILY,"Example custom page","Example text",Instant.now(),true,book.id))
+        JournalEntries.write(sample,JournalEntry("custom-page",NotebookKind.OTHER,"Example custom page","Example text",Instant.now(),true,book.id))
         JournalEntries.write(sample,JournalEntry("ordinary-page",NotebookKind.DAILY,"Example daily page","Example daily text",Instant.now()))
         fun labels(v:View):List<TextView> = when(v) {
             is TextView -> listOf(v)
