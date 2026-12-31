@@ -144,7 +144,7 @@ class CircleInviteActivity:Activity() {
                 }
                 action("Disconnect",false){
                     AlertDialog.Builder(this).setTitle("Disconnect?")
-                        .setMessage("You can reconnect later with a new invitation. Your private records stay on your phone.")
+                        .setMessage("This stops direct notes for this connection. Your private records stay on your phone.")
                         .setNegativeButton("Not now",null).setPositiveButton("Disconnect"){_,_->
                             runOperation({ it.disconnect(person.pairId) }) { result->
                                 status=if(result?.outcome==CirclePairOutcome.REVOKED)"Disconnected." else "Couldn't confirm disconnection. Try again."
@@ -212,7 +212,7 @@ class CircleInviteActivity:Activity() {
             .setItems(choices.map { it.message }.toTypedArray()){_,index->
                 val kind=choices[index]
                 runOperation({ signalClient?.send(pairId,kind) ?: CircleClientResult.UNCONFIRMED }) { result->
-                    status=if(result==CircleClientResult.QUEUED)"Your note is on its way." else "Couldn't confirm that the note was sent."
+                    status=if(result==CircleClientResult.QUEUED)"Your note is ready for them to receive." else "Couldn't confirm that the note was sent."
                     loadValuesThenRender()
                 }
             }.setNegativeButton("Not now",null).show()
