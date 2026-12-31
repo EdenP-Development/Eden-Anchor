@@ -23,6 +23,12 @@ export class CircleLedger {
         pair_id TEXT NOT NULL, event_id TEXT NOT NULL, sender TEXT NOT NULL, at INTEGER NOT NULL,
         PRIMARY KEY(pair_id,event_id))`);
       db.run("CREATE INDEX IF NOT EXISTS circle_claim_direction ON circle_claims(pair_id,sender,at)");
+      db.run(`CREATE TABLE IF NOT EXISTS circle_signals (
+        pair_id TEXT NOT NULL, event_id TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('thinking_of_you','love','hug','here_for_you','talk_when_free')),
+        revision INTEGER NOT NULL, created_at INTEGER NOT NULL, queued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+        PRIMARY KEY(pair_id,event_id), CHECK(sender<>recipient))`);
+      db.run("CREATE INDEX IF NOT EXISTS circle_signal_recipient ON circle_signals(recipient,queued_at)");
     });
   }
   // Pair ID generated server-side. Inviter must identify an already independently verified recipient.
@@ -65,6 +71,7 @@ export class CircleLedger {
     const column=actor===p.inviter?"inviter_paused":"invitee_paused";
     if(Boolean(p[column])===paused)return "unchanged";
     this.db.run(`UPDATE circle_pairs SET ${column}=?,revision=revision+1 WHERE id=?`,Number(paused),pairId);
+    this.db.run("DELETE FROM circle_signals WHERE pair_id=?",pairId);
     return paused?"paused":"resumed";
   }
   revoke({pairId,actor}) {
@@ -76,6 +83,7 @@ export class CircleLedger {
     if(!p||![p.inviter,p.invitee].includes(actor))return "denied";
     if(p.state==="revoked")return "unchanged";
     this.db.run("UPDATE circle_pairs SET state='revoked',revision=revision+1 WHERE id=?",pairId);
+    this.db.run("DELETE FROM circle_signals WHERE pair_id=?",pairId);
     return "revoked";
   }
   async pauseWithCredential({registry,token,pairId,paused,now}) {
@@ -104,6 +112,57 @@ export class CircleLedger {
     const result=await registry.withCredential(token,now,p=>
       this.#claimInTransaction(p.deviceId,event,now,id=>registry.isActiveDeviceInTransaction(id,now)));
     return result??{result:"denied"};
+  }
+  // Fixed signals only; no journal, medical alert, read receipt or delivery proof.
+  // All access remains inside an authenticated registry transaction.
+  #pruneSignalsInTransaction(now) {
+    this.db.run(`DELETE FROM circle_signals WHERE expires_at<=? OR NOT EXISTS (
+      SELECT 1 FROM circle_pairs p
+      WHERE p.id=circle_signals.pair_id AND p.state='active' AND p.revision=circle_signals.revision
+        AND ((p.inviter=circle_signals.sender AND p.invitee=circle_signals.recipient AND p.invitee_paused=0)
+          OR (p.invitee=circle_signals.sender AND p.inviter=circle_signals.recipient AND p.inviter_paused=0))
+    ) OR NOT EXISTS (
+      SELECT 1 FROM circle_devices d WHERE d.id=circle_signals.sender AND d.revoked=0 AND d.issued_at<=? AND d.expires_at>?
+    ) OR NOT EXISTS (
+      SELECT 1 FROM circle_devices d WHERE d.id=circle_signals.recipient AND d.revoked=0 AND d.issued_at<=? AND d.expires_at>?
+    )`,now,now,now,now,now);
+  }
+  async enqueueWithCredential({registry,token,event,now}) {
+    if(registry?.db!==this.db||!isTime(now))return {result:"denied"};
+    return (await registry.withCredential(token,now,p=>{
+      this.#pruneSignalsInTransaction(now);
+      const claimed=this.#claimInTransaction(p.deviceId,event,now,id=>registry.isActiveDeviceInTransaction(id,now));
+      if(claimed.result!=="claimed")return claimed;
+      // Queue insert and replay/rate claim succeed or roll back together.
+      this.db.run("INSERT INTO circle_signals(pair_id,event_id,sender,recipient,kind,revision,created_at,queued_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        event.pairId,event.eventId,p.deviceId,claimed.recipientId,event.kind,claimed.revision,event.createdAt,now,claimed.expiresAt);
+      return {result:"queued",expiresAt:claimed.expiresAt};
+    }))??{result:"denied"};
+  }
+  async nextSignalWithCredential({registry,token,now}) {
+    if(registry?.db!==this.db||!isTime(now))return {result:"denied"};
+    return (await registry.withCredential(token,now,p=>{
+      this.#pruneSignalsInTransaction(now);
+      const row=this.db.get("SELECT pair_id,event_id,kind,revision,created_at,expires_at FROM circle_signals WHERE recipient=? ORDER BY queued_at,event_id LIMIT 1",p.deviceId);
+      if(!row)return {result:"empty"};
+      // Same event may appear until receiver durably processes and acknowledges it.
+      return {result:"available",signal:{pairId:row.pair_id,eventId:row.event_id,kind:row.kind,revision:row.revision,
+        createdAt:row.created_at,expiresAt:row.expires_at}};
+    }))??{result:"denied"};
+  }
+  async acknowledgeSignalWithCredential({registry,token,pairId,eventId,revision,now}) {
+    if(registry?.db!==this.db||!isTime(now)||!isId(pairId)||!isId(eventId)||!Number.isSafeInteger(revision)||revision<1)
+      return {result:"denied"};
+    return (await registry.withCredential(token,now,p=>{
+      this.#pruneSignalsInTransaction(now);
+      const row=this.db.get("SELECT event_id FROM circle_signals WHERE pair_id=? AND event_id=? AND revision=? AND recipient=?",
+        pairId,eventId,revision,p.deviceId);
+      if(!row)return {result:"unavailable"};
+      this.db.run("DELETE FROM circle_signals WHERE pair_id=? AND event_id=? AND revision=? AND recipient=?",
+        pairId,eventId,revision,p.deviceId);
+      // Internal cleanup, never exposed as a read receipt.
+      return {result:"removed"};
+    }))??{result:"denied"};
   }
   #claimInTransaction(actor,event,now,recipientAllowed=()=>true) {
       const row=isId(event?.pairId)?this.db.get("SELECT * FROM circle_pairs WHERE id=?",event.pairId):null;
