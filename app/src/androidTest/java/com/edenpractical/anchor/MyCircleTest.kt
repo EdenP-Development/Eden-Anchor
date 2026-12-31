@@ -1,6 +1,7 @@
 package com.edenpractical.anchor
 
 import android.content.Intent
+import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -52,6 +53,10 @@ class MyCircleTest {
                     assertNotNull(find(a.window.decorView,"Synthetic person",false))
                     assertNotNull(find(a.window.decorView,"Send a little note",true))
                     assertNotNull(find(a.window.decorView,"Add a phone number",true))
+                }
+                i.waitForIdleSync()
+                ParcelFileDescriptor.AutoCloseInputStream(i.uiAutomation.executeShellCommand("screencap -p /data/local/tmp/anchor-my-circle.png")).use { it.readBytes() }
+                i.runOnMainSync {
                     find(a.window.decorView,"Back",true)!!.performClick()
                     assertNotNull(find(a.window.decorView,"Reach out",true))
                     find(a.window.decorView,"Plan",true)!!.performClick()
@@ -63,4 +68,40 @@ class MyCircleTest {
             } finally { i.runOnMainSync { a.finish() } }
         } finally {store.write(prior)}
     }
+    @Test fun routineComesBeforeEverydayToolsAndSettingsAreGrouped() {
+        val i=InstrumentationRegistry.getInstrumentation()
+        val ctx=i.targetContext
+        val store=PrivateStore(ctx)
+        val prior=store.read()
+        fun labels(v:View):List<TextView> = when(v) {
+            is TextView -> listOf(v)
+            is ViewGroup -> (0 until v.childCount).flatMap { labels(v.getChildAt(it)) }
+            else -> emptyList()
+        }
+        try {
+            val fixture=JSONObject()
+            store.write(fixture)
+            val a=i.startActivitySync(Intent(ctx,MainActivity::class.java).putExtra("anchor_tab","Today").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            try {
+                i.waitForIdleSync()
+                i.runOnMainSync {
+                    val today=labels(a.window.decorView)
+                    fun index(label:String)=today.indexOfFirst { it.text.toString()==label }
+                    assertTrue(index("Reach out") in 0 until index("My routine"))
+                    assertTrue(index("My routine") in 0 until index("My circle"))
+                    assertTrue(index("My circle") in 0 until index("Focus mode"))
+                    (today.first { it is Button&&it.text.toString()=="Settings" } as Button).performClick()
+                    val settings=labels(a.window.decorView)
+                    fun named(label:String)=settings.single { it.text.toString()==label }
+                    assertSame(named("Make it yours").parent,named("Reminder settings").parent)
+                    assertSame(named("Your notebook").parent,named("Keep a copy of my notebook").parent)
+                    assertSame(named("Starter profiles").parent,named("Reset starter profile").parent)
+                    assertSame(named("Help and updates").parent,named("Updates").parent)
+                    assertNotSame(named("Your notebook").parent,named("Starter profiles").parent)
+                    assertEquals(fixture.toString(),store.read().toString())
+                }
+            } finally {i.runOnMainSync { a.finish() }}
+        } finally {store.write(prior)}
+    }
+
 }
