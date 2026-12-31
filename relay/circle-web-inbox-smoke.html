@@ -16,9 +16,15 @@ try{
  const db=await new Promise((resolve,reject)=>{const req=indexedDB.open("anchor-circle-inbox",1);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
  const readCount=()=>new Promise((resolve,reject)=>{const req=db.transaction("notes").objectStore("notes").count();req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
  assert(await readCount()===64,"bounded count");
+ assert((await reopened.list(id(1),now)).length===64,"scoped note listing");
+ assert((await reopened.list(id(999),now)).length===0,"other scope hidden");
+ assert(await reopened.putOnce({...note(100),scope:id(999)},now)===true,"second scope commit");
+ assert((await reopened.list(id(999),now)).length===1,"second scope visible only when selected");
+ assert((await reopened.list(id(1),now)).every(n=>n.scope===id(1)),"scope isolation");
+ assert((await reopened.list(id(1),now+86400000)).length===0,"expired notes hidden");
  await reopened.clear();
  assert(await readCount()===0,"clear");
  db.close();
- document.getElementById("result").textContent="PASS: commit, reopen, deduplication, conflict rejection, 64-note cap, clear";
+ document.getElementById("result").textContent="PASS: commit, reopen, deduplication, conflict rejection, 64-note cap, scoped listing, expiry, clear";
 }catch(e){document.getElementById("result").textContent="FAIL: "+e.message}
 </script>

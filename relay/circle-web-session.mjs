@@ -1,10 +1,11 @@
 // EA-WEB04B: synthetic-only same-origin HttpOnly session adapter.
 // Not registered with circle-worker; never use with real invites before review.
 import {boundedJson,keys,id,reply} from "./circle-signal-adapter.mjs";
-import {privateOrigin} from "./circle-service.mjs";
+import {privateOrigin} from "./circle-origin.mjs";
 const NAME="__Host-AnchorCircle",PENDING="__Host-AnchorPending";
 const prefix="/v1/web/";
 const routes=new Set(["prepare","accept","recover","status","send","peek","ack","pause","disconnect","forget"]);
+export const isWebCirclePost=path=>typeof path==="string"&&path.startsWith(prefix)&&routes.has(path.slice(prefix.length));
 const kinds=new Set(["thinking_of_you","love","hug","here_for_you","talk_when_free","heart"]);
 const TTL=90*86400000,PENDING_TTL=300000;
 const enrollmentRoutes=new Set(["prepare","accept","recover"]);
@@ -46,7 +47,7 @@ export function makeCircleWebSession({origin,handle,enrollment,admit,clock=Date.
   return async request=>{
     try{
       const u=new URL(request.url),route=u.pathname.slice(prefix.length);
-      if(u.origin!==origin||u.search||u.hash||!u.pathname.startsWith(prefix)||!routes.has(route))return result("unavailable",404);
+      if(u.origin!==origin||u.search||u.hash||!isWebCirclePost(u.pathname))return result("unavailable",404);
       if(request.method!=="POST")return result("invalid",405);
       // Origin must be the exact first-party origin, not just the same site.
       // No CORS, GET mutations, browser-supplied Authorization, or cross-site fetch.

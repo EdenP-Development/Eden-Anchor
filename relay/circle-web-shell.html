@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#08686b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Eden Anchor">
+<link rel="manifest" href="/circle/web/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/circle/web/icon-192.png">
+<link rel="icon" href="/circle/web/icon-192.png" type="image/png">
+<meta name="referrer" content="no-referrer">
+<title>Eden Anchor · My circle</title>
+<link rel="stylesheet" href="/circle/web/circle-web-shell.css">
+<script type="module" src="/circle/web/circle-web-shell.mjs"></script>
+</head>
+<body>
+<header><img class="brand-mark" src="/circle/web/icon-192.png" alt="" width="36" height="36"><span>Eden Anchor</span></header>
+<main>
+  <div class="heading"><h1>My circle</h1><p id="connection" role="status">Checking your connection…</p></div>
+  <section id="join" class="card" hidden>
+    <h2>Someone invited you</h2>
+    <p>Connect to send and receive little messages. You can pause or disconnect whenever you need to.</p>
+    <button id="accept" class="primary">Accept invitation</button>
+    <button id="decline" class="quiet">Not right now</button>
+  </section>
+  <section id="waiting" class="card" hidden>
+    <h2>Let's get you connected</h2>
+    <p>Open an invitation from someone you know. If you were already joining, you can check your connection again.</p>
+    <button id="retry" class="primary">Check connection</button>
+  </section>
+  <div id="connected" hidden>
+    <section class="card sending">
+      <h2>Send a little something</h2>
+      <div class="signal-grid">
+        <button data-kind="heart" class="heart" aria-label="Send a heart">♥ <span>Heart</span></button>
+        <button data-kind="love">I love you</button>
+        <button data-kind="thinking_of_you">Thinking of you</button>
+        <button data-kind="hug">Sending a hug</button>
+        <button data-kind="here_for_you">I'm here for you</button>
+        <button data-kind="talk_when_free">Let's talk when you're free</button>
+      </div>
+    </section>
+    <section class="card inbox">
+      <div class="section-head"><h2>Little notes</h2><button id="check" class="outline">Check</button></div>
+      <p id="empty">No notes saved yet.</p>
+      <ul id="notes" aria-label="Received notes"></ul>
+    </section>
+    <details class="card settings"><summary>Connection settings</summary>
+      <p>Pause incoming notes without leaving your circle.</p>
+      <button id="pause" class="outline">Pause incoming notes</button>
+      <button id="disconnect" class="danger">Disconnect from this circle</button>
+    </details>
+  </div>
+  <p id="notice" role="status" aria-live="polite"></p>
+  <details id="install" class="card settings" hidden><summary>Add to Home Screen</summary>
+    <p>On iPhone, open this page in Safari. Tap Share, then Add to Home Screen. When you open Eden Anchor from your home screen, check that you're connected. If it asks to connect again, ask for a fresh invitation.</p>
+  </details>
+  <button id="forget" class="quiet" hidden>Forget this device's connection</button>
+  <dialog id="confirm">
+    <h2 id="confirm-title">Disconnect?</h2><p id="confirm-body"></p>
+    <div class="actions"><button id="cancel" class="outline">Cancel</button><button id="confirm-action" class="primary">Continue</button></div>
+  </dialog>
+</main>
+</body>
+</html>

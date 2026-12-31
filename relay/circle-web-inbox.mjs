@@ -86,6 +86,17 @@ export function makeIndexedDbInbox(indexedDB=globalThis.indexedDB){
         };
       });
     },
+    list:async(scope,now)=>{
+      if(typeof scope!=="string"||!ID.test(scope)||!integer(now))throw new TypeError("Invalid inbox scope");
+      return transaction("readonly",(records,done)=>{
+        const req=records.getAll();
+        req.onsuccess=()=>{
+          const notes=req.result.flatMap(({key,...note})=>note.scope===scope&&key===scope+":"+note.eventId&&valid(note,now)?[note]:[]);
+          done(notes.sort((a,b)=>b.createdAt-a.createdAt||a.eventId.localeCompare(b.eventId)).slice(0,64));
+        };
+      });
+    },
     clear:()=>transaction("readwrite",(records,done)=>{records.clear();done(true)})
   });
 }
+
