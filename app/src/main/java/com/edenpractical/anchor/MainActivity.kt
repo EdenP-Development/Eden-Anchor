@@ -2545,28 +2545,48 @@ class MainActivity : Activity() {
                 panel.addView(button("Continue writing"){journalEditor(null,resumed=draft)})
             }
             if(unfinished.isFailure)content.addView(text("Your unfinished page couldn't be opened. Your saved pages are separate.",14f,warningInk))
-            content.addView(button("Find a page",false){notebookSearch(true)})
-            if(custom.isNotEmpty()) {
-                val shelf=card()
-                shelf.addView(text("Your notebooks",18f,ink,true))
-                custom.forEach { n ->
-                    shelf.addView(button(n.name,false) { customNotebookFilter=n.id;notebookFilter=null;showWritingIdeas=false;render() }.apply {
-                        gravity=Gravity.START or Gravity.CENTER_VERTICAL
-                    })
+            val browse=flexibleRow()
+            browse.addView(button("Find a page",false){notebookSearch(true)},flexibleSlot())
+            browse.addView(button("All pages",false){allNotebookPages=true;render()},flexibleSlot(true,true))
+            content.addView(browse,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
+            fun shelfBook(parent:LinearLayout,label:String,pages:Int,action:()->Unit) {
+                val cover=LinearLayout(this).apply {
+                    orientation=LinearLayout.VERTICAL
+                    background=surface(canvas,12,Color.rgb(208,226,221))
+                    setPadding(dp(4),0,dp(4),dp(4))
                 }
+                val open=button(label,false,action).apply {
+                    gravity=Gravity.START or Gravity.CENTER_VERTICAL
+                    background=RippleDrawable(ColorStateList.valueOf(Color.argb(42,18,109,112)),surface(Color.TRANSPARENT,12),null)
+                    val icon=AnchorIcon("Notebooks",accent,dp(26))
+                    icon.setBounds(0,0,dp(26),dp(26))
+                    setCompoundDrawablesRelative(icon,null,null,null)
+                    compoundDrawablePadding=dp(10)
+                    contentDescription="$label, $pages "+if(pages==1) "page" else "pages"
+                    minHeight=dp(48)
+                    layoutParams=LinearLayout.LayoutParams(-1,-2)
+                }
+                cover.addView(open)
+                cover.addView(text(if(pages==0) "No pages yet" else "$pages "+if(pages==1) "page" else "pages",13f,muted).apply {
+                    setPadding(dp(52),0,dp(8),dp(2))
+                })
+                parent.addView(cover,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(6) })
             }
-            if(custom.size<CustomNotebooks.LIMIT)content.addView(button("+ New notebook",false){customNotebookEditor(null)})
+            val own=card()
+            own.addView(text("Your notebooks",18f,ink,true))
+            if(custom.isEmpty())own.addView(text("Make a notebook for anything that matters to you.",14f,muted))
+            custom.forEach { n ->
+                shelfBook(own,n.name,entries.count { it.notebookId==n.id }) { customNotebookFilter=n.id;notebookFilter=null;showWritingIdeas=false;render() }
+            }
+            if(custom.size<CustomNotebooks.LIMIT)own.addView(button("+ New notebook",false){customNotebookEditor(null)})
             val builtIn=card()
             builtIn.addView(text("More notebooks",18f,ink,true))
             NotebookKind.entries.forEach { kind ->
-                builtIn.addView(button(kind.label,false){notebookFilter=kind;customNotebookFilter=null;showWritingIdeas=false;render()}.apply {
-                    gravity=Gravity.START or Gravity.CENTER_VERTICAL
-                })
+                shelfBook(builtIn,kind.label,entries.count { it.kind==kind&&it.notebookId.isBlank() }) {
+                    notebookFilter=kind;customNotebookFilter=null;showWritingIdeas=false;render()
+                }
             }
-            val extras=flexibleRow()
-            extras.addView(button("All pages",false){allNotebookPages=true;render()},flexibleSlot())
-            extras.addView(button("Write down later",false){allNotebookPages=true;paperFilter=true;render()},flexibleSlot(true,true))
-            content.addView(extras)
+            content.addView(button("Write down later",false){allNotebookPages=true;paperFilter=true;render()})
             content.addView(text("A digital notebook for whenever you need it. You can still write things out on paper when that helps.",14f,muted))
             return
         }
