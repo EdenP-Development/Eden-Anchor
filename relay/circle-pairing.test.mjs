@@ -94,3 +94,83 @@ test("atomic confirmation rolls back if pair insert fails",async t=>{
   f.db.exec("DROP TRIGGER fixture_failure");
   assert.equal((await confirm(f,f.b,i)).result,"active");
 });
+
+
+test("web proof is prepared before invite consumption, and a lost commit response recovers only that browser",async t=>{
+  const f=await fixture(t),link=await f.pairing.create({token:f.a.token,now,consent:true,link:true});
+  const opts={inviteId:link.inviteId,secret:link.secret,now,consent:true};
+  const count=()=>f.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n;
+  assert.equal((await f.pairing.prepareWebInvite({...opts,consent:false})).result,"denied");
+  const pending=await f.pairing.prepareWebInvite(opts);
+  assert.equal(pending.result,"prepared");assert.equal(pending.expiresAt,now+300000);
+  assert.match(pending.proof,/^[a-f0-9]{64}$/);
+  assert.equal(count(),3);
+  assert.ok(!JSON.stringify(f.db.prepare("SELECT * FROM circle_web_pending").get()).includes(pending.proof));
+  const second=await f.pairing.prepareWebInvite(opts);
+  const recovery={inviteId:link.inviteId,proof:pending.proof,now:now+1};
+  assert.equal((await f.pairing.recoverWebInvite(recovery)).result,"denied");
+  assert.equal((await f.pairing.commitWebInvite({...opts,proof:f.b.token})).result,"denied");
+  assert.equal((await f.pairing.commitWebInvite({...opts,proof:pending.proof,consent:false})).result,"denied");
+  assert.equal((await f.pairing.commitWebInvite({...opts,proof:pending.proof,secret:second.proof})).result,"denied");
+  assert.equal(count(),3);
+  // Simulate losing the response after commit and reconstructing server objects.
+  const result=await f.pairing.commitWebInvite({...opts,proof:pending.proof});
+  assert.deepEqual(result,{result:"connected",expiresAt:now+90*86400000});
+  const newRegistry=new CircleDeviceRegistry(f.registry.db),newLedger=new CircleLedger(f.registry.db);
+  const reopened=new CirclePairing(newRegistry,newLedger);
+  assert.deepEqual(await reopened.recoverWebInvite(recovery),result);
+  assert.equal((await reopened.recoverWebInvite({...recovery,proof:second.proof})).result,"denied");
+  assert.equal((await reopened.recoverWebInvite({...recovery,proof:link.secret})).result,"denied");
+  assert.equal((await reopened.commitWebInvite({...opts,proof:second.proof})).result,"denied");
+  assert.equal((await reopened.commitWebInvite({...opts,proof:pending.proof})).result,"denied");
+  assert.equal(count(),4);
+  assert.equal((await reopened.recoverWebInvite({...recovery,now:pending.expiresAt})).result,"denied");
+  assert.equal(await f.ledger.revokeWithCredential({registry:f.registry,token:f.a.token,pairId:link.inviteId,now:now+2}),"revoked");
+  assert.equal((await reopened.recoverWebInvite({...recovery,now:now+3})).result,"denied");
+});
+
+test("web invite proof commit is atomic with installation; concurrent proofs cannot both enroll",async t=>{
+  const f=await fixture(t),link=await f.pairing.create({token:f.a.token,now,consent:true,link:true});
+  const opts={inviteId:link.inviteId,secret:link.secret,now,consent:true};
+  const a=await f.pairing.prepareWebInvite(opts),b=await f.pairing.prepareWebInvite(opts);
+  f.db.exec("CREATE TRIGGER fail_web BEFORE INSERT ON circle_devices BEGIN SELECT RAISE(ABORT,'fixture'); END");
+  await assert.rejects(f.pairing.commitWebInvite({...opts,proof:a.proof}));
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_pairs").get().n,0);
+  assert.equal(f.db.prepare("SELECT SUM(used) n FROM circle_web_pending").get().n,0);
+  assert.equal(f.db.prepare("SELECT state FROM circle_invites").get().state,"open");
+  f.db.exec("DROP TRIGGER fail_web");
+  const results=await Promise.all([a,b].map(p=>f.pairing.commitWebInvite({...opts,proof:p.proof})));
+  assert.equal(results.filter(r=>r.result==="connected").length,1);
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n,4);
+  assert.equal(f.db.prepare("SELECT SUM(used) n FROM circle_web_pending").get().n,1);
+});
+
+test("web proof rejects wrong invite, expired proof, cancelled invite, and bounds outstanding preparation",async t=>{
+  const f=await fixture(t);
+  const i=await f.pairing.create({token:f.a.token,now,consent:true,link:true});
+  const j=await f.pairing.create({token:f.a.token,now,consent:true,link:true});
+  const opts={inviteId:i.inviteId,secret:i.secret,now,consent:true};
+  const first=await f.pairing.prepareWebInvite(opts);
+  for(let n=0;n<3;n++)assert.equal((await f.pairing.prepareWebInvite(opts)).result,"prepared");
+  assert.equal((await f.pairing.prepareWebInvite(opts)).result,"limited");
+  assert.equal((await f.pairing.commitWebInvite({...opts,inviteId:j.inviteId,secret:j.secret,proof:first.proof})).result,"denied");
+  assert.equal((await f.pairing.commitWebInvite({...opts,proof:first.proof,now:first.expiresAt})).result,"denied");
+  const updated=await f.pairing.prepareWebInvite({...opts,now:first.expiresAt});
+  assert.equal(updated.result,"prepared");
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_web_pending").get().n,1);
+  await f.pairing.cancel({token:f.a.token,inviteId:i.inviteId,now:first.expiresAt});
+  assert.equal((await f.pairing.commitWebInvite({...opts,proof:updated.proof,now:first.expiresAt})).result,"denied");
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n,3);
+});
+
+test("web recovery enrollment shares native active-device admission cap without consuming rejected invite",async t=>{
+  const f=await fixture(t),i=await f.pairing.create({token:f.a.token,now,consent:true,link:true});
+  const opts={inviteId:i.inviteId,secret:i.secret,now,consent:true};
+  const pending=await f.pairing.prepareWebInvite(opts);
+  const others=await Promise.all(Array.from({length:13},()=>f.registry.issue(now)));
+  assert.equal((await f.pairing.commitWebInvite({...opts,proof:pending.proof})).result,"unavailable");
+  assert.equal(f.db.prepare("SELECT state FROM circle_invites").get().state,"open");
+  assert.equal(f.db.prepare("SELECT used FROM circle_web_pending").get().used,0);
+  assert.equal(await f.registry.revoke(others[0].token,now),true);
+  assert.equal((await f.pairing.commitWebInvite({...opts,proof:pending.proof})).result,"connected");
+});

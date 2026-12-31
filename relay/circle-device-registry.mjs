@@ -46,8 +46,8 @@ export class CircleDeviceRegistry {
     const prepared=await this.#prepareInstall();
     return this.db.transaction(()=>this.#insertInstall(prepared,now));
   }
-  async #prepareInstall(){
-    const deviceId=randomHex(),token=randomHex(),hash=await digest(token);
+  async #prepareInstall(token=randomHex()){
+    const deviceId=randomHex(),hash=await digest(token);
     return {deviceId,token,hash};
   }
   #insertInstall({deviceId,token,hash},now){
@@ -56,12 +56,15 @@ export class CircleDeviceRegistry {
     return {deviceId,token,generation:1,expiresAt:now+TTL};
   }
   // Internal only: pairing validates and consumes a creator-approved link in this transaction.
-  async issueFromApprovedInvite(now,activate){
-    if(!time(now)||typeof activate!=="function")return {result:"denied"};
-    const prepared=await this.#prepareInstall();
+  async issueFromApprovedInvite(now,activate,preparedToken){
+    // An optional pre-issued server token is INTERNAL ONLY. The activation callback
+    // must atomically verify its pending invite binding; never source it from native JSON.
+    if(!time(now)||typeof activate!=="function"||(preparedToken!==undefined&&!isCredential(preparedToken)))return {result:"denied"};
+    const prepared=await this.#prepareInstall(preparedToken);
     return this.db.transaction(()=>{
       const active=Number(this.db.get("SELECT COUNT(*) n FROM circle_devices WHERE revoked=0 AND expires_at>?",now).n);
       if(active>=enrollmentLimits.activeDevices)return {result:"unavailable"};
+      if(this.db.get("SELECT id FROM circle_devices WHERE token_hash=?",prepared.hash))return {result:"denied"};
       const result=activate(prepared.deviceId);
       if(result?.result!=="active")return result??{result:"denied"};
       const install=this.#insertInstall(prepared,now);
@@ -168,3 +171,4 @@ export class CircleDeviceRegistry {
     });
   }
 }
+
