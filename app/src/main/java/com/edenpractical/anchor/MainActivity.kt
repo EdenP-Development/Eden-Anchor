@@ -2305,6 +2305,7 @@ class MainActivity : Activity() {
         val body=edit("Say what's on your mind…",suggestion,true)
         wrap.addView(text("To: "+person.name+" • "+person.phone,15f,ink,true))
         wrap.addView(text("Make it your own. You can say as much or as little as you want.",14f,muted))
+        need.writingIdea()?.let { wrap.addView(text(it,14f,muted)) }
         wrap.addView(body)
         fun nextSuggestion() {
             index=(index+1)%need.phrases.size
@@ -2372,6 +2373,7 @@ class MainActivity : Activity() {
             empty.addView(button("Add someone"){supportPersonEditor(null)})
         } else {
             groupHeading("Send a text")
+            content.addView(rowLink("Talk about today") { chooseEverydayConversation() })
             content.addView(text("Choose a person, then a note. Your texting app opens so you can decide whether to send it.",14f,muted))
             people.forEach { person ->
                 val panel=card()
@@ -2390,6 +2392,12 @@ class MainActivity : Activity() {
         }
         content.addView(text("Connected notes and regular texts are separate. Choose what you want to send.",14f,muted))
         content.addView(button("Support people",false){supportSituation=null;openTab("Support people")})
+    }
+    private fun chooseEverydayConversation() {
+        val choices=listOf(ReachNeed.DAY_SHARE,ReachNeed.DAY_ASK,ReachNeed.DAY_BOTH)
+        ChoiceSheet.show(this,AlertDialog.Builder(this).setTitle("Let's catch up")
+            .setItems(choices.map { it.label }.toTypedArray()) { _,i -> chooseReachPerson(choices[i],false) }
+            .setNegativeButton("Not now",null))
     }
     private fun chooseCircleNote(id:String) {
         val person=SupportPeople.read(data).firstOrNull { it.id==id } ?: return
