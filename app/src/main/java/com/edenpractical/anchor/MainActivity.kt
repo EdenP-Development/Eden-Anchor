@@ -1633,7 +1633,7 @@ class MainActivity : Activity() {
             panel.addView(row)
         }
         mood?.let { chooseMood(it-1) }
-        val note=edit("Anything you want to remember?",previous?.optString("note").orEmpty(),multiline=true)
+        val note=edit(WritingPrompts.checkIn(LocalDate.now().toEpochDay()),previous?.optString("note").orEmpty(),multiline=true)
         val noteLabel=text("Notes (optional)",15f,ink,true)
         val hasNote=note.text.isNotBlank()
         note.visibility=if(hasNote) View.VISIBLE else View.GONE
@@ -2900,12 +2900,17 @@ class MainActivity : Activity() {
         }
         wrap.addView(text("In my notebook",15f,ink,true));wrap.addView(selector)
         val title=edit("Title (optional)",resumed?.page?.title ?: existing?.title ?: starterPrompt?.title.orEmpty()).apply { isSaveEnabled=false;filters=arrayOf(android.text.InputFilter.LengthFilter(JournalEntries.MAX_TITLE)) }
-        val body=edit("Write what's on your mind…",resumed?.page?.body ?: existing?.body.orEmpty(),true).apply {
+        val hintDay=LocalDate.now().toEpochDay()
+        fun writingHint(position:Int)=WritingPrompts.journal(kinds.getOrNull(position) ?: NotebookKind.OTHER,hintDay)
+        val body=edit(writingHint(initialPosition),resumed?.page?.body ?: existing?.body.orEmpty(),true).apply {
             minLines=10;isSaveEnabled=false;setHorizontallyScrolling(false);filters=arrayOf(android.text.InputFilter.LengthFilter(JournalEntries.MAX_BODY))
         }
         val prompt=text(starterPrompt?.prompt ?: initialKind.prompt,14f,muted)
         selector.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) { prompt.text=if(starterPrompt!=null && position==initialPosition) starterPrompt.prompt else kinds.getOrNull(position)?.prompt ?: "What would you like to remember?" }
+            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) {
+                prompt.text=if(starterPrompt!=null && position==initialPosition) starterPrompt.prompt else kinds.getOrNull(position)?.prompt ?: "What would you like to remember?"
+                body.hint=writingHint(position) // Change only the empty-field hint, never the draft.
+            }
             override fun onNothingSelected(parent:AdapterView<*>?) {}
         }
         wrap.addView(title);if(starterPrompt!=null)wrap.addView(prompt);wrap.addView(body)
