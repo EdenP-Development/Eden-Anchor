@@ -2245,6 +2245,10 @@ class MainActivity : Activity() {
     }
     private fun myCircle() {
         section("My circle","You don't need a reason to say hello.")
+        val invite=card(fill=soft)
+        invite.addView(text("Connect with someone",18f,ink,true))
+        invite.addView(text(if(BuildConfig.CIRCLE_ORIGIN.isEmpty())"Private invitations aren't ready yet. You can still send a text." else "Send a link to someone you care about.",14f,muted))
+        invite.addView(button("Invite someone",false){startActivity(Intent(this,CircleInviteActivity::class.java))})
         val people=SupportPeople.read(data)
         if(people.isEmpty()) {
             val empty=card(fill=soft)
