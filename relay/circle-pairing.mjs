@@ -26,7 +26,7 @@ export class CirclePairing {
     return (await this.registry.withCredential(token,now,p=>fn(p.deviceId)))??denied();
   }
   #open(row,now){return !!row&&now>=row.created&&now<row.expires;}
-  async create({token,now,consent}) {
+  async create({token,now,consent,link=false}) {
     if(consent!==true||!validTime(now))return denied();
     const id=randomHex(32),secret=randomHex(32),hash=await digest(secret);
     return this.#auth(token,now,actor=>{
@@ -34,7 +34,7 @@ export class CirclePairing {
       const active=Number(this.db.get("SELECT COUNT(*) AS n FROM circle_invites WHERE creator=? AND expires>? AND state IN ('open','joined')",actor,now).n);
       const daily=Number(this.db.get("SELECT COUNT(*) AS n FROM circle_invites WHERE creator=? AND created>?",actor,now-DAY).n);
       if(active>=3||daily>=12)return {result:"limited"};
-      this.db.run("INSERT INTO circle_invites(id,secret_hash,creator,created,expires,state) VALUES (?,?,?,?,?,'open')",id,hash,actor,now,now+WINDOW);
+      this.db.run("INSERT INTO circle_invites(id,secret_hash,creator,created,expires,creator_yes,state) VALUES (?,?,?,?,?,?,'open')",id,hash,actor,now,now+WINDOW,Number(link===true));
       // High-entropy secret returned once to the inviter; suitable for a QR later.
       return {result:"open",inviteId:id,secret,expiresAt:now+WINDOW};
     });
@@ -44,11 +44,26 @@ export class CirclePairing {
     const hash=await digest(secret),code=randomHex(4);
     return this.#auth(token,now,actor=>{
       const row=this.db.get("SELECT * FROM circle_invites WHERE secret_hash=?",hash);
-      if(!this.#open(row,now)||row.state!=="open"||row.creator===actor||
+      if(!this.#open(row,now)||row.state!=="open"||row.creator_yes!==0||row.creator===actor||
         !this.registry.isActiveDeviceInTransaction(row.creator,now))return denied();
       this.db.run("UPDATE circle_invites SET joining=?,code=?,state='joined',secret_hash=NULL WHERE id=?",actor,code,row.id);
       return {result:"joined",inviteId:row.id,comparisonCode:code,expiresAt:row.expires};
     });
+  }
+  // Creator deliberately approves the one-use link. Legacy comparison invitations cannot use it.
+  async acceptLink({token,inviteId,secret,now,consent,newInstall=false}) {
+    if(consent!==true||!validId(inviteId)||!validId(secret)||!validTime(now))return denied();
+    const hash=await digest(secret);
+    const activate=actor=>{
+      const row=this.db.get("SELECT * FROM circle_invites WHERE id=? AND secret_hash=?",inviteId,hash);
+      if(!this.#open(row,now)||row.state!=="open"||row.creator_yes!==1||row.creator===actor||
+        !this.registry.isActiveDeviceInTransaction(row.creator,now))return denied();
+      const activated=this.ledger.activateConfirmedInTransaction({pairId:row.id,inviter:row.creator,invitee:actor,now});
+      if(activated!=="active")return {result:"unavailable"};
+      this.db.run("UPDATE circle_invites SET joining=?,state='active',joining_yes=1,secret_hash=NULL,code=NULL WHERE id=?",actor,row.id);
+      return {result:"active",pairId:row.id,revision:2};
+    };
+    return newInstall===true?this.registry.issueFromApprovedInvite(now,activate):this.#auth(token,now,activate);
   }
   async status({token,inviteId,now}) {
     if(!validId(inviteId))return denied();

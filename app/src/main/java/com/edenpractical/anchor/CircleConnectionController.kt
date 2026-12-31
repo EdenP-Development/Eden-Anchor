@@ -33,6 +33,22 @@ internal class CircleConnectionController(private val store:CircleLocalStore,
         } catch(_:Exception) { unknown() }
     }
 
+    fun createLink(consent:Boolean)=withCredential { c->client.createLink(c,consent) }
+    /** Accept the link explicitly. New recipients do not enter a separate enrollment code. */
+    fun acceptLink(inviteId:String,secret:String,consent:Boolean):CirclePairReply=synchronized(lock) {
+        try {
+            if(!consent)return@synchronized denied()
+            val c=store.credentialForRequest(clock())
+            if(c!=null)return@synchronized withCredential { current->establish(current,client.acceptLink(current,inviteId,secret,true)) }
+            val marker=store.enrollmentMarker()?:return@synchronized denied()
+            val result=client.acceptLink(null,inviteId,secret,true)
+            if(result.outcome!=CirclePairOutcome.LINKED)return@synchronized result
+            val credential=result.credential?:return@synchronized unknown()
+            val pair=result.pairState()?:return@synchronized unknown()
+            if(!store.installLinkedForMarker(marker,credential,pair,clock()))return@synchronized unknown()
+            CirclePairReply(CirclePairOutcome.ACTIVE,pairId=pair.pairId,revision=pair.revision,incomingPaused=pair.incomingPaused)
+        } catch(_:Exception) { unknown() }
+    }
     fun create(consent:Boolean)=withCredential { c->client.create(c,consent) }
     fun join(secret:String,consent:Boolean)=withCredential { c->client.join(c,secret,consent) }
     fun cancel(inviteId:String)=withCredential { c->client.cancel(c,inviteId) }

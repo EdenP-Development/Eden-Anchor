@@ -84,3 +84,49 @@ test("unknown, admin, spoofed identity, clock and private payload routes fail wi
   assert.equal((await f.call("invite/create",f.a.token,{consent:true,note:"x".repeat(1100)}))[0],413);
   assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_invites").get().n,0);
 });
+
+test("share link is a single acceptance, not legacy comparison, with no unsolicited activation",async t=>{
+  const f=await fixture(t),[s,i]=await f.call("invite/create-link",f.a.token,{consent:true});
+  assert.equal(s,200);assert.equal(i.result,"open");
+  const body={inviteId:i.inviteId,secret:i.secret,consent:true};
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_pairs").get().n,0);
+  assert.equal((await f.call("invite/join",f.b.token,{secret:i.secret,consent:true}))[0],403);
+  assert.equal((await f.call("invite/accept-link",f.a.token,body))[0],403);
+  assert.equal((await f.call("invite/accept-link",f.b.token,{...body,consent:false}))[0],403);
+  assert.deepEqual(await f.call("invite/accept-link",f.b.token,body),[200,{result:"active",pairId:i.inviteId,revision:2}]);
+  assert.equal((await f.call("invite/accept-link",f.c.token,body))[0],403);
+  assert.deepEqual(await f.call("invite/status",f.a.token,{inviteId:i.inviteId}),[200,{result:"active",pairId:i.inviteId,revision:2}]);
+  assert.equal(f.db.prepare("SELECT secret_hash FROM circle_invites WHERE id=?").get(i.inviteId).secret_hash,null);
+});
+test("new recipient can accept the link without a separate enrollment code, atomically",async t=>{
+  const f=await fixture(t),[,i]=await f.call("invite/create-link",f.a.token,{consent:true});
+  const body={inviteId:i.inviteId,secret:i.secret,consent:true};
+  const count=()=>f.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n;
+  const before=count();
+  assert.equal((await f.call("invite/accept-link-new",null,body,makeCirclePairingHandler(f.args)))[0],429);
+  assert.equal((await f.call("invite/accept-link-new",f.b.token,body))[0],403);
+  assert.equal((await f.call("invite/accept-link-new",null,{...body,secret:id(9)}))[0],403);
+  assert.equal(count(),before);
+  const results=await Promise.all([f.call("invite/accept-link-new",null,body),f.call("invite/accept-link-new",null,body)]);
+  assert.deepEqual(results.map(x=>x[0]).sort(),[201,403]);
+  const linked=results.find(x=>x[0]===201)[1];
+  assert.deepEqual(Object.keys(linked).sort(),["expiresAt","generation","pairId","result","revision","token"]);
+  assert.equal(linked.result,"linked");assert.equal(count(),before+1);
+  assert.deepEqual(await f.call("pair/status",linked.token,{pairId:i.inviteId}),[200,{result:"active",pairId:i.inviteId,revision:2,incomingPaused:false}]);
+});
+test("expired, cancelled, revoked inviter and legacy links cannot activate a pair or enroll",async t=>{
+  const f=await fixture(t);
+  const [,legacy]=await f.call("invite/create",f.a.token,{consent:true});
+  assert.equal((await f.call("invite/accept-link-new",null,{inviteId:legacy.inviteId,secret:legacy.secret,consent:true}))[0],403);
+  const [,cancelled]=await f.call("invite/create-link",f.a.token,{consent:true});
+  await f.call("invite/cancel",f.a.token,{inviteId:cancelled.inviteId});
+  assert.equal((await f.call("invite/accept-link-new",null,{inviteId:cancelled.inviteId,secret:cancelled.secret,consent:true}))[0],403);
+  const [,expired]=await f.call("invite/create-link",f.a.token,{consent:true});
+  f.setTime(expired.expiresAt);
+  assert.equal((await f.call("invite/accept-link-new",null,{inviteId:expired.inviteId,secret:expired.secret,consent:true}))[0],403);
+  const [,revoked]=await f.call("invite/create-link",f.a.token,{consent:true});
+  await f.registry.revoke(f.a.token,expired.expiresAt);
+  assert.equal((await f.call("invite/accept-link-new",null,{inviteId:revoked.inviteId,secret:revoked.secret,consent:true}))[0],403);
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_pairs").get().n,0);
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n,3);
+});

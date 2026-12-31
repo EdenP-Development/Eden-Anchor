@@ -31,7 +31,7 @@ internal class CircleHttpsTransport(origin:String):CircleTransport,CirclePairTra
     override fun post(route:CircleRoute,credential:CircleCredential,body:JSONObject):CircleReply =
         postFixed(route.path,credential,body)
     override fun post(route:CirclePairRoute,credential:CircleCredential?,body:JSONObject):CircleReply {
-        require((route==CirclePairRoute.ENROLL)==(credential==null))
+        require((route in setOf(CirclePairRoute.ENROLL,CirclePairRoute.ACCEPT_LINK_NEW))==(credential==null))
         return postFixed(route.path,credential,body)
     }
     private fun postFixed(path:String,credential:CircleCredential?,body:JSONObject):CircleReply {

@@ -4,6 +4,8 @@ import {keys,id,reply,boundedJson} from "./circle-signal-adapter.mjs";
 const prefix="/v1/circle/";
 const schemas=Object.freeze({
   "enrollment/redeem":"code,consent","invite/create":"consent","invite/join":"consent,secret",
+  "invite/create-link":"consent","invite/accept-link":"consent,inviteId,secret",
+  "invite/accept-link-new":"consent,inviteId,secret",
   "invite/status":"inviteId","invite/confirm":"comparisonCode,consent,inviteId","invite/cancel":"inviteId",
   "pair/status":"pairId","pair/pause":"pairId,paused","pair/disconnect":"pairId"
 });
@@ -16,12 +18,12 @@ export function makeCirclePairingHandler({registry,ledger,pairing,clock=Date.now
     const url=new URL(request.url),route=url.pathname.slice(prefix.length);
     if(!url.pathname.startsWith(prefix)||url.search||url.hash||!Object.hasOwn(schemas,route))return reply("unavailable",404);
     if(request.method!=="POST")return reply("invalid",405);
-    const enrollment=route==="enrollment/redeem";
+    const enrollment=route==="enrollment/redeem",newLink=route==="invite/accept-link-new",admission=enrollment||newLink;
     const auth=request.headers.get("authorization"),token=auth?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-    if(!enrollment&&!token)return reply("denied",401);
+    if(!admission&&!token)return reply("denied",401);
     // Explicit infrastructure-owned admission gate, fail closed without it.
     // Callback must bound all redemption attempts before parsing body; no operator mint here.
-    if(enrollment){
+    if(admission){
       if(auth!==null)return reply("denied",403);
       try{if(typeof allowRedemption!=="function"||await allowRedemption(request)!==true)return reply("unavailable",429);}
       catch{return reply("unavailable",503);}
@@ -38,6 +40,9 @@ export function makeCirclePairingHandler({registry,ledger,pairing,clock=Date.now
       switch(route){
         case "enrollment/redeem":out=await registry.redeemEnrollment({code:body.code,consent:body.consent,now});break;
         case "invite/create":out=await pairing.create(opts);break;
+        case "invite/create-link":out=await pairing.create({...opts,link:true});break;
+        case "invite/accept-link":out=await pairing.acceptLink(opts);break;
+        case "invite/accept-link-new":out=await pairing.acceptLink({...opts,newInstall:true});break;
         case "invite/join":out=await pairing.join(opts);break;
         case "invite/status":out=await pairing.status(opts);break;
         case "invite/confirm":out=await pairing.confirm(opts);break;
@@ -49,8 +54,10 @@ export function makeCirclePairingHandler({registry,ledger,pairing,clock=Date.now
       switch(out.result){
         case "enrolled":
           return enrollment?reply("enrolled",201,{token:out.token,generation:out.generation,expiresAt:out.expiresAt}):reply("unavailable",503);
+        case "linked":
+          return newLink?reply("linked",201,{pairId:out.pairId,revision:out.revision,token:out.token,generation:out.generation,expiresAt:out.expiresAt}):reply("unavailable",503);
         case "open":
-          return reply("open",200,{inviteId:out.inviteId,expiresAt:out.expiresAt,...(route==="invite/create"?{secret:out.secret}:{})});
+          return reply("open",200,{inviteId:out.inviteId,expiresAt:out.expiresAt,...(["invite/create","invite/create-link"].includes(route)?{secret:out.secret}:{})});
         case "joined":
           return reply("joined",200,{inviteId:out.inviteId,comparisonCode:out.comparisonCode,expiresAt:out.expiresAt,
             ...(route==="invite/status"?{confirmed:out.confirmed}:{})});

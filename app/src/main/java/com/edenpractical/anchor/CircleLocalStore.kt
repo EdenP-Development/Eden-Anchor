@@ -90,6 +90,11 @@ internal class CircleLocalStore(context:Context) {
         if(marker!==sessionMarker)return@synchronized false
         install(credential,now)
     }
+    fun installLinkedForMarker(marker:Any,credential:CircleCredential,pair:CirclePair,now:Long):Boolean=synchronized(lock) {
+        if(marker!==sessionMarker||read().credential!=null||!validCredential(credential,now)||
+            credential.generation!=1L||!validPair(pair)||pair.revision!=2L||pair.incomingPaused)return@synchronized false
+        write(State(credential,listOf(pair),emptyList(),emptySet()));true
+    }
     fun credentialCurrent(expected:CircleCredential,now:Long):Boolean=synchronized(lock) {
         sameCredential(read().credential,expected)&&validCredential(expected,now)
     }
