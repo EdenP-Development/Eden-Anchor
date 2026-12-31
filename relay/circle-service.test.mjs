@@ -4,17 +4,18 @@ import {DatabaseSync} from "node:sqlite";
 import {makePrivateCircleService,publicCirclePage} from "./circle-service.mjs";
 const origin="https://example.invalid",now=1800000000000,key="a".repeat(64);
 const id=n=>n.toString(16).padStart(64,"0");
-function fixture(t,enabled=true){
+function fixture(t,enabled=true,bootstrapGrant,operatorKey=key){
   const db=new DatabaseSync(":memory:");t.after(()=>db.close());
   const adapter={run:(s,...a)=>db.prepare(s).run(...a),get:(s,...a)=>db.prepare(s).get(...a),
     transaction(fn){db.exec("BEGIN IMMEDIATE");try{const r=fn();db.exec("COMMIT");return r}catch(e){db.exec("ROLLBACK");throw e}}};
-  const handle=makePrivateCircleService({db:adapter,origin,enabled,operatorKey:key,clock:()=>now});
+  let time=now;
+  let handle=makePrivateCircleService({db:adapter,origin,enabled,operatorKey,bootstrapGrant,clock:()=>time});
   const call=async(path,token,body=null,method="POST",host=origin)=>{
     const r=await handle(new Request(host+path,{method,headers:{"content-type":"application/json",...(token?{authorization:"Bearer "+token}:{})},
       ...(body===null?{}:{body:JSON.stringify(body)})}));
     assert.equal(r.headers.get("cache-control"),"no-store");return [r.status,await r.json()];
   };
-  return {db,call};
+  return {db,call,setTime:n=>time=n,reopen:()=>{handle=makePrivateCircleService({db:adapter,origin,enabled,operatorKey,bootstrapGrant,clock:()=>time})}};
 }
 test("private service connects two installations via one invite and relays a fixed personal signal",async t=>{
   const f=fixture(t);
@@ -64,4 +65,41 @@ test("public association is restricted to the configured signing identity and la
   assert.equal(landing.headers.get("referrer-policy"),"no-referrer");
   assert.equal((await landing.text()).includes("<script"),false);
   assert.equal(publicCirclePage(new Request(origin+"/circle/invite?secret=not-allowed"),config).status,404);
+});
+
+const startupCode="b".repeat(64);
+const codeHash=async code=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(code))),b=>b.toString(16).padStart(2,"0")).join("");
+const startupGrant=async(createdAt=now)=>JSON.stringify({codeHash:await codeHash(startupCode),createdAt,expiresAt:createdAt+15*60000});
+test("control-plane preapproved first setup link enrolls only once without operator key",async t=>{
+  const f=fixture(t,true,await startupGrant(),null);
+  const redeem="/v1/circle/enrollment/redeem";
+  assert.equal((await f.call("/v1/operator/enrollment/approve",key))[0],403);
+  assert.equal((await f.call(redeem,null,{code:startupCode,consent:false}))[0],403);
+  assert.equal((await f.call(redeem,null,{code:id(9),consent:true}))[0],403);
+  const results=await Promise.all([f.call(redeem,null,{code:startupCode,consent:true}),f.call(redeem,null,{code:startupCode,consent:true})]);
+  assert.deepEqual(results.map(x=>x[0]).sort(),[201,403]);
+  const first=results.find(x=>x[0]===201)[1];
+  f.reopen();
+  assert.equal((await f.call(redeem,null,{code:startupCode,consent:true}))[0],403);
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n,1);
+  assert.equal(f.db.prepare("SELECT state FROM circle_enrollment").get().state,"used");
+  const [,invite]=await f.call("/v1/circle/invite/create-link",first.token,{consent:true});
+  const [status,second]=await f.call("/v1/circle/invite/accept-link-new",null,{inviteId:invite.inviteId,secret:invite.secret,consent:true});
+  assert.equal(status,201);
+  const [,pair]=await f.call("/v1/circle/invite/status",first.token,{inviteId:invite.inviteId});
+  assert.equal((await f.call("/v1/circle/signals/send",first.token,{pairId:pair.pairId,eventId:id(48),kind:"heart",revision:pair.revision,createdAt:now}))[0],202);
+  const [,next]=await f.call("/v1/circle/signals/next",second.token,{});
+  assert.equal(next.signal.kind,"heart");
+});
+test("bootstrap fails closed if absent, invalid, disabled, future or expired or a device already exists",async t=>{
+  const redeem="/v1/circle/enrollment/redeem",body={code:startupCode,consent:true};
+  for(const [enabled,grant,status] of [[true,undefined,403],[true,"{}",403],[false,await startupGrant(),404],[true,await startupGrant(now+1),403],[true,await startupGrant(now-15*60000),403]]){
+    const f=fixture(t,enabled,grant,null);
+    assert.equal((await f.call(redeem,null,body))[0],status);
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n,0);
+  }
+  const f=fixture(t,true,await startupGrant());
+  const [,grant]=await f.call("/v1/operator/enrollment/approve",key);
+  assert.equal((await f.call(redeem,null,{code:grant.code,consent:true}))[0],201);
+  assert.equal((await f.call(redeem,null,body))[0],403);
 });

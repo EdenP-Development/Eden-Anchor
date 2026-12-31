@@ -36,9 +36,9 @@ function matchesOperator(auth,key){
   let diff=0;for(let i=0;i<64;i++)diff|=token.charCodeAt(i)^key.charCodeAt(i);
   return diff===0;
 }
-export function makePrivateCircleService({db,origin,enabled=false,operatorKey,clock=Date.now}){
+export function makePrivateCircleService({db,origin,enabled=false,operatorKey,bootstrapGrant,clock=Date.now}){
   if(!db||typeof clock!=="function")throw new TypeError("Invalid service configuration");
-  const registry=new CircleDeviceRegistry(db),ledger=new CircleLedger(db),pairing=new CirclePairing(registry,ledger);
+  const registry=new CircleDeviceRegistry(db,bootstrapGrant),ledger=new CircleLedger(db),pairing=new CirclePairing(registry,ledger);
   db.transaction(()=>db.run("CREATE TABLE IF NOT EXISTS circle_admission (scope TEXT NOT NULL,bucket INTEGER NOT NULL,n INTEGER NOT NULL,PRIMARY KEY(scope,bucket))"));
   const budget=(scope,limit)=>{
     const now=clock();if(!Number.isSafeInteger(now)||now<0)return false;
