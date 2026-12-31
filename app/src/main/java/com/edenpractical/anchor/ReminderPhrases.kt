@@ -30,7 +30,19 @@ object ReminderPhrases {
                 "If the day's been busy, check what you meant to do.",
                 "Hey, how are things coming along?",
                 "Give yourself a minute to get situated.",
-                "Take a look at what you have planned."
+                "Take a look at what you have planned.",
+                "If you have a quiet moment, see what's waiting for you.",
+                "A busy morning doesn't mean you have to forget yourself.",
+                "Breathe for a second, then see what you had in mind.",
+                "You can begin again right where you are.",
+                "Give yourself the same time you'd give someone else.",
+                "If things got shuffled around, take a moment to adjust.",
+                "It might help to look at just one thing on your list.",
+                "There's room for a little care in your day.",
+                "You don't need to have the whole day figured out.",
+                "If the timing didn't work out, check what you can do now.",
+                "A small start is still a start.",
+                "Take a moment to see what you need today."
             )
             Context.FOCUS -> listOf(
                 "Make a little time for that thing you wanted to do.",
@@ -50,7 +62,19 @@ object ReminderPhrases {
                 "A few minutes on that task might be all you need to start.",
                 "Take a moment to decide what matters right now.",
                 "You can do one thing without doing everything.",
-                "See how far you've gotten so far."
+                "See how far you've gotten so far.",
+                "Give the next thing a little space.",
+                "If your mind wandered, you can gently bring it back.",
+                "Settle in with whatever you were going to do.",
+                "See if you can make a bit of room for that plan.",
+                "Leave the rest for later if that helps.",
+                "A short stretch of attention is worth trying.",
+                "Start with the easiest part to get moving.",
+                "You can take your time and still make progress.",
+                "If you lost your place, check where you left off.",
+                "Give that little goal another chance.",
+                "Pick something doable and let it have your attention.",
+                "It's all right to change the plan if you need to."
             )
             Context.SUPPORT -> listOf(
                 "If you need someone, it's okay to reach out.",
@@ -70,7 +94,19 @@ object ReminderPhrases {
                 "Take a minute to think about who might help.",
                 "You don't have to explain it all at once.",
                 "Want someone to listen for a bit?",
-                "It's okay to need some time or some company."
+                "It's okay to need some time or some company.",
+                "Even ordinary things are worth talking about.",
+                "If you miss someone's company, it's fine to say hi.",
+                "You can ask for a little reassurance, too.",
+                "Maybe there's someone who would enjoy hearing from you.",
+                "You can share just one sentence if that's easier.",
+                "If you don't need advice, you can say that.",
+                "You can ask whether someone has a moment.",
+                "It's okay to start a conversation without a reason.",
+                "Is there something nice you'd like to tell someone?",
+                "If words are hard, a simple hello can be a start.",
+                "Choose someone who feels comfortable to talk with.",
+                "It's fine to let a conversation unfold slowly."
             )
         }
         ReminderTone.BALANCED -> when(context) {
@@ -92,7 +128,19 @@ object ReminderPhrases {
                 "You can pick this back up right here.",
                 "Take a minute to see what needs your attention.",
                 "Check in with yourself for a bit.",
-                "A little pause now might make things easier later."
+                "A little pause now might make things easier later.",
+                "Hey, before the next thing, see what's already on your list.",
+                "Did your plans change? Take a second to check.",
+                "If you've already done it, record what happened.",
+                "Time to see what fits into the day right now.",
+                "You set this time aside. See what you can do with it.",
+                "A quick look now beats trying to remember everything later.",
+                "If you're in the middle of something, see what can wait.",
+                "Make a little room for the thing you planned earlier.",
+                "Check your list while it's still on your mind.",
+                "Be honest about what got done and what's still waiting.",
+                "If the day went sideways, work with what you've got.",
+                "Take stock for a moment, then decide what comes next."
             )
             Context.FOCUS -> listOf(
                 "Hey, remember what you wanted to get done?",
@@ -112,7 +160,19 @@ object ReminderPhrases {
                 "Get one thing done before starting five more.",
                 "If you got distracted, that's okay. Come back to it.",
                 "Take a quick look at that goal.",
-                "No need to rush. Just start."
+                "No need to rush. Just start.",
+                "Give the thing in front of you a fair chance.",
+                "Put a little effort into what you meant to do today.",
+                "Before starting something new, see what you left unfinished.",
+                "If you need a reset, start with the smallest useful step.",
+                "Try to finish the bit you're on before jumping ahead.",
+                "Give yourself a few undistracted minutes, if you can.",
+                "That plan might be easier to start than to keep thinking about.",
+                "Choose one thing to spend your next few minutes on.",
+                "Set the rest aside until you've checked your plan.",
+                "If your schedule changed, pick a realistic next step.",
+                "You're allowed to change direction, but decide on purpose.",
+                "Work with the time you have, not the time you wish you had."
             )
             Context.SUPPORT -> listOf(
                 "Need a hand? Take a look at who you can reach out to.",
@@ -132,7 +192,19 @@ object ReminderPhrases {
                 "If that person can't talk now, try someone else.",
                 "Not sure what to say? Start with what's on your mind.",
                 "Want to share something good today?",
-                "You can ask for help without having a solution first."
+                "You can ask for help without having a solution first.",
+                "Had something on your mind lately? You can talk about it.",
+                "Who would you enjoy catching up with today?",
+                "Tell someone what kind of help you're looking for.",
+                "A little note can be enough to start talking.",
+                "If you'd rather be heard than advised, say that.",
+                "It's fine to ask someone when they're free.",
+                "Want to talk about something ordinary for a minute?",
+                "If a conversation matters to you, make some space for it.",
+                "You can tell someone about a good moment, too.",
+                "Think of someone you'd feel at ease calling.",
+                "If you're unsure who to ask, look at the people you saved.",
+                "Need help finding words? You can start with a question."
             )
         }
         ReminderTone.DIRECT -> when(context) {
@@ -154,7 +226,19 @@ object ReminderPhrases {
                 "Give the next thing your attention.",
                 "Check what you've actually done, not what you meant to do.",
                 "Take a moment and decide what's realistic right now.",
-                "One honest check-in. That's the next thing."
+                "One honest check-in. That's the next thing.",
+                "Pause. Check what you planned before going any further.",
+                "Don't guess what got done. Look at your record.",
+                "Your plans matter. Give them a moment.",
+                "Make a decision about the next thing instead of putting it aside.",
+                "Get clear on what's done and what isn't.",
+                "It's time to check where you stand.",
+                "If the plan changed, record what actually happened.",
+                "Keep the next step realistic, then get moving.",
+                "Look at today as it is, not how you meant it to go.",
+                "You made time for a reason. Look at what needs doing.",
+                "A moment went off track. Choose what to do with this one.",
+                "You don't have to fix the whole day. Deal with what's next."
             )
             Context.FOCUS -> listOf(
                 "Check what you wanted to finish before moving on.",
@@ -174,7 +258,19 @@ object ReminderPhrases {
                 "It's time to give that thing a fair shot.",
                 "Take the next step, even if it's a small one.",
                 "No need to do it perfectly. Just see where you stand.",
-                "Check what you meant to make time for."
+                "Check what you meant to make time for.",
+                "Stop for a second and choose where your attention goes.",
+                "Don't just keep thinking about starting. Try a small step.",
+                "If it's manageable, give it a few minutes now.",
+                "Pick one priority instead of bouncing between them.",
+                "Look at the task before deciding to put it off.",
+                "You made a choice earlier. See if it still makes sense.",
+                "Get your bearings, then focus on one doable thing.",
+                "Don't confuse making a plan with taking the next step.",
+                "Check where you left off and decide whether to continue.",
+                "You can ask for help if this part is too much right now.",
+                "Don't aim for perfect. Aim for a useful next step.",
+                "Set a realistic amount of time and give it a try."
             )
             Context.SUPPORT -> listOf(
                 "Take a look at your plan. Decide who might help.",
@@ -194,7 +290,19 @@ object ReminderPhrases {
                 "If someone's busy, it might be a good time to reach out to another person.",
                 "Check who you can reach out to if the first person is busy.",
                 "If you want to catch up, go ahead and ask.",
-                "Make a choice about the support you want right now."
+                "Make a choice about the support you want right now.",
+                "If you want a conversation, ask for one.",
+                "Choose the person who makes sense for what you need.",
+                "Say what you're looking for, even if it's just a chat.",
+                "If you can't find the words, start with one honest sentence.",
+                "No need for a speech. Ask if they have time.",
+                "Check your own notes about who helps in different situations.",
+                "If somebody can't talk, that doesn't settle what you should do next.",
+                "You can ask for listening rather than advice.",
+                "Look at the support you picked for yourself.",
+                "If you need a little space, you can say that too.",
+                "You don't need to wait for something serious to reach out.",
+                "Decide whether to talk it through or take a moment first."
             )
         }
     }

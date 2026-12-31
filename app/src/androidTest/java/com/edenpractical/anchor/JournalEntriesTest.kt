@@ -164,6 +164,10 @@ class JournalEntriesTest {
                 i.waitForIdleSync()
                 val fields=editorNodes(rootNode())
                 assertEquals(2,fields.size)
+                val today=java.time.LocalDate.now().toEpochDay()
+                assertTrue(listOf(today,today-1).any { fields[1].hintText?.toString()==WritingPrompts.journal(NotebookKind.OTHER,it) })
+                assertTrue(fields[1].isShowingHintText)
+                assertEquals(listOf(original),JournalEntries.read(store.read()))
                 val argument=android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE
                 assertTrue(fields[0].performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{putCharSequence(argument,"Example page")}))
                 assertTrue(fields[1].performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,android.os.Bundle().apply{putCharSequence(argument,"First line\nSecond line")}))
