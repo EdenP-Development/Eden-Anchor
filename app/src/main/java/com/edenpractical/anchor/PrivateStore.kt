@@ -44,6 +44,7 @@ class PrivateStore private constructor(context: Context, fileName:String, privat
         try { output.write(bytes); file.finishWrite(output) } catch (e: Exception) { file.failWrite(output); throw e }
     }
     companion object {
+        internal fun circleStore(context:Context)=PrivateStore(context,"anchor-circle-local-v1.enc","eden-anchor-circle-local-v1")
         internal fun journalDraftStore(context:Context)=PrivateStore(context,"anchor-journal-draft-v1.enc","eden-anchor-journal-draft-v1")
         fun tasks(data: JSONObject): List<DailyTask> {
             val array = data.optJSONArray("tasks") ?: JSONArray()
