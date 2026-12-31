@@ -44,6 +44,20 @@ export class CircleDeviceRegistry {
       deviceId,hash,now,now+TTL);
     return {deviceId,token,generation:1,expiresAt:now+TTL};
   }
+  // Internal only: pairing validates and consumes a creator-approved link in this transaction.
+  async issueFromApprovedInvite(now,activate){
+    if(!time(now)||typeof activate!=="function")return {result:"denied"};
+    const prepared=await this.#prepareInstall();
+    return this.db.transaction(()=>{
+      const active=Number(this.db.get("SELECT COUNT(*) n FROM circle_devices WHERE revoked=0 AND expires_at>?",now).n);
+      if(active>=enrollmentLimits.activeDevices)return {result:"unavailable"};
+      const result=activate(prepared.deviceId);
+      if(result?.result!=="active")return result??{result:"denied"};
+      const install=this.#insertInstall(prepared,now);
+      return {result:"linked",pairId:result.pairId,revision:result.revision,token:install.token,
+        generation:install.generation,expiresAt:install.expiresAt};
+    });
+  }
   // Trusted operator only; no endpoint or automatic grant mint.
   // Deliver one-use code via an independently verified private channel.
   async approveEnrollment(now){
