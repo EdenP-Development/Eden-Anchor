@@ -275,10 +275,10 @@ class CircleInviteActivity:Activity() {
     }
     private fun chooseNote(pairId:String) {
         val choices=CircleSignal.entries
-        AlertDialog.Builder(this).setTitle("What would you like to say?")
+        ChoiceSheet.show(this, AlertDialog.Builder(this).setTitle("What would you like to say?")
             .setItems(choices.map { it.message }.toTypedArray()){_,index->
                 sendNote(pairId,choices[index])
-            }.setNegativeButton("Not now",null).show()
+            }.setNegativeButton("Not now",null))
     }
     private fun sendNote(pairId:String,kind:CircleSignal) {
         runOperation({ ctl->

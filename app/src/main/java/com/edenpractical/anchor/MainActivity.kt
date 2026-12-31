@@ -54,6 +54,8 @@ class MainActivity : Activity() {
     private var ready = false
     private var lastExact: Boolean? = null
     private var showRecorded = false
+    private var historyFilter = 0
+    private val expandedUpcoming = mutableSetOf<String>()
     private var moodDays = 7
     private var supportSituation:SupportSituation? = null
     private var scheduledCheckIn: Pair<String,LocalDate>? = null
@@ -82,6 +84,7 @@ class MainActivity : Activity() {
                 allNotebookPages=savedInstanceState?.getBoolean("notebook_all")?:false
                 paperFilter=savedInstanceState?.getBoolean("notebook_paper")?:false
             }
+            historyFilter=savedInstanceState?.getInt("history_filter")?.takeIf { it in 0..2 } ?: 0
             settingsReturn=savedInstanceState?.getString("settings_return")?.takeIf { it in notebookTabs } ?: "Today"
             circleReturn=savedInstanceState?.getString("circle_return")?.takeIf { it in listOf("Today","Plan") } ?: "Today"
             remindersReturn=savedInstanceState?.getString("reminders_return")?.takeIf { it in listOf("Today","Settings","Help") } ?: "Today"
@@ -98,6 +101,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState:Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("anchor_tab",tab)
+        outState.putInt("history_filter",historyFilter)
         outState.putString("settings_return",settingsReturn)
         outState.putString("circle_return",circleReturn)
         outState.putString("reminders_return",remindersReturn)
@@ -340,7 +344,10 @@ class MainActivity : Activity() {
             row.addView(button("Quick check-in",false) { openTab("Check-in") },flexibleSlot())
             row.addView(button("Take a moment",false) { chooseGrounding() },flexibleSlot(true,true))
             panel.addView(row)
-            panel.addView(rowLink("My circle"){openTab("My circle")})
+            val links=flexibleRow()
+            links.addView(rowLink("My circle"){openTab("My circle")},flexibleSlot())
+            links.addView(rowLink("Write a page"){openTab("My notebooks");if(JournalEntries.read(data).size<JournalEntries.MAX_ENTRIES)journalEditor(null)},flexibleSlot(true,true))
+            panel.addView(links)
         }
         val pending=tasks.filter { status(it)=="UNCONFIRMED" }
         val recordedTasks=tasks.filter { status(it)!="UNCONFIRMED" }
@@ -383,9 +390,9 @@ class MainActivity : Activity() {
             empty.addView(button("+ Add your first task") { addTask() })
             empty.addView(button("Choose an example",false) { examples() })
         }
-        fun taskCard(t:DailyTask,highlight:Boolean=false) {
+        fun taskCard(t:DailyTask,highlight:Boolean=false,parent:LinearLayout=content) {
             val state=status(t); val due=t.occurrence(day,now.zone)
-            val tile=card(fill=if(highlight) soft else paper)
+            val tile=card(parent,fill=if(highlight) soft else paper)
             if(highlight) tile.background=surface(soft,18,accent)
             if(highlight) tile.addView(text(if(due.isAfter(now)) "Next up" else "Time to check in",13f,if(due.isAfter(now)) accent else warningInk,true))
             val row=flexibleRow()
@@ -425,9 +432,41 @@ class MainActivity : Activity() {
         next?.let { taskCard(it,true) }
         quickActions()
         if(pending.size>1) {
-            content.addView(text("The rest of today",17f,ink,true))
-            pending.drop(1).forEach { taskCard(it) }
-        }
+            groupHeading("The rest of today")
+            val rest=pending.drop(1)
+            // Overdue items retain their full actions. Future items use compact expandable rows.
+            rest.filter { !it.occurrence(day,now.zone).isAfter(now) }.forEach { taskCard(it) }
+            val future=rest.filter { it.occurrence(day,now.zone).isAfter(now) }
+            if(future.isNotEmpty()) {
+                val upcoming=card()
+                upcoming.addView(text("Later today",16f,ink,true))
+                val keys=future.map { it.key(day) }.toSet()
+                expandedUpcoming.retainAll(keys)
+                future.forEach { task ->
+                    val key=task.key(day)
+                    val label=localTime(task.hour,task.minute)+" • "+task.title
+                    val details=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+                    lateinit var toggle:Button
+                    fun sync() {
+                        val expanded=key in expandedUpcoming
+                        details.visibility=if(expanded) View.VISIBLE else View.GONE
+                        toggle.isSelected=expanded
+                        toggle.contentDescription=label+if(expanded) ", expanded. Collapse details" else ", collapsed. Expand details"
+                        val icon=AnchorIcon(if(expanded) "ChevronUp" else "ChevronDown",muted,dp(18))
+                        icon.setBounds(0,0,dp(18),dp(18))
+                        toggle.setCompoundDrawablesRelative(null,null,icon,null)
+                    }
+                    toggle=rowLink(label) {
+                        if(!expandedUpcoming.add(key))expandedUpcoming.remove(key)
+                        sync()
+                    }
+                    upcoming.addView(toggle)
+                    taskCard(task,parent=details)
+                    upcoming.addView(details)
+                    sync()
+                }
+            } else expandedUpcoming.clear()
+        } else expandedUpcoming.clear()
         if(tasks.isNotEmpty() && pending.isEmpty()) {
             val done=card()
             done.addView(text("You checked in on everything today",18f,ink,true))
@@ -600,7 +639,7 @@ class MainActivity : Activity() {
         val options=mutableListOf("Edit schedule","Support check-in reminder")
         if(t.kind!=TaskKind.CHECK_IN) options.add("NFC tag")
         options.add("Remove future reminders")
-        AlertDialog.Builder(this).setTitle(t.title).setItems(options.toTypedArray()) { _,which ->
+        ChoiceSheet.show(this, AlertDialog.Builder(this).setTitle(t.title).setItems(options.toTypedArray()) { _,which ->
             when(options[which]) {
                 "Edit schedule" -> taskDialog(t)
                 "Support check-in reminder" -> accountabilityDialog(t)
@@ -610,7 +649,7 @@ class MainActivity : Activity() {
                         if(persist { copy -> PrivateStore.putTasks(copy,PrivateStore.tasks(copy).filterNot { x -> x.id==t.id });Accountability.write(copy,t.id,null);NfcBindings.remove(copy,t.id);FocusMode.select(copy,t.id,false);MedicationDetails.remove(copy,t.id) }) { Reminders.cancel(this,t); render() }
                     }.show()
             }
-        }.setNegativeButton("Cancel",null).show()
+        }.setNegativeButton("Cancel",null))
     }
     private fun nfcSettings(task:DailyTask) {
         val paired=NfcBindings.read(data,task.id)!=null
@@ -2146,10 +2185,10 @@ class MainActivity : Activity() {
             addView(text("Take a moment",22f,ink,true))
             addView(text("Try one if it feels right. Stop if it makes you feel worse.",16f,muted))
         }
-        AlertDialog.Builder(this).setCustomTitle(heading)
+        ChoiceSheet.show(this, AlertDialog.Builder(this).setCustomTitle(heading)
             .setItems(cards.map { it.label }.toTypedArray()) { _,i -> showGrounding(cards[i],0) }
             .setNeutralButton("Reach out") { _,_ -> quickReachOut() }
-            .setNegativeButton("Not now",null).show()
+            .setNegativeButton("Not now",null))
     }
     private fun showGrounding(card:GroundingCard,index:Int) {
         val step=card.steps.getOrNull(index)?:return
@@ -2165,10 +2204,10 @@ class MainActivity : Activity() {
         }.show()
     }
     private fun quickReachOut() {
-        AlertDialog.Builder(this).setTitle("Hey, feel like talking to someone?")
+        ChoiceSheet.show(this, AlertDialog.Builder(this).setTitle("Hey, feel like talking to someone?")
             .setItems(ReachNeed.entries.map { it.label }.toTypedArray()) { _,i ->
                 chooseReachPerson(ReachNeed.entries[i],false)
-            }.setNegativeButton("Not now",null).show()
+            }.setNegativeButton("Not now",null))
     }
     private fun chooseReachPerson(need:ReachNeed,everyone:Boolean) {
         val people=SupportPeople.read(data)
@@ -2326,7 +2365,7 @@ class MainActivity : Activity() {
                 Toast.makeText(this,"No text messaging app available.",Toast.LENGTH_LONG).show()
             }
         }
-        AlertDialog.Builder(this).setTitle("A little note to "+person.name)
+        ChoiceSheet.show(this, AlertDialog.Builder(this).setTitle("A little note to "+person.name)
             .setItems((choices+listOf("Write my own…","Manage saved notes")).toTypedArray()) { _,index ->
                 when {
                     index<choices.size->openText(choices[index])
@@ -2369,7 +2408,7 @@ class MainActivity : Activity() {
                             }.setNegativeButton("Done",null).show()
                     }
                 }
-            }.setNegativeButton("Not now",null).show()
+            }.setNegativeButton("Not now",null))
     }
     private fun supportPeople() {
         section("Support people","Different people can help in different ways. Who feels right for what you need?")
@@ -2627,10 +2666,12 @@ class MainActivity : Activity() {
                 panel.addView(button("Continue writing"){journalEditor(null,resumed=draft)})
             }
             if(unfinished.isFailure)content.addView(text("Your unfinished page couldn't be opened. Your saved pages are separate.",14f,warningInk))
+            if(entries.size<JournalEntries.MAX_ENTRIES)content.addView(button("Write a page"){journalEditor(null)})
             val browse=flexibleRow()
             browse.addView(button("Find a page",false){notebookSearch(true)},flexibleSlot())
             browse.addView(button("All pages",false){allNotebookPages=true;render()},flexibleSlot(true,true))
             content.addView(browse,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
+            if(entries.any { it.writeOnPaper })content.addView(rowLink("Write down later"){allNotebookPages=true;paperFilter=true;render()})
             fun shelfBook(parent:LinearLayout,label:String,pages:Int,index:Int,action:()->Unit) {
                 val covers=listOf(soft,Color.rgb(235,233,247),Color.rgb(251,239,220),Color.rgb(232,241,227),Color.rgb(240,232,237))
                 val coverColor=covers[index % covers.size]
@@ -2674,7 +2715,7 @@ class MainActivity : Activity() {
                     notebookFilter=kind;customNotebookFilter=null;showWritingIdeas=false;render()
                 }
             }
-            content.addView(button("Write down later",false){allNotebookPages=true;paperFilter=true;render()})
+            if(entries.none { it.writeOnPaper })content.addView(rowLink("Write down later"){allNotebookPages=true;paperFilter=true;render()})
             content.addView(text("A digital notebook for whenever you need it. You can still write things out on paper when that helps.",14f,muted))
             return
         }
@@ -2963,7 +3004,6 @@ class MainActivity : Activity() {
         insights.addView(button("Mood over time",false) { openTab("Mood history") },flexibleSlot())
         insights.addView(button("My progress",false) { openTab("Consistency") },flexibleSlot(true,true))
         content.addView(insights,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
-        groupHeading("Recent entries")
         val log=data.optJSONArray("responseLog")?:JSONArray()
         val checks=data.optJSONArray("checkIns")?:JSONArray()
         val all=mutableListOf<Pair<Boolean,JSONObject>>()
@@ -2974,21 +3014,48 @@ class MainActivity : Activity() {
         }
         for(i in 0 until checks.length()) all.add(true to checks.getJSONObject(i))
         val feelings=listOf("Very low","Low","Okay","Good","Very good")
-        if(all.isEmpty()) {
-            val empty=card()
-            empty.addView(text("Nothing here yet",20f,ink,true))
-            empty.addView(text("As you check in, this is where you can look back on your feelings and routines.",15f,muted))
-            empty.addView(button("Start a check-in",false){openTab("Check-in")})
+        val list=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        val choices=listOf("All","Check-ins","Routine")
+        val filters=mutableListOf<Button>()
+        fun showEntries() {
+            list.removeAllViews()
+            filters.forEachIndexed { index,item ->
+                val selected=historyFilter==index
+                item.isSelected=selected
+                item.setTextColor(if(selected) Color.WHITE else accent)
+                item.background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,18,109,112)),surface(if(selected) accent else paper,12,if(selected) null else Color.rgb(177,205,201)),null)
+                item.contentDescription=choices[index]+if(selected) ", selected" else ""
+            }
+            val visible=all.filter { historyFilter==0 || (historyFilter==1 && it.first) || (historyFilter==2 && !it.first) }
+            if(visible.isEmpty()) {
+                val empty=card(list)
+                empty.addView(text(if(all.isEmpty()) "Nothing here yet" else if(historyFilter==1) "No check-ins yet" else "No routine entries yet",20f,ink,true))
+                empty.addView(text(if(historyFilter==2) "Your recorded routine answers will appear here." else if(all.isEmpty()) "Your check-ins and routine answers will appear here." else "Your check-ins will appear here when you save them.",15f,muted))
+                if(historyFilter!=2)empty.addView(button("Start a check-in",false){openTab("Check-in")})
+            }
+            visible.sortedByDescending { it.second.optString("time") }.forEach { (check,x) ->
+                val entry=card(list)
+                entry.addView(text(readableTime(x.optString("time")),13f,muted))
+                entry.addView(text(if(check) x.optString("title","Check-in") else x.optString("title"),19f,ink,true))
+                entry.addView(text(if(check) feelings.getOrNull(x.optInt("mood")-1) ?: "Recorded feeling" else statusLabel(x.optString("status")),16f,accent,true))
+                if(!check && x.optString("method")=="NFC_ASSISTED") entry.addView(text("Checked in using your tag",13f,muted))
+                val photoId=x.optString("photoId")
+                if(!check && PhotoRecords.exists(data,photoId)) entry.addView(button("View photo",false) { reviewPhoto(photoId) })
+                if(check && x.optString("note").isNotBlank()) entry.addView(text(x.optString("note")))
+            }
         }
-        all.sortedByDescending { it.second.optString("time") }.forEach { (check,x) ->
-            val entry=card()
-            entry.addView(text(readableTime(x.optString("time")),13f,muted))
-            entry.addView(text(if(check) x.optString("title","Check-in") else x.optString("title"),19f,ink,true))
-            entry.addView(text(if(check) feelings.getOrNull(x.optInt("mood")-1) ?: "Recorded feeling" else statusLabel(x.optString("status")),16f,accent,true))
-            if(!check && x.optString("method")=="NFC_ASSISTED") entry.addView(text("Checked in using your tag",13f,muted))
-            val photoId=x.optString("photoId")
-            if(!check && PhotoRecords.exists(data,photoId)) entry.addView(button("View photo",false) { reviewPhoto(photoId) })
-            if(check && x.optString("note").isNotBlank()) entry.addView(text(x.optString("note")))
-        }
+        groupHeading("Recent entries")
+        if(all.isNotEmpty()) {
+            val row=LinearLayout(this).apply { orientation=if(stackRows()) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL }
+            choices.forEachIndexed { index,label ->
+                val item=button(label,false){historyFilter=index;showEntries()}
+                filters.add(item)
+                row.addView(item,if(stackRows()) LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(4) }
+                else LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd=if(index<2)dp(4) else 0 })
+            }
+            content.addView(row,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) })
+        } else historyFilter=0
+        content.addView(list)
+        showEntries()
     }
 }
