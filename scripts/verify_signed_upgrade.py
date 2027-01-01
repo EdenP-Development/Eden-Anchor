@@ -16,6 +16,7 @@ def run(*args, timeout=60):
                           text=True, timeout=timeout).stdout.strip()
 
 def preflight():
+    verify_alarm_parser()
     bt = pathlib.Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
     for path, version, digest in PAIRS:
         require(hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest() == digest, "APK digest mismatch")
@@ -173,22 +174,35 @@ def check_preference():
     open_preferences()
     seek("AnchorUpgradeName214",scroll=True)
 
-def pending_routine_alarm():
-    """Inspect scheduled entries only, not alarm history or wakeup statistics."""
-    output=shell("dumpsys","alarm")
+def has_pending_routine_alarm(output):
+    """Match exact reminder tags only inside a pending scheduler section."""
     lines=output.splitlines()
     for i,line in enumerate(lines):
-        if not re.fullmatch(r"Pending (?:alarms|alarm batches|alarm store):(?:\s*\d+)?",line.strip(),re.IGNORECASE):
+        if not re.fullmatch(r"(?:\d+\s+)?Pending (?:alarms|alarm batches|alarm store):(?:\s*\d+)?",line.strip(),re.IGNORECASE):
             continue
         indent=len(line)-len(line.lstrip())
-        section=[]
         for entry in lines[i+1:]:
             if entry.strip() and len(entry)-len(entry.lstrip())<=indent:
                 break
-            section.append(entry)
-        if "com.edenpractical.anchor.REMINDER" in "\n".join(section):
-            return True
+            if re.fullmatch(r"\s*tag=\*(?:w)?alarm\*:com\.edenpractical\.anchor\.REMINDER\s*",entry):
+                return True
     return False
+
+def verify_alarm_parser():
+    # Android 35 observed format, and older unnumbered section format.
+    tag="      tag=*walarm*:com.edenpractical.anchor.REMINDER"
+    for heading in ("46 pending alarms:", "Pending alarms:", "Pending alarm store:"):
+        require(has_pending_routine_alarm("  "+heading+"\n    RTC_WAKEUP #20: Alarm{}\n"+tag),
+                "Pending alarm fixture rejected")
+    require(not has_pending_routine_alarm("  Alarm history:\n"+tag), "Historical alarm matched")
+    require(not has_pending_routine_alarm("  46 pending alarms:\n    unrelated\n  Alarm history:\n"+tag),
+            "Alarm outside pending section matched")
+    require(not has_pending_routine_alarm("  46 pending alarms:\n"+tag+"_OTHER"),
+            "Wrong reminder action matched")
+    print("PASS pending alarm parser fixtures",flush=True)
+
+def pending_routine_alarm():
+    return has_pending_routine_alarm(shell("dumpsys","alarm"))
 
 def wait_for_routine_alarm():
     for _ in range(15):
