@@ -2856,8 +2856,11 @@ class MainActivity : Activity() {
             panel.addView(text(MoodHistory.labels[mood-1],20f,accent,true))
             if(note.isNotBlank())panel.addView(text(note,16f,ink))
         }
-        AlertDialog.Builder(this).setTitle(day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
-            .setView(ScrollView(this).apply { addView(wrap) }).setPositiveButton("Close",null).show()
+        val dialog=AlertDialog.Builder(this).setTitle(day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
+            .setView(ScrollView(this).apply { addView(wrap) }).setPositiveButton("Close",null).create()
+        if(!ScreenPrivacy.allows(this))dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.show()
+        if(!ScreenPrivacy.allows(this))dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
     private fun consistencySummary(moodOnly:Boolean):ConsistencySummary {
         val zone=ZoneId.systemDefault()
