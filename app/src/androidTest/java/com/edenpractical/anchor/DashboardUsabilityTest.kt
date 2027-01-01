@@ -74,4 +74,53 @@ class DashboardUsabilityTest {
             } finally { i.runOnMainSync { activity.finish() } }
         } finally { store.write(original) }
     }
+    @Test fun populatedScheduleKeepsFocusBeforeCompactBacklogAndRestoresTaskActions() {
+        val i=InstrumentationRegistry.getInstrumentation()
+        val context=i.targetContext
+        val store=PrivateStore(context)
+        val original=store.read()
+        val tasks=(0..16).map { n ->
+            DailyTask("dashboard-fixture-"+n,"Synthetic task "+n,0,0,
+                if(n==0) TaskKind.CHECK_IN else if(n==1) TaskKind.MEDICATION else TaskKind.ROUTINE)
+        }
+        val fixture=JSONObject()
+        PrivateStore.putTasks(fixture,tasks)
+        try {
+            store.write(fixture)
+            val activity=i.startActivitySync(Intent(context,MainActivity::class.java)
+                .putExtra("anchor_tab","Today").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            try {
+                i.waitForIdleSync()
+                i.runOnMainSync {
+                    val root=activity.window.decorView
+                    fun byDescription(v:View):Button? {
+                        if(v is Button && v.contentDescription?.toString()?.contains("Synthetic task 1, waiting for your answer")==true)return v
+                        if(v is ViewGroup)for(n in 0 until v.childCount)byDescription(v.getChildAt(n))?.let { return it }
+                        return null
+                    }
+                    fun y(v:View):Int { val pos=IntArray(2);v.getLocationOnScreen(pos);return pos[1] }
+                    val primary=find(root,"Record check-in")!!
+                    val focus=find(root,"Focus mode")!!
+                    val schedule=find(root,"Manage schedule")!!
+                    val backlog=find(root,"Waiting for your answer (16)")!!
+                    assertTrue(y(primary)<y(focus))
+                    assertTrue(y(focus)<y(backlog));assertTrue(y(schedule)<y(backlog))
+                    val row=byDescription(root)!!
+                    val title=find(root,"Synthetic task 1")!!
+                    val answer=find(root,"Did you take it?")!!
+                    assertTrue(row.contentDescription.toString().contains("collapsed"))
+                    assertFalse(title.isShown);assertFalse(answer.isShown)
+                    assertTrue(row.performClick())
+                    assertTrue(row.contentDescription.toString().contains("expanded"))
+                    assertTrue(title.isShown);assertTrue(answer.isShown)
+                    assertFalse(store.read().has("responses"))
+                    assertTrue(row.performClick())
+                    assertFalse(answer.isShown)
+                    assertEquals(17,PrivateStore.tasks(store.read()).size)
+                    assertFalse(store.read().has("responses"))
+                }
+            } finally { i.runOnMainSync { activity.finish() } }
+        } finally { store.write(original) }
+    }
+
 }
