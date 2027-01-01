@@ -1723,7 +1723,8 @@ class MainActivity : Activity() {
         }
         val previous=if(task!=null && day!=null) CheckInRecords.forOccurrence(data,task.key(day)) else null
         section("Check-in",if(task==null) "Take a moment. How's today going?" else task.title+" • "+localTime(task.hour,task.minute))
-        supportShortcuts()
+        // Keep urgent support directly available without a second row above the mood choices.
+        checkInSupportShortcuts()
         val panel=card()
         panel.addView(text("How are you feeling right now?",20f,ink,true))
         var mood:Int?=previous?.optInt("mood")?.takeIf { it in 1..5 }
@@ -1735,16 +1736,18 @@ class MainActivity : Activity() {
                 val selected=i==index
                 item.isSelected=selected
                 item.setTextColor(if(selected) Color.WHITE else ink)
-                item.background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,18,109,112)),surface(if(selected) accent else Color.rgb(230,243,241),12),null)
+                item.setTypeface(typeface,if(selected) Typeface.BOLD else Typeface.NORMAL)
+                item.background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,18,109,112)),surface(if(selected) accent else paper,12,if(selected) null else Color.rgb(177,205,201)),null)
                 item.contentDescription=if(selected) "${moods[i]}, selected" else moods[i]
-                val icon=AnchorIcon("mood",if(selected) Color.WHITE else accent,dp(28),i+1);icon.setBounds(0,0,dp(28),dp(28));item.setCompoundDrawables(null,icon,null,null)
+                val icon=AnchorIcon(if(selected) "mood-selected" else "mood",if(selected) Color.WHITE else accent,dp(28),i+1)
+                icon.setBounds(0,0,dp(28),dp(28));item.setCompoundDrawables(null,icon,null,null)
             }
         }
         (if(stackRows()) listOf(0..1,2..3,4..4) else listOf(0..2,3..4)).forEach { indices ->
             val row=LinearLayout(this)
             indices.forEach { i ->
                 val item=button(moods[i],false) { chooseMood(i) }.apply {
-                    setTextColor(ink);textSize=14f;minHeight=dp(76);compoundDrawablePadding=dp(4)
+                    setTextColor(ink);textSize=14f;minHeight=dp(68);compoundDrawablePadding=dp(3)
                     val icon=AnchorIcon("mood",accent,dp(28),i+1);icon.setBounds(0,0,dp(28),dp(28));setCompoundDrawables(null,icon,null,null)
                 }
                 moodButtons.add(item)
@@ -1775,6 +1778,7 @@ class MainActivity : Activity() {
                 Toast.makeText(this,"Thanks for checking in.",Toast.LENGTH_SHORT).show();openTab("Today")
             }
         })
+        content.addView(button("Take a moment",false) { chooseGrounding() })
         if(task!=null && day!=null && previous==null) content.addView(button("Skip this check-in",false) {
             AlertDialog.Builder(this).setMessage("Skip this scheduled check-in? You can still record it later today.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Skip"){_,_->
@@ -2299,12 +2303,11 @@ class MainActivity : Activity() {
         }
         dialog.show()
     }
-    private fun supportShortcuts() {
+    private fun checkInSupportShortcuts() {
         val row=flexibleRow()
         row.addView(button("Reach out",false) { quickReachOut() },flexibleSlot())
-        row.addView(button("Take a moment",false) { chooseGrounding() },flexibleSlot(true,true))
+        row.addView(button("My safety plan",false) { openTab("My safety plan") },flexibleSlot(true,true))
         content.addView(row)
-        content.addView(button("My safety plan",false) { openTab("My safety plan") })
     }
     private fun chooseGrounding() {
         val cards=GroundingCard.entries
