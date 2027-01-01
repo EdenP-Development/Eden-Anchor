@@ -26,4 +26,7 @@ object MoodHistory {
             MoodDay(date, counts.toList())
         }
     }
+    /** One count per saved feeling within the selected window; empty dates contribute nothing. */
+    fun breakdown(days:List<MoodDay>):List<Int> =
+        labels.indices.map { mood -> days.sumOf { it.counts[mood] } }
 }

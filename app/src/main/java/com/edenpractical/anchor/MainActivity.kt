@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private var historyFilter = 0
     private val expandedRoutineRows = mutableSetOf<String>()
     private var moodDays = 7
+    private var moodBreakdown = false
     private var supportSituation:SupportSituation? = null
     private var scheduledCheckIn: Pair<String,LocalDate>? = null
     private val nfcScanner by lazy { NfcScanController(this) }
@@ -86,6 +87,8 @@ class MainActivity : Activity() {
                 paperFilter=savedInstanceState?.getBoolean("notebook_paper")?:false
             }
             historyFilter=savedInstanceState?.getInt("history_filter")?.takeIf { it in 0..2 } ?: 0
+            moodDays=savedInstanceState?.getInt("mood_days")?.takeIf { it==7 || it==30 } ?: 7
+            moodBreakdown=savedInstanceState?.getBoolean("mood_breakdown")?:false
             settingsReturn=savedInstanceState?.getString("settings_return")?.takeIf { it in notebookTabs } ?: "Today"
             circleReturn=savedInstanceState?.getString("circle_return")?.takeIf { it in listOf("Today","Plan") } ?: "Today"
             remindersReturn=savedInstanceState?.getString("reminders_return")?.takeIf { it in listOf("Today","Settings","Help") } ?: "Today"
@@ -103,6 +106,8 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(outState)
         outState.putString("anchor_tab",tab)
         outState.putInt("history_filter",historyFilter)
+        outState.putInt("mood_days",moodDays)
+        outState.putBoolean("mood_breakdown",moodBreakdown)
         outState.putString("settings_return",settingsReturn)
         outState.putString("circle_return",circleReturn)
         outState.putString("reminders_return",remindersReturn)
@@ -2822,6 +2827,32 @@ class MainActivity : Activity() {
             summary.addView(button("Start a check-in",false){openTab("Check-in")})
         }
         if(days.any { it.total>0 }) {
+            summary.addView(button(if(moodBreakdown) "Show mood timeline" else "Show feelings breakdown",false) {
+                moodBreakdown=!moodBreakdown;render()
+            })
+        }
+        if(days.any { it.total>0 } && moodBreakdown) {
+            val chart=card()
+            chart.addView(text("Feelings breakdown",20f,ink,true))
+            chart.addView(text("Each bar shows its share of recorded check-ins. Days without a record are not counted.",14f,muted))
+            val counts=MoodHistory.breakdown(days)
+            val total=counts.sum()
+            counts.forEachIndexed { index,count ->
+                val label=MoodHistory.labels[index]
+                chart.addView(text("$label • $count "+if(count==1) "check-in" else "check-ins",15f,ink,true).apply {
+                    setPadding(0,dp(6),0,dp(2))
+                })
+                val track=LinearLayout(this).apply {
+                    background=surface(Color.rgb(208,228,224),8)
+                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                }
+                if(count>0)track.addView(View(this).apply { background=surface(accent,8) },
+                    LinearLayout.LayoutParams(0,-1,count.toFloat()))
+                if(count<total)track.addView(View(this),LinearLayout.LayoutParams(0,-1,(total-count).toFloat()))
+                chart.addView(track,LinearLayout.LayoutParams(-1,dp(12)).apply { topMargin=dp(2);bottomMargin=dp(6) })
+            }
+        }
+        if(days.any { it.total>0 } && !moodBreakdown) {
             val calendar=card()
             calendar.addView(text("Mood timeline",20f,ink,true))
             calendar.addView(text("A dot is one check-in. Numbers show repeated feelings on the same day. Blank spaces mean no record.",14f,muted))
