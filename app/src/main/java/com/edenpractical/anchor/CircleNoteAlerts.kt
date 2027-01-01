@@ -25,6 +25,8 @@ internal object CircleNoteAlerts {
     private val lock=Any()
     private fun prefs(c:Context)=c.getSharedPreferences("circle_note_alerts",Context.MODE_PRIVATE)
     fun enabled(c:Context)=prefs(c).getBoolean("enabled",false)
+    fun allConnections(c:Context)=enabled(c)&&prefs(c).getBoolean("allConnections",false)
+    fun canCheck(c:Context,count:Int)=enabled(c)&&count>0&&(count==1||allConnections(c))
     fun notificationsAvailable(c:Context):Boolean {
         val manager=c.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL,"Little notes",NotificationManager.IMPORTANCE_DEFAULT))
@@ -33,13 +35,13 @@ internal object CircleNoteAlerts {
             (Build.VERSION.SDK_INT<33||c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)
     }
     fun disable(c:Context) = synchronized(lock) {
-        prefs(c).edit().putBoolean("enabled",false).commit()
+        prefs(c).edit().putBoolean("enabled",false).remove("allConnections").commit()
         c.getSystemService(JobScheduler::class.java).cancel(JOB)
         c.getSystemService(NotificationManager::class.java).cancel(TAG,1)
     }
-    fun enable(c:Context):Boolean = synchronized(lock) {
+    fun enable(c:Context,allConnections:Boolean=false):Boolean = synchronized(lock) {
         if(BuildConfig.CIRCLE_ORIGIN.isEmpty()||!notificationsAvailable(c))return@synchronized false
-        if(!prefs(c).edit().putBoolean("enabled",true).commit())return@synchronized false
+        if(!prefs(c).edit().putBoolean("enabled",true).putBoolean("allConnections",allConnections).commit())return@synchronized false
         val scheduler=c.getSystemService(JobScheduler::class.java)
         val success=runCatching {
             scheduler.getPendingJob(JOB)!=null || scheduler.schedule(
@@ -77,17 +79,16 @@ class CircleNoteCheckService:JobService() {
         thread=Thread {
             try {
                 val store=CircleLocalStore(this)
-                val pair=store.pairs(System.currentTimeMillis()).singleOrNull()
-                if(allowed()&&pair!=null&&!pair.incomingPaused){
+                val scopedAllowed={
+                    allowed()&&CircleNoteAlerts.canCheck(this,store.pairs(System.currentTimeMillis()).size)
+                }
+                if(scopedAllowed()&&store.pairs(System.currentTimeMillis()).any { !it.incomingPaused }){
                     val transport=CircleHttpsTransport(BuildConfig.CIRCLE_ORIGIN)
                     val controller=CircleConnectionController(store,CirclePairingClient(transport))
-                    val refreshed=controller.refresh(pair.pairId)
-                    if(allowed()&&refreshed.outcome==CirclePairOutcome.ACTIVE&&refreshed.incomingPaused==false){
-                        CircleSignalClient(store,transport).pollOne { item->
-                            CircleNoteAlerts.show(this) {
-                                allowed()&&store.pairs(System.currentTimeMillis()).any {
-                                    it.pairId==item.pairId&&it.revision==item.revision&&!it.incomingPaused
-                                }
+                    CircleSignalClient(store,transport).pollOneVerified(scopedAllowed,controller::refresh) { item->
+                        CircleNoteAlerts.show(this) {
+                            scopedAllowed()&&store.pairs(System.currentTimeMillis()).any {
+                                it.pairId==item.pairId&&it.revision==item.revision&&!it.incomingPaused
                             }
                         }
                     }
