@@ -44,6 +44,21 @@ class AttentionRemindersTest {
         assertFalse(AttentionReminders.eligible(d, task, day, slot, now))
     }
 
+    @Test fun answeringOneTaskClearsOnlyItsOwnAttentionNotice() {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("anchor_attention_reminders", android.content.Context.MODE_PRIVATE)
+        val prior = prefs.getString("activeTask", null)
+        try {
+            prefs.edit().putString("activeTask", "synthetic-task-a").commit()
+            AttentionReminders.cancelForTask(context, "synthetic-task-b")
+            assertEquals("synthetic-task-a", prefs.getString("activeTask", null))
+            AttentionReminders.cancelForTask(context, "synthetic-task-a")
+            assertNull(prefs.getString("activeTask", null))
+        } finally {
+            prefs.edit().putString("activeTask", prior).commit()
+        }
+    }
+
     @Test fun cooldownAcrossTasksAndClockChanges() {
         assertTrue(AttentionReminders.outsideCooldown(0L, slot))
         assertFalse(AttentionReminders.outsideCooldown(slot, slot))
