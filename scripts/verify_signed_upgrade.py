@@ -69,12 +69,28 @@ def seek(label, click=False, scroll=False):
     print("Synthetic visible labels:", [(n.attrib.get("text"),n.attrib.get("content-desc")) for n in dump() if n.attrib.get("text")],flush=True)
     raise RuntimeError("Synthetic UI target not found: "+label)
 
+def type_exact(value):
+    # Input injection can duplicate an initial key on a loaded emulator.
+    # Verify the actual focused synthetic editor before committing the record.
+    for attempt in range(3):
+        if attempt:
+            shell("input","keyevent","123")
+            shell("input","keyevent",*(["67"]*80))
+        shell("input","text",value)
+        time.sleep(.5)
+        fields=[n for n in dump() if n.attrib.get("class")=="android.widget.EditText"
+                and n.attrib.get("focused")=="true"]
+        require(len(fields)==1,"Synthetic editor lost input focus")
+        if fields[0].attrib.get("text")==value:
+            return
+        print("Synthetic input mismatch; retrying before save",flush=True)
+    raise RuntimeError("Synthetic input did not match requested value")
+
 def fill(index, value):
     fields = [n for n in dump() if n.attrib.get("class") == "android.widget.EditText" and bounds(n)[3]>bounds(n)[1]]
     require(len(fields)>index, "Expected editable field unavailable")
     tap_node(fields[index])
-    shell("input","text",value)
-    time.sleep(.3)
+    type_exact(value)
 
 def fill_named(hint, value):
     # Use the actual field hint rather than its changing visible index.
@@ -87,8 +103,7 @@ def fill_named(hint, value):
                 x1,y1,x2,y2 = bounds(n)
                 if x2>x1 and y2>y1:
                     tap_node(n)
-                    shell("input","text",value)
-                    time.sleep(.5)
+                    type_exact(value)
                     return
         scrollers = [n for n in nodes if n.attrib.get("scrollable")=="true" and bounds(n)[3]-bounds(n)[1]>100]
         if scrollers:
@@ -185,7 +200,7 @@ def wait_for_routine_alarm():
     lines=shell("dumpsys","alarm").splitlines()
     interesting=set()
     for i,line in enumerate(lines):
-        if re.search(r"pending|alarm store|com\\.edenpractical\\.anchor",line,re.IGNORECASE):
+        if re.search(r"pending|alarm store|com\.edenpractical\.anchor",line,re.IGNORECASE):
             interesting.update(range(max(0,i-2),min(len(lines),i+4)))
     print("Synthetic scheduler diagnostic:", "\n".join(lines[i] for i in sorted(interesting))[:18000],flush=True)
     raise RuntimeError("Routine alarm not observed in pending scheduler entries")
