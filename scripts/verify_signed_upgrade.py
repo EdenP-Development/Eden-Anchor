@@ -66,6 +66,7 @@ def seek(label, click=False, scroll=False):
             w,h = map(int,dims[-1])
             shell("input","swipe",str(w//2),str(h*3//4),str(w//2),str(h//3),"400")
         else: time.sleep(.5)
+    print("Synthetic visible labels:", [(n.attrib.get("text"),n.attrib.get("content-desc")) for n in dump() if n.attrib.get("text")],flush=True)
     raise RuntimeError("Synthetic UI target not found: "+label)
 
 def fill(index, value):
@@ -161,10 +162,9 @@ def main():
     start("My notebooks")
     seek("Write a page",True,True)
     fill_named("Title (optional)","AnchorUpgradePage214")
-    hide_keyboard()
-    seek("Save page")
+    # Journal onKeyListener intercepts BACK to offer draft retention. Keep
+    # the same resized full-screen editor open until saving both fields.
     fill_named("Write what\u0027s on your mind…","AnchorUpgradeBody214")
-    hide_keyboard()
     seek("Save page",True,True)
     check_records()
     print("PASS old APK cold-open synthetic check-in, routine and notebook",flush=True)
