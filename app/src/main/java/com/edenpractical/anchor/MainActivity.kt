@@ -2380,9 +2380,14 @@ class MainActivity : Activity() {
                 panel.addView(text(person.name,20f,ink,true))
                 if(person.relationship.isNotBlank())panel.addView(text(person.relationship,15f,muted))
                 if(SupportContactActions.available(person.phone)) {
-                    panel.addView(button("Send a little note",false){chooseCircleNote(person.id)}.apply {
+                    val actions=flexibleRow()
+                    actions.addView(button("Send a little note",false){chooseCircleNote(person.id)}.apply {
                         contentDescription="Send a little note to "+person.name
-                    })
+                    },flexibleSlot())
+                    actions.addView(button("Catch up",false){chooseEverydayConversation(person.id)}.apply {
+                        contentDescription="Catch up with "+person.name
+                    },flexibleSlot(true,true))
+                    panel.addView(actions)
                 } else {
                     panel.addView(text("No phone number saved.",14f,muted))
                     panel.addView(button("Add a phone number",false){supportPersonEditor(person)})
@@ -2393,10 +2398,18 @@ class MainActivity : Activity() {
         content.addView(text("Connected notes and regular texts are separate. Choose what you want to send.",14f,muted))
         content.addView(button("Support people",false){supportSituation=null;openTab("Support people")})
     }
-    private fun chooseEverydayConversation() {
+    private fun chooseEverydayConversation(personId:String?=null) {
         val choices=listOf(ReachNeed.DAY_SHARE,ReachNeed.DAY_ASK,ReachNeed.DAY_BOTH)
-        ChoiceSheet.show(this,AlertDialog.Builder(this).setTitle("Let's catch up")
-            .setItems(choices.map { it.label }.toTypedArray()) { _,i -> chooseReachPerson(choices[i],false) }
+        val person=personId?.let { id -> SupportPeople.read(data).firstOrNull { it.id==id } }
+        if(personId!=null && person==null) {
+            Toast.makeText(this,"That person is no longer in your circle.",Toast.LENGTH_SHORT).show()
+            return
+        }
+        ChoiceSheet.show(this,AlertDialog.Builder(this).setTitle(person?.let { "Catch up with "+it.name } ?: "Let's catch up")
+            .setItems(choices.map { it.label }.toTypedArray()) { _,i ->
+                if(personId==null) chooseReachPerson(choices[i],false)
+                else confirmReachPerson(choices[i],personId,false)
+            }
             .setNegativeButton("Not now",null))
     }
     private fun chooseCircleNote(id:String) {
