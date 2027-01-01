@@ -2292,22 +2292,52 @@ class MainActivity : Activity() {
     }
     private fun confirmReachPerson(need:ReachNeed,id:String,everyone:Boolean) {
         val person=SupportPeople.read(data).firstOrNull { it.id==id }?:return
-        val detail=listOf(
-            person.relationship,
-            if(person.strengths.isNotBlank()) "What helps: "+person.strengths else "",
-            if(person.boundaries.isNotBlank()) "Keep in mind: "+person.boundaries else "",
-            if(person.availability.isNotBlank()) "Availability: "+person.availability else ""
-        ).filter { it.isNotBlank() }.joinToString("\n\n")
-        val builder=AlertDialog.Builder(this).setTitle("Reach out to "+person.name)
-            .setMessage(listOf(detail,"If they're not available, you can choose someone else.").filter { it.isNotBlank() }.joinToString("\n\n"))
-            .setNegativeButton("Choose someone else") { _,_ -> chooseReachPerson(need,everyone) }
+        // Long personal profiles must never push contact actions into a clipped
+        // platform button bar. Keep actions first and let the notes expand below.
+        val wrap=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(12))
+        }
+        val scroll=ScrollView(this).apply { addView(wrap) }
+        val dialog=AlertDialog.Builder(this).setTitle("Reach out to "+person.name).setView(scroll).create()
+        if(person.relationship.isNotBlank())wrap.addView(text(person.relationship,14f,muted).apply {
+            maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
+        })
         if(SupportContactActions.available(person.phone)) {
-            builder.setPositiveButton("Write a text") { _,_ -> editReachMessage(need,id,everyone) }
-                .setNeutralButton("Call") { _,_ ->
-                    runCatching { SupportPeople.read(store.read()).firstOrNull { it.id==id } }.getOrNull()?.takeIf { it.phone==person.phone }?.let { openSupportDialer(it.phone) }
-                }
-        } else builder.setMessage(listOf(detail,"No phone number is saved for this person. You can contact them in your usual way or choose someone else.").filter { it.isNotBlank() }.joinToString("\n\n"))
-        builder.show()
+            wrap.addView(button("Write a text") { dialog.dismiss();editReachMessage(need,id,everyone) })
+            wrap.addView(button("Call",false) {
+                dialog.dismiss()
+                runCatching { SupportPeople.read(store.read()).firstOrNull { it.id==id } }.getOrNull()
+                    ?.takeIf { it.phone==person.phone }?.let { openSupportDialer(it.phone) }
+            })
+        } else wrap.addView(text("No phone number is saved. You can contact them in your usual way.",14f,muted))
+        wrap.addView(button("Choose someone else",false) { dialog.dismiss();chooseReachPerson(need,everyone) })
+        val sections=listOf("Relationship" to person.relationship,"What helps" to person.strengths,
+            "Keep in mind" to person.boundaries,"Availability" to person.availability)
+            .filter { it.second.isNotBlank() }
+        if(sections.isNotEmpty()) {
+            val details=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;visibility=View.GONE }
+            sections.forEach { (heading,body) ->
+                details.addView(text(heading,15f,ink,true).apply { setPadding(0,dp(8),0,0) })
+                details.addView(text(body,15f,ink))
+            }
+            var expanded=false
+            lateinit var toggle:Button
+            toggle=rowLink("About this person") {
+                expanded=!expanded
+                details.visibility=if(expanded) View.VISIBLE else View.GONE
+                toggle.text=if(expanded) "Hide contact notes" else "About this person"
+                toggle.contentDescription=if(expanded) "Hide contact notes, expanded" else "About this person, collapsed"
+                val icon=AnchorIcon(if(expanded) "ChevronUp" else "ChevronDown",muted,dp(18))
+                icon.setBounds(0,0,dp(18),dp(18));toggle.setCompoundDrawablesRelative(null,null,icon,null)
+            }
+            toggle.contentDescription="About this person, collapsed"
+            val icon=AnchorIcon("ChevronDown",muted,dp(18))
+            icon.setBounds(0,0,dp(18),dp(18));toggle.setCompoundDrawablesRelative(null,null,icon,null)
+            wrap.addView(toggle)
+            wrap.addView(details)
+        }
+        wrap.addView(button("Not now",false) { dialog.dismiss() })
+        dialog.show()
     }
     private fun editReachMessage(need:ReachNeed,id:String,everyone:Boolean) {
         val person=SupportPeople.read(data).firstOrNull { it.id==id }?:return
