@@ -163,7 +163,7 @@ def pending_routine_alarm():
     output=shell("dumpsys","alarm")
     lines=output.splitlines()
     for i,line in enumerate(lines):
-        if line.strip() not in ("Pending alarms:","Pending alarm batches:"):
+        if not re.fullmatch(r"Pending (?:alarms|alarm batches|alarm store):(?:\s*\d+)?",line.strip(),re.IGNORECASE):
             continue
         indent=len(line)-len(line.lstrip())
         section=[]
@@ -180,6 +180,14 @@ def wait_for_routine_alarm():
         if pending_routine_alarm():
             return
         time.sleep(2)
+    # Diagnostics only on the disposable synthetic emulator. Do not treat historical
+    # records as a pending alarm, and do not add false-positive fallback matching.
+    lines=shell("dumpsys","alarm").splitlines()
+    interesting=set()
+    for i,line in enumerate(lines):
+        if re.search(r"pending|alarm store|com\\.edenpractical\\.anchor",line,re.IGNORECASE):
+            interesting.update(range(max(0,i-2),min(len(lines),i+4)))
+    print("Synthetic scheduler diagnostic:", "\n".join(lines[i] for i in sorted(interesting))[:18000],flush=True)
     raise RuntimeError("Routine alarm not observed in pending scheduler entries")
 
 def reboot_and_check(first):
