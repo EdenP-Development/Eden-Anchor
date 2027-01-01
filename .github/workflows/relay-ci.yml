@@ -42,3 +42,9 @@ jobs:
           export CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           test -x "$CHROME_BIN"
           ANCHOR_SHELL_SMOKE=1 node relay/circle-web-cookie-smoke.mjs
+      - name: Browser generic notification smoke
+        run: |
+          set -euo pipefail
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -x "$CHROME_BIN"
+          node relay/circle-web-push-smoke.mjs
