@@ -1,0 +1,51 @@
+name: Anchor signed upgrade smoke
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/verify_signed_upgrade.py'
+      - '.github/workflows/signed-upgrade-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-signed-pair:
+    if: github.repository == 'EdenP-Development/Eden-Anchor'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53022941265
+          name: Eden-Anchor-100214
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53062103519
+          name: Eden-Anchor-100238
+          path: new
+      - name: SDK tools
+        run: |
+          set -euo pipefail
+          sdk=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)
+          test -n "$sdk"
+          "$sdk" 'build-tools;35.0.0'
+          python -c "from scripts.verify_signed_upgrade import preflight; preflight()"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_5
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
+          script: python scripts/verify_signed_upgrade.py
