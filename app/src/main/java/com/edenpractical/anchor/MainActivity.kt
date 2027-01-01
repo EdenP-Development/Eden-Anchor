@@ -317,6 +317,51 @@ class MainActivity : Activity() {
         root.addView(nav); setContentView(root); root.requestApplyInsets()
         when(tab) { "Today" -> today(); "Check-in" -> checkIn(); "Plan" -> plan(); "My safety plan" -> safetyPlan(); "Appointments" -> appointments(); "My circle" -> myCircle(); "Settings" -> settingsMenu(); "Balance settings" -> balanceSettings(); "My Balance" -> myBalance(); "My notebooks" -> myNotebooks(); "Personal preferences" -> personalPreferences(); "Help" -> guide(); "Reminders" -> reminderSettings(); "Mood history" -> moodHistory(); "Support people" -> supportPeople(); "Consistency" -> consistency(); "Focus" -> focus(); "Add task" -> taskSetup(); "My Anchors" -> myAnchors(); "My resources" -> myResources(); "About" -> aboutUpdates(); else -> history() }
     }
+    private val starterWelcomePrefs by lazy { getSharedPreferences("anchor-welcome",Context.MODE_PRIVATE) }
+    @Suppress("DEPRECATION")
+    private fun showStarterWelcome():Boolean {
+        val info=runCatching { packageManager.getPackageInfo(packageName,0) }.getOrNull() ?: return false
+        return StarterWelcome.shouldOffer(info.firstInstallTime,info.lastUpdateTime,
+            starterWelcomePrefs.getBoolean("finished",false),data.length()!=0)
+    }
+    private fun finishStarterWelcome() {
+        starterWelcomePrefs.edit().putBoolean("finished",true).apply()
+    }
+    private fun starterWelcomeCard() {
+        val welcome=card(fill=soft)
+        welcome.addView(text("Welcome to Eden Anchor",24f,ink,true).apply {
+            typeface=Typeface.create("serif",Typeface.BOLD)
+            if(Build.VERSION.SDK_INT>=28)isAccessibilityHeading=true
+        })
+        welcome.addView(text("Let's make this notebook yours.",16f,muted))
+        welcome.addView(button("Set up my notebook"){startMyNotebook()})
+        welcome.addView(button("Import a starter profile",false){chooseStarterProfile()})
+        welcome.addView(button("Restore my notebook",false){chooseNotebookRestore()})
+        welcome.addView(rowLink("I'll set it up later"){finishStarterWelcome();render()})
+    }
+    private fun startMyNotebook() {
+        val wrap=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))
+        }
+        wrap.addView(text("What should I call you? You can leave this blank.",15f,muted))
+        val name=edit("Name or nickname",PreferredName.read(data).orEmpty())
+        wrap.addView(name)
+        val dialog=AlertDialog.Builder(this).setTitle("Make it yours")
+            .setView(ScrollView(this).apply { addView(wrap) })
+            .setNegativeButton("Back",null).setPositiveButton("Continue",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value=name.text.toString()
+                if(!PreferredName.valid(value)) {
+                    name.error="Use up to 32 characters on one line.";return@setOnClickListener
+                }
+                if(value.isBlank() || persist { PreferredName.write(it,value) }) {
+                    finishStarterWelcome();dialog.dismiss();openTab("Today")
+                }
+            }
+        }
+        dialog.show()
+    }
     private fun today() {
         val day=LocalDate.now()
         val now=ZonedDateTime.now()
@@ -327,6 +372,7 @@ class MainActivity : Activity() {
         support.addView(button("Reach out",false){quickReachOut()},flexibleSlot())
         support.addView(button("My safety plan",false){openTab("My safety plan")},flexibleSlot(true,true))
         content.addView(support,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) })
+        if(showStarterWelcome()) starterWelcomeCard()
         val allTasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
         val tasks=allTasks.filter { it.occursOn(day) }
         fun status(t:DailyTask)=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
@@ -1116,6 +1162,7 @@ class MainActivity : Activity() {
                     data=copy
                 }.isSuccess
                 if(restored) {
+                    finishStarterWelcome()
                     runCatching { AnchorWidget.refresh(this) }
                     openTab("Today")
                     AlertDialog.Builder(this).setTitle("Your notebook is back")
@@ -1245,6 +1292,7 @@ class MainActivity : Activity() {
                 val chosen=selected.filterValues { it.isChecked }.keys
                 if(chosen.isEmpty()) { dialog.dismiss();return@setOnClickListener }
                 if(persist { StarterProfiles.apply(it,profile,chosen) }) {
+                    finishStarterWelcome()
                     dialog.dismiss()
                     Toast.makeText(this,"Starter suggestions added where there was room. Existing entries stayed.",Toast.LENGTH_LONG).show()
                     openTab("Add task")
