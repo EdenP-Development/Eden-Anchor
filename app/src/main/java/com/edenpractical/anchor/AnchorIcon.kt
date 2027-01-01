@@ -52,11 +52,22 @@ class AnchorIcon(private val kind:String, color:Int, private val size:Int, priva
                 p.cubicTo(21f,14f,15f,18f,12f,21f);canvas.drawPath(p,paint)
             }
             else -> {
+                val selected=kind=="mood-selected"
+                if(selected) {
+                    canvas.save()
+                    canvas.translate(-1f,-1f)
+                    canvas.scale(.82f,.82f)
+                }
                 canvas.drawCircle(12f,12f,9f,paint)
                 canvas.drawPoint(9f,9f,paint);canvas.drawPoint(15f,9f,paint)
                 val p=Path();p.moveTo(8f,15f)
                 p.quadTo(12f,15f+(mood-3)*2f,16f,15f)
                 canvas.drawPath(p,paint)
+                if(selected) {
+                    canvas.restore()
+                    // Separate tick remains recognizable without relying on the selected color.
+                    path(14f,19f,17f,22f,23f,15f)
+                }
             }
         }
         canvas.restore()
