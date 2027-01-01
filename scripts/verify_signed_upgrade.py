@@ -141,6 +141,72 @@ def check_records():
     seek("AnchorUpgradePage214",scroll=True)
     seek("AnchorUpgradeBody214",scroll=True)
 
+def open_preferences():
+    start("Today")
+    seek("Settings",True)
+    seek("Personal preferences",True,True)
+
+def seed_preference():
+    open_preferences()
+    seek("Add a name",True,True)
+    fill_named("Name or nickname","AnchorUpgradeName214")
+    hide_keyboard()
+    seek("Save",True,True)
+    check_preference()
+
+def check_preference():
+    open_preferences()
+    seek("AnchorUpgradeName214",scroll=True)
+
+def pending_routine_alarm():
+    """Inspect scheduled entries only, not alarm history or wakeup statistics."""
+    output=shell("dumpsys","alarm")
+    lines=output.splitlines()
+    for i,line in enumerate(lines):
+        if line.strip() not in ("Pending alarms:","Pending alarm batches:"):
+            continue
+        indent=len(line)-len(line.lstrip())
+        section=[]
+        for entry in lines[i+1:]:
+            if entry.strip() and len(entry)-len(entry.lstrip())<=indent:
+                break
+            section.append(entry)
+        if "com.edenpractical.anchor.REMINDER" in "\n".join(section):
+            return True
+    return False
+
+def wait_for_routine_alarm():
+    for _ in range(15):
+        if pending_routine_alarm():
+            return
+        time.sleep(2)
+    raise RuntimeError("Routine alarm not observed in pending scheduler entries")
+
+def reboot_and_check(first):
+    # Leave the app launched, not force-stopped. Android must rebuild on reboot.
+    start("Today")
+    wait_for_routine_alarm()
+    print("PASS pending routine alarm before reboot",flush=True)
+    adb("reboot",timeout=60)
+    adb("wait-for-device",timeout=150)
+    for _ in range(90):
+        try:
+            if shell("getprop","sys.boot_completed")=="1":
+                break
+        except subprocess.CalledProcessError:
+            pass
+        time.sleep(2)
+    else:
+        raise RuntimeError("Emulator reboot did not complete")
+    shell("input","keyevent","82")
+    # Check before opening Anchor: distinguish receiver rebuild from activity launch.
+    wait_for_routine_alarm()
+    print("PASS pending routine alarm rebuilt after reboot without opening Anchor",flush=True)
+    require(installed(100238)==first,"Install identity changed across reboot")
+    check_records()
+    check_preference()
+    print("PASS records and personal preference after reboot",flush=True)
+
 def main():
     preflight()
     require(os.environ.get("GITHUB_ACTIONS")=="true", "CI only")
@@ -167,15 +233,18 @@ def main():
     fill_named("Write what\u0027s on your mind…","AnchorUpgradeBody214")
     seek("Save page",True,True)
     check_records()
-    print("PASS old APK cold-open synthetic check-in, routine and notebook",flush=True)
+    seed_preference()
+    print("PASS old APK cold-open synthetic check-in, routine, notebook and personal name",flush=True)
     shell("am","force-stop",PKG)
     require("Success" in adb("install","-r",PAIRS[1][0],timeout=180),"Install-over failed")
     require(installed(100238)==first,"First install identity changed")
     check_records()
-    print("PASS same first install and all three synthetic records after upgrade",flush=True)
+    check_preference()
+    print("PASS same first install, all three synthetic records and personal name after upgrade",flush=True)
     checkin("AnchorUpgradeMood238")
     check_records()
     print("PASS new write and cold reopen without losing previous records",flush=True)
+    reboot_and_check(first)
 
 if __name__=="__main__":
     main()
