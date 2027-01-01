@@ -28,7 +28,7 @@ class MoodHistoryScreenTest {
         val zone=ZoneId.systemDefault()
         listOf(0L to 3,0L to 5,2L to 2,4L to 4,12L to 1).forEach { (ago,mood) ->
             val time=day.minusDays(ago).atTime(LocalTime.NOON).atZone(zone).toInstant()
-            CheckInRecords.save(fixture,mood,"",time)
+            CheckInRecords.save(fixture,mood,if(ago==0L && mood==3) "Synthetic note for this day" else "",time)
         }
         fun find(view:View,label:String):TextView? {
             if(view is TextView && view.text.toString()==label) return view
@@ -47,6 +47,7 @@ class MoodHistoryScreenTest {
                 instrumentation.runOnMainSync {
                     val root=activity.window.decorView
                     (find(root,"Mood over time") as Button).performClick()
+                    assertNotNull(find(root,"Mood timeline"))
                     assertNotNull(find(root,"4 check-ins"))
                     assertNotNull(find(root,"3 of 7 days with records"))
                     assertNotNull(find(root,"No check-ins"))
@@ -55,6 +56,16 @@ class MoodHistoryScreenTest {
                 instrumentation.waitForIdleSync()
                 Thread.sleep(300)
                 shell("screencap -p /data/local/tmp/anchor-mood-history.png")
+                instrumentation.runOnMainSync {
+                    val date=day.format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d"))
+                    (find(activity.window.decorView,date) as Button).performClick()
+                }
+                instrumentation.waitForIdleSync()
+                val dialogRoot=instrumentation.uiAutomation.rootInActiveWindow
+                assertNotNull(dialogRoot)
+                assertTrue(dialogRoot.findAccessibilityNodeInfosByText("Synthetic note for this day").isNotEmpty())
+                instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                instrumentation.waitForIdleSync()
                 instrumentation.runOnMainSync {
                     val root=activity.window.decorView
                     (find(root,"30 days") as Button).performClick()
