@@ -1,5 +1,15 @@
 # Current Eden Anchor handoff
 
+## Latest checkpoint — 2027-01-01 (Central time)
+
+This supersedes all earlier pending status lines. Live receipts: [#153](https://github.com/EdenP-Development/Eden-Anchor/issues/153), [#115](https://github.com/EdenP-Development/Eden-Anchor/issues/115).
+
+- **Current signed internal delivery:** 100289, signed workflow 53180382530 passed; artifact 18417393590. Includes first-use welcome #155, the shorter Anchor launcher name and mood timeline #156. Use the existing signed package/update path only. No physical-device install-over claim.
+- **Integrated main:** #151 (reviewed 3d49fb8) merged 580e2ac, main relay 53176113656 and Android 53176113732 passed. Browser notification runtime smoke is synthetic; no real push subscriptions or live delivery. Mood timeline #156 (reviewed 80856cc, no findings) merged 46d3f96; exact PR CI 53176018250 passed including marker counts and Android 10+ screenshot setting regression. Main 53179177729 passed build and emulator. Signed 100289 is available.
+- **Starter review:** #157 exact head 5bdb60e, CI 53179397201 passed build and emulator; review completed without findings; merged at 1e0d0af. Clear explicit selection and correct post-import destination; screenshot preference applies to setup dialogs. No auto activation, no new sharing or account privileges. Check main CI and signing before advancing another signed delivery.
+- **Next UX:** compact notebook covers from main 46d3f96, initial code 163b1e6 and regression 9ce7fe4 (launch identifier corrected in 64a0157): only populated covers show visible counts, full title remains accessible with the true page count, no data changes, custom and built-in navigation retained. Exact CI, review and device-scale visual inspection remain gates. No private records or screenshots in source.
+- **Hub:** verified identical at 308de481d01a8f6d2c785910f78b16de703390b0. Continue ESIP, preserves signed identity, no public release or new cloud deployment without the appropriate gates. Build toward two-way, opt-in connected notes, widgets and optional self-managed focus features; do not claim live cross-device delivery or actual device acceptance before testing. 
+
 ## Latest verified checkpoint — 2026-12-31 (Central time)
 
 This section supersedes older pending statuses below. Live development receipt: [#113](https://github.com/EdenP-Development/Eden-Anchor/issues/113).
