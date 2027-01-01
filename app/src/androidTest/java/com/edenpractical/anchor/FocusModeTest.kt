@@ -56,6 +56,16 @@ class FocusModeTest {
         assertTrue(FocusMode.due(data,now.plusDays(1)).isEmpty())
         assertEquals("SKIPPED",response.getString("status"))
     }
+    @Test fun previewWordingIsVariedForEveryTone() {
+        val all=ReminderTone.values().flatMap { tone ->
+            FocusNudgeCopy.phrases(tone).also { phrases ->
+                assertEquals(12,phrases.size)
+                assertTrue(phrases.all { it.isNotBlank() })
+                assertEquals(12,phrases.toSet().size)
+            }
+        }
+        assertEquals(36,all.toSet().size)
+    }
     @Test fun screenSupportsOptInAndImmediateExit() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val context=instrumentation.targetContext
@@ -79,6 +89,7 @@ class FocusModeTest {
                 instrumentation.waitForIdleSync()
                 instrumentation.runOnMainSync {
                     fun click(label:String) { (find(activity.window.decorView,label) as Button).performClick() }
+                    assertNotNull(find(activity.window.decorView,"Preview a reminder"))
                     assertFalse(FocusMode.enabled(store.read()))
                     choice(activity.window.decorView)!!.performClick()
                     assertTrue(FocusMode.selected(store.read(),early.id))
