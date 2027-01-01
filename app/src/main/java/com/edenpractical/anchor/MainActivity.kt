@@ -1730,13 +1730,14 @@ class MainActivity : Activity() {
         var mood:Int?=previous?.optInt("mood")?.takeIf { it in 1..5 }
         val moods=listOf("Very low","Low","Okay","Good","Very good")
         val moodButtons=mutableListOf<Button>()
-        fun chooseMood(index:Int) {
+        fun chooseMood(index:Int,fromUser:Boolean=false) {
+            if(fromUser && mood!=index+1) moodButtons[index].performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
             mood=index+1
             moodButtons.forEachIndexed { i,item ->
                 val selected=i==index
                 item.isSelected=selected
                 item.setTextColor(if(selected) Color.WHITE else ink)
-                item.setTypeface(typeface,if(selected) Typeface.BOLD else Typeface.NORMAL)
+                item.setTypeface(Typeface.DEFAULT,if(selected) Typeface.BOLD else Typeface.NORMAL)
                 item.background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,18,109,112)),surface(if(selected) accent else paper,12,if(selected) null else Color.rgb(177,205,201)),null)
                 item.contentDescription=if(selected) "${moods[i]}, selected" else moods[i]
                 val icon=AnchorIcon(if(selected) "mood-selected" else "mood",if(selected) Color.WHITE else accent,dp(28),i+1)
@@ -1746,7 +1747,7 @@ class MainActivity : Activity() {
         (if(stackRows()) listOf(0..1,2..3,4..4) else listOf(0..2,3..4)).forEach { indices ->
             val row=LinearLayout(this)
             indices.forEach { i ->
-                val item=button(moods[i],false) { chooseMood(i) }.apply {
+                val item=button(moods[i],false) { chooseMood(i,true) }.apply {
                     setTextColor(ink);textSize=14f;minHeight=dp(68);compoundDrawablePadding=dp(3)
                     val icon=AnchorIcon("mood",accent,dp(28),i+1);icon.setBounds(0,0,dp(28),dp(28));setCompoundDrawables(null,icon,null,null)
                 }
