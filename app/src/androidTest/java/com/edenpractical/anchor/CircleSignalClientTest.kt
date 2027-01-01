@@ -24,8 +24,8 @@ class CircleSignalClientTest {
             block(store)
         } finally { raw.write(before) }
     }
-    private fun available(extra:Boolean=false):CircleReply {
-        val s=JSONObject().put("pairId",id(2)).put("eventId",id(5)).put("revision",2)
+    private fun available(extra:Boolean=false,pair:Int=2,revision:Int=2):CircleReply {
+        val s=JSONObject().put("pairId",id(pair)).put("eventId",id(5)).put("revision",revision)
             .put("kind",CircleSignal.LOVE.wireKind).put("createdAt",now).put("expiresAt",now+day)
         if(extra)s.put("freeText","synthetic")
         return CircleReply(200,JSONObject().put("result","available").put("signal",s).toString())
@@ -81,6 +81,66 @@ class CircleSignalClientTest {
             available()
         },{now})
         assertEquals(CircleClientResult.REJECTED,client.pollOne())
+        assertEquals(1,calls)
+        assertTrue(store.inbox(now).isEmpty())
+    }
+    @Test fun verifiedPollRefreshesOnlyReturnedKnownPair()=withStore { store->
+        assertTrue(store.applyPair(CirclePair(id(3),1,false),now))
+        val calls=mutableListOf<String>()
+        val client=CircleSignalClient(store,CircleTransport { route,_,body->
+            calls.add(route.name)
+            when(route){
+                CircleRoute.NEXT->available(pair=3,revision=2)
+                CircleRoute.ACK->{assertEquals(id(3),body.getString("pairId"));CircleReply(200,"{\"result\":\"removed\"}")}
+                else->error("Unexpected route")
+            }
+        },{now})
+        val result=client.pollOneVerified({true},{ pairId->
+            calls.add("refresh")
+            assertEquals(id(3),pairId)
+            assertTrue(store.applyPair(CirclePair(pairId,2,false),now))
+            CirclePairReply(CirclePairOutcome.ACTIVE,pairId=pairId,revision=2L,incomingPaused=false)
+        }) { item->
+            assertEquals(id(3),item.pairId)
+            assertEquals(item,store.inbox(now).single())
+            calls.add("alert")
+        }
+        assertEquals(CircleClientResult.RECEIVED,result)
+        assertEquals(listOf("NEXT","refresh","alert","ACK"),calls)
+    }
+    @Test fun unknownPairNeverRefreshesStoresOrAcknowledges()=withStore { store->
+        val client=CircleSignalClient(store,CircleTransport { route,_,_->
+            assertEquals(CircleRoute.NEXT,route);available(pair=7)
+        },{now})
+        assertEquals(CircleClientResult.REJECTED,client.pollOneVerified({true},{
+            error("Unknown pair must not refresh")
+        }))
+        assertTrue(store.inbox(now).isEmpty())
+    }
+    @Test fun pausedOrMismatchedPairDoesNotStore()=withStore { store->
+        val client=CircleSignalClient(store,CircleTransport { route,_,_->
+            assertEquals(CircleRoute.NEXT,route);available()
+        },{now})
+        for(result in listOf(
+            CirclePairReply(CirclePairOutcome.ACTIVE,pairId=id(2),revision=2L,incomingPaused=true),
+            CirclePairReply(CirclePairOutcome.ACTIVE,pairId=id(2),revision=3L,incomingPaused=false),
+            CirclePairReply(CirclePairOutcome.ACTIVE,pairId=id(9),revision=2L,incomingPaused=false),
+            CirclePairReply(CirclePairOutcome.CLOSED))){
+            assertEquals(CircleClientResult.REJECTED,client.pollOneVerified({true},{result}))
+        }
+        assertTrue(store.inbox(now).isEmpty())
+    }
+    @Test fun stoppingDuringRefreshPreventsReceiptAndAlert()=withStore { store->
+        var running=true
+        var calls=0
+        val client=CircleSignalClient(store,CircleTransport { route,_,_->
+            assertEquals(CircleRoute.NEXT,route);calls++;available()
+        },{now})
+        assertEquals(CircleClientResult.REJECTED,client.pollOneVerified({running},{
+            running=false
+            CirclePairReply(CirclePairOutcome.ACTIVE,pairId=id(2),revision=2L,incomingPaused=false)
+        }){error("Stopped work must not alert")})
+        assertEquals(CircleClientResult.REJECTED,client.pollOneVerified({running},{error("Stopped")}))
         assertEquals(1,calls)
         assertTrue(store.inbox(now).isEmpty())
     }

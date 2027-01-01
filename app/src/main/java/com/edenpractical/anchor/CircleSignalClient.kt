@@ -114,11 +114,23 @@ internal class CircleSignalClient(private val store:CircleLocalStore,private val
             else CircleClientResult.UNCONFIRMED
         } catch (_:Exception) { CircleClientResult.UNCONFIRMED }
     }
-    fun pollOne(onNewNote:((CircleInboxItem)->Unit)?=null):CircleClientResult=synchronized(lock) {
+    fun pollOne(onNewNote:((CircleInboxItem)->Unit)?=null):CircleClientResult=
+        poll({true},null,onNewNote)
+
+    /** Poll one event, refresh only its already-known pair before storage, then recheck
+     * credential, revision and cancellation. No all-pair requests or automatic retry. */
+    fun pollOneVerified(allowed:()->Boolean,refreshPair:(String)->CirclePairReply,
+        onNewNote:((CircleInboxItem)->Unit)?=null):CircleClientResult=
+        poll(allowed,refreshPair,onNewNote)
+
+    private fun poll(allowed:()->Boolean,refreshPair:((String)->CirclePairReply)?,
+        onNewNote:((CircleInboxItem)->Unit)?):CircleClientResult=synchronized(lock) {
         var durable=false
         try {
+            if(!allowed())return@synchronized CircleClientResult.REJECTED
             val credential=store.credentialForRequest(clock())?:return@synchronized CircleClientResult.REJECTED
             val reply=transport.post(CircleRoute.NEXT,credential,JSONObject())
+            if(!allowed())return@synchronized CircleClientResult.REJECTED
             val obj=parse(reply)
             if(isResult(reply,obj,200,"empty"))return@synchronized CircleClientResult.EMPTY
             if(reply.status!=200||!obj.exact("result","signal")||obj.string("result")!="available")
@@ -129,13 +141,23 @@ internal class CircleSignalClient(private val store:CircleLocalStore,private val
                 CircleSignal.entries.single { it.wireKind==s.string("kind") },s.number("revision"),
                 s.number("createdAt"),s.number("expiresAt"))
             require(id.matches(item.pairId)&&id.matches(item.eventId))
+            if(refreshPair!=null){
+                if(!allowed()||!store.credentialCurrent(credential,clock())||
+                    store.pairs(clock()).none { it.pairId==item.pairId })
+                    return@synchronized CircleClientResult.REJECTED
+                val fresh=refreshPair(item.pairId)
+                if(fresh.outcome!=CirclePairOutcome.ACTIVE||fresh.pairId!=item.pairId||
+                    fresh.revision!=item.revision||fresh.incomingPaused!=false)
+                    return@synchronized CircleClientResult.REJECTED
+            }
+            if(!allowed())return@synchronized CircleClientResult.REJECTED
             val accepted=store.accept(item,clock(),credential)
             if(!accepted.mayAcknowledge)return@synchronized CircleClientResult.REJECTED
             durable=true
             // Only the first durable receipt can produce an alert; ACK retries do not.
-            if(accepted==CircleAccept.STORED&&store.isCurrent(credential,item.pairId,item.revision,clock(),true))
+            if(accepted==CircleAccept.STORED&&allowed()&&store.isCurrent(credential,item.pairId,item.revision,clock(),true))
                 runCatching { onNewNote?.invoke(item) }
-            if(!store.isCurrent(credential,item.pairId,item.revision,clock(),true))return@synchronized CircleClientResult.STORED_ACK_PENDING
+            if(!allowed()||!store.isCurrent(credential,item.pairId,item.revision,clock(),true))return@synchronized CircleClientResult.STORED_ACK_PENDING
             val ack=transport.post(CircleRoute.ACK,credential,JSONObject().put("pairId",item.pairId)
                 .put("eventId",item.eventId).put("revision",item.revision))
             if(isResult(ack,parse(ack),200,"removed"))CircleClientResult.RECEIVED else CircleClientResult.STORED_ACK_PENDING

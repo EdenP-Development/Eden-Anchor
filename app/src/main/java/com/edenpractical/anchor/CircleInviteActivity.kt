@@ -36,6 +36,7 @@ class CircleInviteActivity:Activity() {
     private var names:Map<String,String> = emptyMap()
     // Explicit, volatile recipient selection. Never saved across activity recreation.
     private var selectedPairId:String?=null
+    private var requestedAllNoteAlerts=false
     private data class CircleViewState(val enrolled:Boolean,val pairs:List<CirclePair>,val pending:List<CirclePendingInvite>,val inbox:List<CircleInboxItem>,val names:Map<String,String>)
     private var pending:List<CirclePendingInvite> = emptyList()
     private var unavailable=false
@@ -174,10 +175,7 @@ class CircleInviteActivity:Activity() {
             }
             action("Check for new notes",false){
                 runOperation({ ctl->
-                    val single=connectedPairs.singleOrNull()
-                    if(single!=null&&ctl.refresh(single.pairId).outcome!=CirclePairOutcome.ACTIVE)
-                        CircleClientResult.UNCONFIRMED
-                    else signalClient?.pollOne() ?: CircleClientResult.UNCONFIRMED
+                    signalClient?.pollOneVerified({true},ctl::refresh) ?: CircleClientResult.UNCONFIRMED
                 }) { result->
                     status=when(result){
                         CircleClientResult.EMPTY->"No new notes."
@@ -186,17 +184,19 @@ class CircleInviteActivity:Activity() {
                     };loadValuesThenRender()
                 }
             }
-            if(connectedPairs.size==1||CircleNoteAlerts.enabled(this)){
-                val alerts=CircleNoteAlerts.enabled(this)
-                action(if(alerts)"Turn off note alerts" else "Tell me when a note comes in",false){
-                    if(alerts){CircleNoteAlerts.disable(this);status="Note alerts are off.";render()}
-                    else if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            val alerts=CircleNoteAlerts.enabled(this)
+            val checking=CircleNoteAlerts.canCheck(this,count)
+            if(!checking){
+                action(if(count>1)"Tell me about notes from everyone in my circle" else "Tell me when a note comes in",false){
+                    requestedAllNoteAlerts=count>1
+                    if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
                         requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),460)
                     }else enableNoteAlerts()
                 }
-                if(alerts&&count==1)panel.addView(label("Your phone checks for little notes in the background. It may take a while.",14f,muted))
             }
-            if(count>1)panel.addView(label("Background note alerts work with one connection for now. You can check for new notes here.",14f,muted))
+            if(alerts)action("Turn off note alerts",false){CircleNoteAlerts.disable(this);status="Note alerts are off.";render()}
+            if(checking)panel.addView(label("Your phone checks for little notes in the background. It may take a while.",14f,muted))
+            else if(alerts)panel.addView(label("You have more than one connection now. Choose whether to receive alerts from everyone.",14f,muted))
             val visibleNotes=CirclePersonPicker.notesFor(person,inbox)
             if(visibleNotes.isNotEmpty()&&person!=null){
                 val from=names[person.pairId]
@@ -277,7 +277,7 @@ class CircleInviteActivity:Activity() {
         dialog.show()
     }
     private fun enableNoteAlerts() {
-        status=if(CircleNoteAlerts.enable(this))"I'll let you know when a little note comes in."
+        status=if(CircleNoteAlerts.enable(this,requestedAllNoteAlerts))"I'll let you know when a little note comes in."
             else "Couldn't turn on note alerts. Check your phone's notification settings."
         render()
     }
