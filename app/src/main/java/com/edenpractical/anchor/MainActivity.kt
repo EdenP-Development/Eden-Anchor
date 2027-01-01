@@ -606,15 +606,34 @@ class MainActivity : Activity() {
         }
         if(enabled) {
             status.addView(button(if(paused) "Resume focus" else "Pause for 30 minutes",false) {
-                if(persist { if(paused) FocusMode.resume(it) else FocusMode.pause(it,ZonedDateTime.now()) }) render()
+                if(persist { if(paused) FocusMode.resume(it) else FocusMode.pause(it,ZonedDateTime.now()) }) {
+                    if(!paused) AttentionReminders.cancel(this)
+                    render()
+                }
             })
         }
         status.addView(button(if(enabled) "Turn off focus" else "Turn on focus",!enabled) {
-            if(persist { FocusMode.setEnabled(it,!enabled) }) render()
+            if(persist { FocusMode.setEnabled(it,!enabled) }) {
+                if(enabled) AttentionReminders.cancel(this)
+                render()
+            }
+        })
+        val attention=card()
+        attention.addView(text("Extra follow-up reminders",18f,ink,true))
+        attention.addView(text("If a chosen task has follow-ups on, its 30-minute reminder can use a separate sound, vibration and banner while focus is active. Dismiss it or review your routine. Your phone's notification settings still apply.",14f,muted))
+        val attentionCheck=CheckBox(this).apply {
+            text="More noticeable follow-ups";isChecked=AttentionReminders.enabled(this@MainActivity);minHeight=dp(48);setTextColor(ink)
+        }
+        attention.addView(attentionCheck)
+        attentionCheck.setOnCheckedChangeListener { _,checked -> AttentionReminders.setEnabled(this,checked);render() }
+        if(AttentionReminders.enabled(this)) attention.addView(button("Follow-up sound and banner settings",false) {
+            AttentionReminders.channel(this)
+            openReminderSetting(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE,packageName).putExtra(Settings.EXTRA_CHANNEL_ID,AttentionReminders.CHANNEL))
         })
         val preview=card(fill=soft)
         preview.addView(text("Before you scroll",18f,ink,true))
-        preview.addView(text("Try out a little reminder before getting distracted. This is a preview; it doesn't look at or interrupt other apps yet.",14f,muted))
+        preview.addView(text("Try out a little reminder before getting distracted. This is a preview inside Anchor. No other apps are monitored.",14f,muted))
         preview.addView(button("Preview a reminder",false) { focusNudgePreview() })
         val choices=card()
         choices.addView(text("Which tasks matter to you?",18f,ink,true))
@@ -1569,6 +1588,7 @@ class MainActivity : Activity() {
         dialog.show()
     }
     private fun finishReminder(t:DailyTask) {
+        AttentionReminders.cancelForTask(this,t.id)
         getSystemService(NotificationManager::class.java).cancel(t.id,1)
         try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Response saved; reminder rescheduling failed.",Toast.LENGTH_LONG).show() }
     }
