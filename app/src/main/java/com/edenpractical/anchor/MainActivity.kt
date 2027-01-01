@@ -2771,8 +2771,8 @@ class MainActivity : Activity() {
         }
         if(days.any { it.total>0 }) {
             val calendar=card()
-            calendar.addView(text("Mood calendar",20f,ink,true))
-            calendar.addView(text("Each number counts a recorded feeling. Blank cells are not a mood rating.",14f,muted))
+            calendar.addView(text("Mood timeline",20f,ink,true))
+            calendar.addView(text("A dot is one check-in. Numbers show repeated feelings on the same day. Blank spaces mean no record.",14f,muted))
             val labels=MoodHistory.labels
             val columns=AnchorLayout.calendarColumns(resources.configuration.screenWidthDp,resources.configuration.fontScale)
             val labelWidth=if(stackRows()) dp(96) else dp(76)
@@ -2794,14 +2794,17 @@ class MainActivity : Activity() {
                     row.addView(text(labels[mood],12f,ink),LinearLayout.LayoutParams(labelWidth,-2))
                     week.forEach { day ->
                         val count=day.counts[mood]
-                        val cell=text(if(count==0) "·" else if(count>99) "99+" else count.toString(),12f,if(count==0) muted else accent,true).apply {
-                            gravity=Gravity.CENTER;minHeight=dp(30)
-                            background=surface(if(count==0) canvas else soft,6)
+                        val cell=text(if(count==0) "" else if(count==1) "●" else if(count>99) "99+" else count.toString(),
+                            if(count==1) 21f else 12f,accent,true).apply {
+                            gravity=Gravity.CENTER;minHeight=dp(34)
+                            if(count>1)background=surface(soft,16)
                             contentDescription=day.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))+", "+labels[mood]+": $count check-ins"
                         }
                         row.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply {marginStart=dp(1);marginEnd=dp(1);topMargin=dp(2)})
                     }
                     calendar.addView(row)
+                    calendar.addView(View(this).apply { setBackgroundColor(Color.rgb(218,232,226)) },
+                        LinearLayout.LayoutParams(-1,dp(1)))
                 }
                 val totals=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
                 totals.addView(text("Recorded",12f,muted,true),LinearLayout.LayoutParams(labelWidth,-2))
@@ -2815,32 +2818,46 @@ class MainActivity : Activity() {
         }
         val panel=card()
         panel.addView(text("Daily feelings",19f,ink,true))
-        panel.addView(text("Left to right: Very low · Low · Okay · Good · Very good",13f,muted))
-        panel.addView(text("Numbers count check-ins. Blank days mean no record.",14f,muted))
+        panel.addView(text("Tap a dated entry to look back at what you recorded.",14f,muted))
         val labels=MoodHistory.labels
         days.asReversed().forEach { day ->
             val date=day.date.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
             val row=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(0,dp(10),0,dp(8)) }
-            row.addView(text(date,16f,ink,true))
-            if(day.total==0) row.addView(text("No check-ins",14f,muted))
-            else {
+            if(day.total==0) {
+                row.addView(text(date,16f,ink,true))
+                row.addView(text("No check-ins",14f,muted))
+            } else {
+                row.addView(rowLink(date){viewMoodDay(day.date,zone)}.apply {
+                    contentDescription="View check-ins for "+day.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))
+                    setTypeface(typeface,Typeface.BOLD)
+                })
                 val range=if(day.lowest==day.highest) labels[day.lowest!!-1] else labels[day.lowest!!-1]+" to "+labels[day.highest!!-1]
                 row.addView(text("$range • ${day.total} recorded",14f,muted))
-                val buckets=LinearLayout(this)
-                day.counts.forEachIndexed { i,count ->
-                    val cell=text(if(count==0) "·" else count.toString(),15f,if(count==0) muted else Color.WHITE,true).apply {
-                        gravity=Gravity.CENTER
-                        background=surface(if(count==0) canvas else accent,8)
-                        minHeight=dp(32)
-                        contentDescription="${labels[i]}: $count check-ins"
-                    }
-                    buckets.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2);marginEnd=dp(2) })
-                }
-                row.addView(buckets)
             }
             panel.addView(row)
+            panel.addView(View(this).apply { setBackgroundColor(Color.rgb(218,232,226)) },LinearLayout.LayoutParams(-1,dp(1)))
         }
         content.addView(button("Back to History",false){openTab("History")})
+    }
+    private fun viewMoodDay(day:LocalDate,zone:ZoneId) {
+        val entries=data.optJSONArray("checkIns")?:JSONArray()
+        val selected=(0 until entries.length()).mapNotNull { index ->
+            val entry=entries.optJSONObject(index)?:return@mapNotNull null
+            val mood=entry.optInt("mood")
+            val time=runCatching { Instant.parse(entry.optString("time")) }.getOrNull()?:return@mapNotNull null
+            if(mood !in 1..5 || time.atZone(zone).toLocalDate()!=day) return@mapNotNull null
+            Triple(time,mood,entry.optString("note"))
+        }.sortedBy { it.first }
+        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(12)) }
+        if(selected.isEmpty())wrap.addView(text("No check-ins recorded.",16f,muted))
+        else selected.forEach { (time,mood,note) ->
+            val panel=card(wrap)
+            panel.addView(text(time.atZone(zone).toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)),14f,muted))
+            panel.addView(text(MoodHistory.labels[mood-1],20f,accent,true))
+            if(note.isNotBlank())panel.addView(text(note,16f,ink))
+        }
+        AlertDialog.Builder(this).setTitle(day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
+            .setView(ScrollView(this).apply { addView(wrap) }).setPositiveButton("Close",null).show()
     }
     private fun consistencySummary(moodOnly:Boolean):ConsistencySummary {
         val zone=ZoneId.systemDefault()
