@@ -98,4 +98,48 @@ class QuickReachOutTest {
         } finally { store.write(prior) }
     }
 
+    @Test fun contactFirstCatchUpKeepsChosenRecipientAndDoesNotWriteRecords() {
+        val i=InstrumentationRegistry.getInstrumentation()
+        val ctx=i.targetContext
+        val store=PrivateStore(ctx)
+        val prior=store.read()
+        val fixture=JSONObject()
+        SupportPeople.write(fixture,SupportPerson("fixture-first","Example first",phone="5550100"))
+        SupportPeople.write(fixture,SupportPerson("fixture-second","Example second",phone="5550101"))
+        try {
+            store.write(fixture)
+            val activity=i.startActivitySync(Intent(ctx,MainActivity::class.java)
+                .putExtra("anchor_tab","My circle").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            fun find(v:View,label:String):Button? {
+                if(v is Button && v.contentDescription?.toString()==label)return v
+                if(v is ViewGroup)for(n in 0 until v.childCount)find(v.getChildAt(n),label)?.let{return it}
+                return null
+            }
+            fun waitText(label:String):android.view.accessibility.AccessibilityNodeInfo {
+                repeat(30) {
+                    val match=i.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)
+                        ?.firstOrNull { it.text?.toString()==label }
+                    if(match!=null)return match
+                    android.os.SystemClock.sleep(100)
+                }
+                error("Missing dialog text: "+label)
+            }
+            try {
+                i.waitForIdleSync()
+                i.runOnMainSync {
+                    assertNotNull(find(activity.window.decorView,"Catch up with Example first"))
+                    find(activity.window.decorView,"Catch up with Example second")!!.performClick()
+                }
+                waitText("Catch up with Example second")
+                val option=waitText("Tell someone about my day")
+                assertTrue(option.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+                    || option.parent?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)==true)
+                waitText("Reach out to Example second")
+                i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                i.waitForIdleSync()
+                assertEquals(fixture.toString(),store.read().toString())
+            } finally { i.runOnMainSync { activity.finish() } }
+        } finally { store.write(prior) }
+    }
+
 }
