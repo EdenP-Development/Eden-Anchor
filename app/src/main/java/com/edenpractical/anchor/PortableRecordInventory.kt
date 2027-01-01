@@ -18,7 +18,7 @@ internal object PortableRecordInventory {
     val portable: Set<String> get() = arrays + objects + strings + booleans
     val setupAgain: Set<String> get() = setOf("accountability", "nfcBindings",
         "focusEnabled", "focusTasks", "focusPauseUntil", "balanceSelectedApps",
-        "memoryPhotoPreview", "personalAnchorPreview", "widgetShowProgress", "guideSeen", NotebookBackupRestore.REVIEW_KEY)
+        "memoryPhotoPreview", "personalAnchorPreview", "widgetShowProgress", "guideSeen", ConnectionReminderStore.KEY, NotebookBackupRestore.REVIEW_KEY)
 
     data class Inventory(val recordKeys:Set<String>, val setupKeys:Set<String>)
 
