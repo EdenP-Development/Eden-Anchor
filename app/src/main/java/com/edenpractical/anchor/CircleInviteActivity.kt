@@ -34,6 +34,8 @@ class CircleInviteActivity:Activity() {
     private var connectedPairs:List<CirclePair> = emptyList()
     private var inbox:List<CircleInboxItem> = emptyList()
     private var names:Map<String,String> = emptyMap()
+    // Explicit, volatile recipient selection. Never saved across activity recreation.
+    private var selectedPairId:String?=null
     private data class CircleViewState(val enrolled:Boolean,val pairs:List<CirclePair>,val pending:List<CirclePendingInvite>,val inbox:List<CircleInboxItem>,val names:Map<String,String>)
     private var pending:List<CirclePendingInvite> = emptyList()
     private var unavailable=false
@@ -133,10 +135,21 @@ class CircleInviteActivity:Activity() {
         if(status.isNotBlank())panel.addView(label(status,16f,teal,true))
         if(busy){panel.addView(label("Give me a moment…",16f,muted));return}
         if(count>0){
-            val person=connectedPairs.singleOrNull()
+            val person=CirclePersonPicker.selected(connectedPairs,selectedPairId)
+            if(count>1||person==null){
+                panel.addView(label("Choose someone",20f,ink,true))
+                for(pair in CirclePersonPicker.ordered(connectedPairs)){
+                    val title=CirclePersonPicker.label(pair,connectedPairs,names)
+                    val saved=CirclePersonPicker.notesFor(pair,inbox).size
+                    val suffix=if(saved==0) "" else if(saved==1) " · 1 saved note" else " · $saved saved notes"
+                    action(title+suffix,pair.pairId==person?.pairId){
+                        selectedPairId=pair.pairId;status="";render()
+                    }
+                }
+            }
             if(person!=null){
                 val name=names[person.pairId]
-                panel.addView(label(name?:"You're connected",22f,ink,true))
+                panel.addView(label(CirclePersonPicker.label(person,connectedPairs,names),22f,ink,true))
                 action("❤️  Send a heart"){sendNote(person.pairId,CircleSignal.HEART)}
                 action("Send a little note",false){chooseNote(person.pairId)}
                 action(if(name==null)"Add their name" else "Change name",false){editConnectionName(person.pairId,name.orEmpty())}
@@ -158,9 +171,6 @@ class CircleInviteActivity:Activity() {
                             }
                         }.show()
                 }
-            }else {
-                panel.addView(label("$count connections",20f,ink,true))
-                panel.addView(label("Individual notes are available for one connection right now.",15f,muted))
             }
             action("Check for new notes",false){
                 runOperation({ ctl->
@@ -184,12 +194,14 @@ class CircleInviteActivity:Activity() {
                         requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),460)
                     }else enableNoteAlerts()
                 }
-                if(alerts)panel.addView(label("Your phone checks for little notes in the background. It may take a while.",14f,muted))
+                if(alerts&&count==1)panel.addView(label("Your phone checks for little notes in the background. It may take a while.",14f,muted))
             }
-            if(inbox.isNotEmpty()){
-                val from=connectedPairs.singleOrNull()?.let { names[it.pairId] }
-                panel.addView(label(if(from==null)"Little notes for you" else "Little notes from "+from,18f,ink,true))
-                inbox.take(12).forEach { note->panel.addView(label(note.kind.message,18f,teal,true)) }
+            if(count>1)panel.addView(label("Background note alerts work with one connection for now. You can check for new notes here.",14f,muted))
+            val visibleNotes=CirclePersonPicker.notesFor(person,inbox)
+            if(visibleNotes.isNotEmpty()&&person!=null){
+                val from=names[person.pairId]
+                panel.addView(label(if(from==null)"Little notes for you" else "Little notes from "+CirclePersonPicker.label(person,connectedPairs,names),18f,ink,true))
+                visibleNotes.take(12).forEach { note->panel.addView(label(note.kind.message,18f,teal,true)) }
             }
         }
         if(count==0&&CircleNoteAlerts.enabled(this)){
