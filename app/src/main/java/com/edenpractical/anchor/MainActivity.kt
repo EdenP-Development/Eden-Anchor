@@ -2987,7 +2987,7 @@ class MainActivity : Activity() {
                 val cover=LinearLayout(this).apply {
                     orientation=LinearLayout.VERTICAL
                     background=surface(coverColor,12,Color.rgb(196,215,210))
-                    setPadding(dp(10),dp(2),dp(8),dp(5))
+                    setPadding(dp(8),dp(2),dp(6),dp(if(pages==0) 2 else 5))
                 }
                 val open=button(label,false,action).apply {
                     gravity=Gravity.START or Gravity.CENTER_VERTICAL
@@ -3003,8 +3003,12 @@ class MainActivity : Activity() {
                     layoutParams=LinearLayout.LayoutParams(-1,-2)
                 }
                 cover.addView(open)
-                cover.addView(text(if(pages==0) "No pages yet" else "$pages "+if(pages==1) "page" else "pages",13f,muted).apply {
+                // Empty covers are compact; their zero count is still announced by the open button.
+                // Only populated books need a visible count. Keep the full title as a wrapping button.
+                if(pages>0)cover.addView(text("$pages "+if(pages==1) "page" else "pages",13f,muted).apply {
                     setPadding(dp(52),0,dp(8),dp(2))
+                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    setOnClickListener { action() }
                 })
                 parent.addView(cover,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(6) })
             }
