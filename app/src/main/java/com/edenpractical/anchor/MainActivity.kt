@@ -2366,6 +2366,20 @@ class MainActivity : Activity() {
         invite.addView(text(if(BuildConfig.CIRCLE_ORIGIN.isEmpty())"Private invitations aren't ready yet. You can still send a text." else "Send a heart, say I love you, or invite someone you care about.",14f,muted))
         invite.addView(button("Little notes & invitations"){startActivity(Intent(this,CircleInviteActivity::class.java))})
         val people=SupportPeople.read(data)
+        val reminderSettings=runCatching { ConnectionReminderStore.read(data) }
+        val reminders=reminderSettings.getOrDefault(emptyList())
+        if(reminderSettings.isFailure)content.addView(text("Catch-up reminders couldn't be opened. Your other tools still work.",14f,warningInk))
+        if(reminders.any { it.enabled } && !ConnectionReminders.notificationsAvailable(this)) {
+            val status=card()
+            status.addView(text("Catch-up notifications are off",16f,ink,true))
+            status.addView(button("Turn on catch-up notifications",false) {
+                if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),1)
+                else openReminderSetting(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE,packageName)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID,ConnectionReminders.CHANNEL))
+            })
+        }
         if(people.isEmpty()) {
             val empty=card(fill=soft)
             empty.addView(text("Someone on your mind?",20f,ink,true))
@@ -2392,12 +2406,101 @@ class MainActivity : Activity() {
                     panel.addView(text("No phone number saved.",14f,muted))
                     panel.addView(button("Add a phone number",false){supportPersonEditor(person)})
                 }
+                if(reminderSettings.isSuccess) {
+                    val chosen=reminders.filter { it.personId==person.id }
+                    if(chosen.isEmpty() && reminders.size<ConnectionReminderStore.LIMIT) {
+                        panel.addView(rowLink("Set a catch-up reminder"){connectionReminderEditor(person.id,null)}.apply {
+                            contentDescription="Set a catch-up reminder for "+person.name
+                        })
+                    }
+                    chosen.forEach { item ->
+                        panel.addView(text(if(item.enabled) localTime(item.at.hour,item.at.minute)+" • "+daysLabel(item.days) else "Catch-up reminder paused",14f,accent,true))
+                        panel.addView(text(item.prompt.label,14f,muted))
+                        val row=flexibleRow()
+                        row.addView(button("Start conversation",false){confirmReachPerson(item.prompt,person.id,false)},flexibleSlot())
+                        row.addView(button("Edit reminder",false){connectionReminderEditor(person.id,item.id)},flexibleSlot(true,true))
+                        panel.addView(row)
+                    }
+                }
             }
             content.addView(button("+ Add someone",false){supportPersonEditor(null)})
         }
         content.addView(text("Connected notes and regular texts are separate. Choose what you want to send.",14f,muted))
         content.addView(button("Support people",false){supportSituation=null;openTab("Support people")})
     }
+    private fun connectionReminderEditor(personId:String,existingId:String?) {
+        val person=SupportPeople.read(data).firstOrNull { it.id==personId }?:return
+        val settings=runCatching { ConnectionReminderStore.read(data) }.getOrElse {
+            Toast.makeText(this,"Couldn't open catch-up reminders.",Toast.LENGTH_SHORT).show();return
+        }
+        val existing=settings.firstOrNull { it.id==existingId && it.personId==personId }
+        if(existingId!=null && existing==null)return
+        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(12)) }
+        wrap.addView(text("A little time to catch up. It's just a reminder for you; nothing is sent.",15f,muted))
+        val choices=listOf(ReachNeed.DAY_SHARE,ReachNeed.DAY_ASK,ReachNeed.DAY_BOTH)
+        wrap.addView(text("What would you like to talk about?",15f,ink,true))
+        val prompt=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,choices.map { it.label })
+            setSelection(choices.indexOf(existing?.prompt?:ReachNeed.DAY_BOTH).coerceAtLeast(0))
+            minimumHeight=dp(48)
+        }
+        wrap.addView(prompt)
+        var time=existing?.at?:LocalTime.of(18,0)
+        wrap.addView(text("Time",15f,ink,true))
+        val timeButton=button(localTime(time.hour,time.minute),false){}
+        timeButton.setOnClickListener {
+            TimePickerDialog(this,{_,h,m->time=LocalTime.of(h,m);timeButton.text=localTime(h,m)},time.hour,time.minute,
+                android.text.format.DateFormat.is24HourFormat(this)).show()
+        }
+        wrap.addView(timeButton)
+        var days=existing?.days?:DailyTask.ALL_DAYS
+        wrap.addView(text("Repeat on",15f,ink,true))
+        val dayButton=button(daysLabel(days),false){}
+        dayButton.setOnClickListener {
+            val weekdays=DayOfWeek.entries
+            val selected=weekdays.map { it in days }.toBooleanArray()
+            val picker=AlertDialog.Builder(this).setTitle("Which days?")
+                .setMultiChoiceItems(weekdays.map { it.getDisplayName(java.time.format.TextStyle.FULL,resources.configuration.locales[0]) }.toTypedArray(),selected){_,index,checked->selected[index]=checked}
+                .setNegativeButton("Cancel",null).setPositiveButton("Done",null).create()
+            picker.setOnShowListener {
+                picker.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val next=weekdays.filterIndexed { index,_->selected[index] }.toSet()
+                    if(next.isEmpty())Toast.makeText(this,"Choose at least one day.",Toast.LENGTH_SHORT).show()
+                    else {days=next;dayButton.text=daysLabel(days);picker.dismiss()}
+                }
+            }
+            picker.show()
+        }
+        wrap.addView(dayButton)
+        val enabled=CheckBox(this).apply { text="Remind me";isChecked=existing?.enabled?:true;minHeight=dp(48);setTextColor(ink) }
+        wrap.addView(enabled)
+        wrap.addView(text("If your phone delays a reminder too long, I'll skip it. Missing one won't count against you.",14f,muted))
+        val builder=AlertDialog.Builder(this).setTitle("Catch up with "+person.name)
+            .setView(ScrollView(this).apply { addView(wrap) }).setNegativeButton("Cancel",null).setPositiveButton("Save",null)
+        if(existing!=null)builder.setNeutralButton("Remove",null)
+        val dialog=builder.create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val reminder=ConnectionReminder(existing?.id?:UUID.randomUUID().toString(),personId,choices[prompt.selectedItemPosition],time,days,enabled.isChecked)
+                if(persist { ConnectionReminderStore.write(it,reminder) }) {
+                    if(runCatching { ConnectionReminders.refresh(this,reminder.id) }.isFailure)
+                        Toast.makeText(this,"Saved, but the reminder couldn't be scheduled. Reopen Anchor to try again.",Toast.LENGTH_LONG).show()
+                    dialog.dismiss();render()
+                }
+            }
+            if(existing!=null)dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                AlertDialog.Builder(this).setMessage("Remove this catch-up reminder? You can still talk whenever you like.")
+                    .setNegativeButton("Keep it",null).setPositiveButton("Remove"){_,_->
+                        if(persist { ConnectionReminderStore.remove(it,existing.id) }) {
+                            runCatching { ConnectionReminders.cancel(this,existing.id,true) }
+                            dialog.dismiss();render()
+                        }
+                    }.show()
+            }
+        }
+        dialog.show()
+    }
+
     private fun chooseEverydayConversation(personId:String?=null) {
         val choices=listOf(ReachNeed.DAY_SHARE,ReachNeed.DAY_ASK,ReachNeed.DAY_BOTH)
         val person=personId?.let { id -> SupportPeople.read(data).firstOrNull { it.id==id } }
@@ -2548,7 +2651,14 @@ class MainActivity : Activity() {
         if(existing!=null) builder.setNeutralButton("Remove") { _,_ ->
             AlertDialog.Builder(this).setTitle("Remove this profile?").setMessage("This removes only this person's profile from your plan.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
-                    if(persist { copy -> SupportPeople.remove(copy,existing.id);Accountability.clearForPerson(copy,existing.id) }) { refreshSupportReminders();render() }
+                    var removedReminders=emptyList<String>()
+                    if(persist { copy ->
+                        removedReminders=ConnectionReminderStore.removeForPerson(copy,existing.id)
+                        SupportPeople.remove(copy,existing.id);Accountability.clearForPerson(copy,existing.id)
+                    }) {
+                        removedReminders.forEach { id->runCatching { ConnectionReminders.cancel(this,id,true) } }
+                        refreshSupportReminders();render()
+                    }
                 }.show()
         }
         val dialog=builder.create()

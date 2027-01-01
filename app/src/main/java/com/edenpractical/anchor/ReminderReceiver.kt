@@ -41,7 +41,7 @@ object Reminders {
             else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,millis,p)
         } catch (_: SecurityException) { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,millis,p) }
     }
-    fun rebuild(context: Context) { PrivateStore.tasks(PrivateStore(context).read()).forEach { schedule(context,it) };AppointmentReminders.rebuild(context) }
+    fun rebuild(context: Context) { PrivateStore.tasks(PrivateStore(context).read()).forEach { schedule(context,it) };AppointmentReminders.rebuild(context);runCatching { ConnectionReminders.rebuild(context) } }
     fun notificationsAvailable(context: Context): Boolean {
         channel(context)
         val manager=context.getSystemService(NotificationManager::class.java)
@@ -82,6 +82,7 @@ object Reminders {
     }
     fun receive(context: Context, intent: Intent) {
         if(intent.action==AppointmentReminders.ACTION) {AppointmentReminders.receive(context,intent);return}
+        if(intent.action==ConnectionReminders.ACTION) {ConnectionReminders.receive(context,intent);return}
         if(intent.action == TEST_ACTION) {
             val id=intent.getStringExtra(ReminderTestReceipt.EXTRA_ID)?:return
             val receipt=ReminderTestReceipt.read(context)?:return
