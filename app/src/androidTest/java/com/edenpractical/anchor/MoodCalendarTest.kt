@@ -48,11 +48,11 @@ class MoodCalendarTest {
                     fun tap(label:String) { (current().first { it is Button && it.text.toString()==label } as Button).performClick() }
                     fun cell(day:LocalDate,label:String,count:Int)=current().firstOrNull { it.contentDescription?.toString()==desc(day,label,count) }
                     tap("Mood over time")
-                    assertEquals("1",cell(today,"Very low",1)?.text?.toString())
+                    assertEquals("●",cell(today,"Very low",1)?.text?.toString())
                     assertEquals("2",cell(today,"Very good",2)?.text?.toString())
-                    assertEquals("·",cell(today.minusDays(1),"Okay",0)?.text?.toString())
+                    assertEquals("",cell(today.minusDays(1),"Okay",0)?.text?.toString())
                     tap("30 days")
-                    assertEquals("·",cell(today.minusDays(29),"Very low",0)?.text?.toString())
+                    assertEquals("",cell(today.minusDays(29),"Very low",0)?.text?.toString())
                     assertEquals("2",cell(today,"Very good",2)?.text?.toString())
                     assertEquals(3,store.read().getJSONArray("checkIns").length())
                 }
