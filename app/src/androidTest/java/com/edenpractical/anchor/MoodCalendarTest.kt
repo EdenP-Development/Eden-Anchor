@@ -2,6 +2,7 @@ package com.edenpractical.anchor
 
 import android.content.Intent
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.view.WindowManager
 import android.view.inspector.WindowInspector
 import android.view.View
@@ -104,6 +105,72 @@ class MoodCalendarTest {
                     }
                 } finally { i.runOnMainSync { activity.finish() };i.waitForIdleSync() }
             }
+        } finally {
+            store.write(original)
+            val editor=prefs.edit()
+            if(previous==null)editor.remove("allow_screenshots") else editor.putBoolean("allow_screenshots",previous)
+            editor.commit()
+        }
+    }
+
+    @Test fun breakdownCanReplaceTimelineAndFollowsSelectedDateRange() {
+        val i=InstrumentationRegistry.getInstrumentation()
+        val ctx=i.targetContext
+        val store=PrivateStore(ctx)
+        val original=store.read()
+        val prefs=ctx.getSharedPreferences("anchor_screen_privacy",0)
+        val previous=prefs.all["allow_screenshots"] as? Boolean
+        val zone=ZoneId.systemDefault()
+        val today=LocalDate.now(zone)
+        val instant=today.atTime(12,0).atZone(zone).toInstant()
+        val fixture=JSONObject()
+        CheckInRecords.save(fixture,1,"",instant)
+        CheckInRecords.save(fixture,5,"",instant.plusSeconds(1))
+        CheckInRecords.save(fixture,5,"",instant.plusSeconds(2))
+        CheckInRecords.save(fixture,3,"",today.minusDays(14).atTime(12,0).atZone(zone).toInstant())
+        fun labels(view:View):List<TextView> = when(view) {
+            is TextView -> listOf(view)
+            is ViewGroup -> (0 until view.childCount).flatMap { labels(view.getChildAt(it)) }
+            else -> emptyList()
+        }
+        try {
+            store.write(fixture)
+            // The screenshot contains only this synthetic fixture; restore the local preference afterward.
+            ScreenPrivacy.setAllowed(ctx,true)
+            val activity=i.startActivitySync(Intent(ctx,MainActivity::class.java)
+                .putExtra("anchor_tab","History").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            try {
+                i.waitForIdleSync()
+                i.runOnMainSync {
+                    fun current()=labels(activity.window.decorView)
+                    fun tap(label:String)=current().single { it is Button && it.text.toString()==label }.performClick()
+                    fun has(label:String)=current().any { it.text.toString()==label }
+                    tap("Mood over time")
+                    assertTrue(has("Mood timeline"))
+                    tap("Show feelings breakdown")
+                    assertTrue(has("Feelings breakdown"))
+                    assertFalse(has("Mood timeline"))
+                    assertTrue(has("Very low • 1 check-in"))
+                    assertTrue(has("Very good • 2 check-ins"))
+                    assertTrue(has("Okay • 0 check-ins"))
+                    assertTrue(has("Daily feelings"))
+                    tap("30 days")
+                    assertTrue(has("4 check-ins"))
+                    assertTrue(has("Okay • 1 check-in"))
+                    assertTrue(has("Feelings breakdown"))
+                }
+                i.waitForIdleSync()
+                ParcelFileDescriptor.AutoCloseInputStream(
+                    i.uiAutomation.executeShellCommand("screencap -p /data/local/tmp/anchor-mood-breakdown.png")
+                ).use { it.readBytes() }
+                i.runOnMainSync {
+                    fun current()=labels(activity.window.decorView)
+                    current().single { it is Button && it.text.toString()=="Show mood timeline" }.performClick()
+                    assertTrue(current().any { it.text.toString()=="Mood timeline" })
+                    assertFalse(current().any { it.text.toString()=="Feelings breakdown" })
+                    assertEquals(fixture.toString(),store.read().toString())
+                }
+            } finally { i.runOnMainSync { activity.finish() };i.waitForIdleSync() }
         } finally {
             store.write(original)
             val editor=prefs.edit()
