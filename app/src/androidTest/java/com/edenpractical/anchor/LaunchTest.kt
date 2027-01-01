@@ -110,7 +110,11 @@ class LaunchTest {
                     before("Example first task","Quick check-in")
                     before("Quick check-in","Example later task")
                     before("Example later task","Example appointment")
-                    before("Example later task","Focus mode")
+                    // Focus and schedule shortcuts deliberately precede the remaining routine,
+                    // while the next task and support access still come first.
+                    before("Example first task","Focus mode")
+                    before("Focus mode","Example later task")
+                    before("Manage schedule","Example later task")
                     find(activity.window.decorView,"Plan")!!.performClick()
                     val plan=labels(activity.window.decorView)
                     assertTrue(plan.indexOf("My safety plan") in 0 until plan.indexOf("My warning signs"))

@@ -105,7 +105,11 @@ class QuickReachOutTest {
         val prior=store.read()
         val fixture=JSONObject()
         SupportPeople.write(fixture,SupportPerson("fixture-first","Example first",phone="5550100"))
-        SupportPeople.write(fixture,SupportPerson("fixture-second","Example second",phone="5550101"))
+        SupportPeople.write(fixture,SupportPerson("fixture-second","Example second",phone="5550101",
+            relationship="Example trusted person",
+            strengths="Synthetic support note. ".repeat(28),
+            boundaries="Synthetic guidance note. ".repeat(28),
+            availability="Synthetic availability note. ".repeat(28)))
         try {
             store.write(fixture)
             val activity=i.startActivitySync(Intent(ctx,MainActivity::class.java)
@@ -135,6 +139,22 @@ class QuickReachOutTest {
                 assertTrue(option.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
                     || option.parent?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)==true)
                 waitText("Reach out to Example second")
+                // The long profile cannot push actions out of the initially visible dialog.
+                for(label in listOf("Write a text","Call","Choose someone else")) {
+                    val action=waitText(label)
+                    assertTrue("Contact action must be visible: "+label,action.isVisibleToUser)
+                    val bounds=android.graphics.Rect();action.getBoundsInScreen(bounds)
+                    assertTrue("Contact action must have usable bounds: "+label,bounds.height()>=i.targetContext.resources.displayMetrics.density*44)
+                }
+                val about=waitText("About this person")
+                assertTrue(about.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+                waitText("What helps")
+                val hide=waitText("Hide contact notes")
+                assertTrue(hide.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+                val write=waitText("Write a text")
+                assertTrue(write.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+                waitText("Let's find the words")
+                // Back cancels the internal draft; no real SMS/dialer is launched.
                 i.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                 i.waitForIdleSync()
                 assertEquals(fixture.toString(),store.read().toString())

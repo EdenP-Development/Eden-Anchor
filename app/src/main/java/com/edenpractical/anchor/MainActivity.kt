@@ -55,7 +55,7 @@ class MainActivity : Activity() {
     private var lastExact: Boolean? = null
     private var showRecorded = false
     private var historyFilter = 0
-    private val expandedUpcoming = mutableSetOf<String>()
+    private val expandedRoutineRows = mutableSetOf<String>()
     private var moodDays = 7
     private var supportSituation:SupportSituation? = null
     private var scheduledCheckIn: Pair<String,LocalDate>? = null
@@ -357,6 +357,10 @@ class MainActivity : Activity() {
             links.addView(rowLink("My circle"){openTab("My circle")},flexibleSlot())
             links.addView(rowLink("Write a page"){openTab("My notebooks");if(JournalEntries.read(data).size<JournalEntries.MAX_ENTRIES)journalEditor(null)},flexibleSlot(true,true))
             panel.addView(links)
+            val routineTools=flexibleRow()
+            routineTools.addView(rowLink(focusLabel){openTab("Focus")},flexibleSlot())
+            if(allTasks.isNotEmpty())routineTools.addView(rowLink("Manage schedule"){scheduleList()},flexibleSlot(true,true))
+            panel.addView(routineTools)
         }
         val pending=tasks.filter { status(it)=="UNCONFIRMED" }
         val recordedTasks=tasks.filter { status(it)!="UNCONFIRMED" }
@@ -449,39 +453,46 @@ class MainActivity : Activity() {
         if(pending.size>1) {
             groupHeading("The rest of today")
             val rest=pending.drop(1)
-            // Overdue items retain their full actions. Future items use compact expandable rows.
-            rest.filter { !it.occurrence(day,now.zone).isAfter(now) }.forEach { taskCard(it) }
+            val overdue=rest.filter { !it.occurrence(day,now.zone).isAfter(now) }
             val future=rest.filter { it.occurrence(day,now.zone).isAfter(now) }
-            if(future.isNotEmpty()) {
-                val upcoming=card()
-                upcoming.addView(text("Later today",16f,ink,true))
-                val keys=future.map { it.key(day) }.toSet()
-                expandedUpcoming.retainAll(keys)
-                future.forEach { task ->
+            // Keep short schedules immediately actionable. Large backlogs get one readable
+            // expandable row per item, not a wall of repeated buttons.
+            val compactOverdue=overdue.size>3
+            val compact=(if(compactOverdue) overdue else emptyList())+future
+            expandedRoutineRows.retainAll(compact.map { it.key(day) }.toSet())
+            fun compactGroup(label:String,items:List<DailyTask>,waiting:Boolean) {
+                if(items.isEmpty())return
+                val panel=card()
+                panel.addView(text(label,16f,ink,true))
+                items.forEach { task ->
                     val key=task.key(day)
-                    val label=localTime(task.hour,task.minute)+" • "+task.title
+                    val title=localTime(task.hour,task.minute)+" • "+task.title
                     val details=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
                     lateinit var toggle:Button
                     fun sync() {
-                        val expanded=key in expandedUpcoming
+                        val expanded=key in expandedRoutineRows
                         details.visibility=if(expanded) View.VISIBLE else View.GONE
                         toggle.isSelected=expanded
-                        toggle.contentDescription=label+if(expanded) ", expanded. Collapse details" else ", collapsed. Expand details"
+                        toggle.contentDescription=title+(if(waiting) ", waiting for your answer" else ", upcoming")+
+                            (if(expanded) ", expanded. Collapse details" else ", collapsed. Expand details")
                         val icon=AnchorIcon(if(expanded) "ChevronUp" else "ChevronDown",muted,dp(18))
                         icon.setBounds(0,0,dp(18),dp(18))
                         toggle.setCompoundDrawablesRelative(null,null,icon,null)
                     }
-                    toggle=rowLink(label) {
-                        if(!expandedUpcoming.add(key))expandedUpcoming.remove(key)
+                    toggle=rowLink(title) {
+                        if(!expandedRoutineRows.add(key))expandedRoutineRows.remove(key)
                         sync()
                     }
-                    upcoming.addView(toggle)
+                    panel.addView(toggle)
                     taskCard(task,parent=details)
-                    upcoming.addView(details)
+                    panel.addView(details)
                     sync()
                 }
-            } else expandedUpcoming.clear()
-        } else expandedUpcoming.clear()
+            }
+            if(compactOverdue)compactGroup("Waiting for your answer (${overdue.size})",overdue,true)
+            else overdue.forEach { taskCard(it) }
+            compactGroup("Later today",future,false)
+        } else expandedRoutineRows.clear()
         if(tasks.isNotEmpty() && pending.isEmpty()) {
             val done=card()
             done.addView(text("You checked in on everything today",18f,ink,true))
@@ -493,7 +504,6 @@ class MainActivity : Activity() {
             })
             if(showRecorded) recordedTasks.forEach { taskCard(it) }
         }
-        if(allTasks.isNotEmpty())content.addView(rowLink("Manage schedule"){scheduleList()})
         // Longer-term tools and appointments remain available without competing with the next task.
         AppointmentNotebook.next(data,now.toLocalDateTime())?.let { upcoming ->
             val panel=card()
@@ -502,15 +512,18 @@ class MainActivity : Activity() {
             panel.addView(text(appointmentTime(upcoming),15f,muted))
             panel.addView(button("Appointments & refills",false) { openTab("Appointments") })
         }
-        groupHeading("Everyday tools")
-        val tools=card()
-        tools.addView(rowLink(focusLabel) { openTab("Focus") })
-        if(data.optBoolean("showConsistency",true)) {
-            val streak=consistencySummary(false)
-            val label=if(streak.current==0) "See my progress" else "${streak.current} day check-in streak"
-            tools.addView(rowLink(label) { openTab("Consistency") })
+        val showProgress=data.optBoolean("showConsistency",true)
+        val showBalance=BalancePreferences.selection(data).isNotEmpty()
+        if(showProgress||showBalance) {
+            groupHeading("Everyday tools")
+            val tools=card()
+            if(showProgress) {
+                val streak=consistencySummary(false)
+                val label=if(streak.current==0) "See my progress" else "${streak.current} day check-in streak"
+                tools.addView(rowLink(label) { openTab("Consistency") })
+            }
+            if(showBalance) tools.addView(rowLink("My Balance") { openTab("My Balance") })
         }
-        if(BalancePreferences.selection(data).isNotEmpty()) tools.addView(rowLink("My Balance") { openTab("My Balance") })
         PersonalAnchors.preview(data,day)?.let { note ->
             val panel=card(fill=soft)
             panel.addView(text(note.kind.label,13f,accent,true))
@@ -2279,22 +2292,52 @@ class MainActivity : Activity() {
     }
     private fun confirmReachPerson(need:ReachNeed,id:String,everyone:Boolean) {
         val person=SupportPeople.read(data).firstOrNull { it.id==id }?:return
-        val detail=listOf(
-            person.relationship,
-            if(person.strengths.isNotBlank()) "What helps: "+person.strengths else "",
-            if(person.boundaries.isNotBlank()) "Keep in mind: "+person.boundaries else "",
-            if(person.availability.isNotBlank()) "Availability: "+person.availability else ""
-        ).filter { it.isNotBlank() }.joinToString("\n\n")
-        val builder=AlertDialog.Builder(this).setTitle("Reach out to "+person.name)
-            .setMessage(listOf(detail,"If they're not available, you can choose someone else.").filter { it.isNotBlank() }.joinToString("\n\n"))
-            .setNegativeButton("Choose someone else") { _,_ -> chooseReachPerson(need,everyone) }
+        // Long personal profiles must never push contact actions into a clipped
+        // platform button bar. Keep actions first and let the notes expand below.
+        val wrap=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(12))
+        }
+        val scroll=ScrollView(this).apply { addView(wrap) }
+        val dialog=AlertDialog.Builder(this).setTitle("Reach out to "+person.name).setView(scroll).create()
+        if(person.relationship.isNotBlank())wrap.addView(text(person.relationship,14f,muted).apply {
+            maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
+        })
         if(SupportContactActions.available(person.phone)) {
-            builder.setPositiveButton("Write a text") { _,_ -> editReachMessage(need,id,everyone) }
-                .setNeutralButton("Call") { _,_ ->
-                    runCatching { SupportPeople.read(store.read()).firstOrNull { it.id==id } }.getOrNull()?.takeIf { it.phone==person.phone }?.let { openSupportDialer(it.phone) }
-                }
-        } else builder.setMessage(listOf(detail,"No phone number is saved for this person. You can contact them in your usual way or choose someone else.").filter { it.isNotBlank() }.joinToString("\n\n"))
-        builder.show()
+            wrap.addView(button("Write a text") { dialog.dismiss();editReachMessage(need,id,everyone) })
+            wrap.addView(button("Call",false) {
+                dialog.dismiss()
+                runCatching { SupportPeople.read(store.read()).firstOrNull { it.id==id } }.getOrNull()
+                    ?.takeIf { it.phone==person.phone }?.let { openSupportDialer(it.phone) }
+            })
+        } else wrap.addView(text("No phone number is saved. You can contact them in your usual way.",14f,muted))
+        wrap.addView(button("Choose someone else",false) { dialog.dismiss();chooseReachPerson(need,everyone) })
+        val sections=listOf("Relationship" to person.relationship,"What helps" to person.strengths,
+            "Keep in mind" to person.boundaries,"Availability" to person.availability)
+            .filter { it.second.isNotBlank() }
+        if(sections.isNotEmpty()) {
+            val details=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;visibility=View.GONE }
+            sections.forEach { (heading,body) ->
+                details.addView(text(heading,15f,ink,true).apply { setPadding(0,dp(8),0,0) })
+                details.addView(text(body,15f,ink))
+            }
+            var expanded=false
+            lateinit var toggle:Button
+            toggle=rowLink("About this person") {
+                expanded=!expanded
+                details.visibility=if(expanded) View.VISIBLE else View.GONE
+                toggle.text=if(expanded) "Hide contact notes" else "About this person"
+                toggle.contentDescription=if(expanded) "Hide contact notes, expanded" else "About this person, collapsed"
+                val icon=AnchorIcon(if(expanded) "ChevronUp" else "ChevronDown",muted,dp(18))
+                icon.setBounds(0,0,dp(18),dp(18));toggle.setCompoundDrawablesRelative(null,null,icon,null)
+            }
+            toggle.contentDescription="About this person, collapsed"
+            val icon=AnchorIcon("ChevronDown",muted,dp(18))
+            icon.setBounds(0,0,dp(18),dp(18));toggle.setCompoundDrawablesRelative(null,null,icon,null)
+            wrap.addView(toggle)
+            wrap.addView(details)
+        }
+        wrap.addView(button("Not now",false) { dialog.dismiss() })
+        dialog.show()
     }
     private fun editReachMessage(need:ReachNeed,id:String,everyone:Boolean) {
         val person=SupportPeople.read(data).firstOrNull { it.id==id }?:return
