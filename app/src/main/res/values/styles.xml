@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Eden Anchor</string>
+    <string name="app_name">Anchor</string>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item><item name="android:colorAccent">#126D70</item>
         <item name="android:windowLightStatusBar">true</item><item name="android:statusBarColor">#F5FAF9</item>
