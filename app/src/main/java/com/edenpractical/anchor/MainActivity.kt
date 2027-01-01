@@ -1588,6 +1588,7 @@ class MainActivity : Activity() {
         dialog.show()
     }
     private fun finishReminder(t:DailyTask) {
+        AttentionReminders.cancelForTask(this,t.id)
         getSystemService(NotificationManager::class.java).cancel(t.id,1)
         try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Response saved; reminder rescheduling failed.",Toast.LENGTH_LONG).show() }
     }
