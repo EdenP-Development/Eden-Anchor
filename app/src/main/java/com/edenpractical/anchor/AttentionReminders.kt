@@ -33,6 +33,10 @@ object AttentionReminders {
     }
     fun cancel(context: Context) {
         context.getSystemService(NotificationManager::class.java).cancel(TAG, 1)
+        prefs(context).edit().remove("activeTask").apply()
+    }
+    fun cancelForTask(context: Context, taskId: String) {
+        if (prefs(context).getString("activeTask", null) == taskId) cancel(context)
     }
 
     internal fun eligible(data: JSONObject, task: DailyTask, day: LocalDate, scheduled: Long,
@@ -71,7 +75,7 @@ object AttentionReminders {
                 .addAction(Notification.Action.Builder(null, "Review my routine", open).build())
                 .build()
             manager.notify(TAG, 1, notice)
-            prefs(context).edit().putLong("lastPosted", at).apply()
+            prefs(context).edit().putLong("lastPosted", at).putString("activeTask", task.id).apply()
             manager.cancel(task.id, 1)
             true
         } catch (_: Exception) { false }
