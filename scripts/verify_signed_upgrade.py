@@ -34,6 +34,7 @@ def shell(*args):
 def dump():
     for _ in range(4):
         try:
+            shell("rm", "-f", "/data/local/tmp/anchor-upgrade.xml")
             shell("uiautomator", "dump", "/data/local/tmp/anchor-upgrade.xml")
             root = ET.fromstring(shell("cat", "/data/local/tmp/anchor-upgrade.xml"))
             return list(root.iter("node"))
@@ -73,6 +74,32 @@ def fill(index, value):
     tap_node(fields[index])
     shell("input","text",value)
     time.sleep(.3)
+
+def fill_named(hint, value):
+    # Use the actual field hint rather than its changing visible index.
+    # A dialog's scroll viewport can clip a multiline field after title entry.
+    for _ in range(7):
+        nodes = dump()
+        for n in nodes:
+            a = n.attrib
+            if a.get("class") == "android.widget.EditText" and hint in (a.get("text"),a.get("hint"),a.get("content-desc")):
+                x1,y1,x2,y2 = bounds(n)
+                if x2>x1 and y2>y1:
+                    tap_node(n)
+                    shell("input","text",value)
+                    time.sleep(.5)
+                    return
+        scrollers = [n for n in nodes if n.attrib.get("scrollable")=="true" and bounds(n)[3]-bounds(n)[1]>100]
+        if scrollers:
+            x1,y1,x2,y2 = bounds(scrollers[-1])
+            shell("input","swipe",str((x1+x2)//2),str(y1+(y2-y1)*4//5),
+                  str((x1+x2)//2),str(y1+(y2-y1)//5),"450")
+        time.sleep(.5)
+    # Only synthetic CI UI is inspected. Print concise diagnostics, not screenshots.
+    print("Synthetic dialog nodes:", [(n.attrib.get("class"),n.attrib.get("text"),
+           n.attrib.get("content-desc"),n.attrib.get("bounds")) for n in dump()
+           if n.attrib.get("text") or n.attrib.get("class")=="android.widget.EditText"],flush=True)
+    raise RuntimeError("Expected editable field unavailable: "+hint)
 
 def hide_keyboard():
     state=shell("dumpsys","input_method")
@@ -122,16 +149,21 @@ def main():
     require("Success" in adb("install",PAIRS[0][0],timeout=180), "Old APK install failed")
     first=installed(100214)
     checkin("AnchorUpgradeMood214")
+    print("PASS old check-in saved and cold reopened",flush=True)
     start("Add task")
     seek("Add routine",True,True)
     fill(0,"AnchorUpgradeRoutine214")
     hide_keyboard()
     seek("Save",True,True)
+    start("Today")
+    seek("AnchorUpgradeRoutine214",scroll=True)
+    print("PASS old routine saved and cold reopened",flush=True)
     start("My notebooks")
     seek("Write a page",True,True)
-    fill(0,"AnchorUpgradePage214")
+    fill_named("Title (optional)","AnchorUpgradePage214")
     hide_keyboard()
-    fill(1,"AnchorUpgradeBody214")
+    seek("Save page")
+    fill_named("Write what\u0027s on your mind…","AnchorUpgradeBody214")
     hide_keyboard()
     seek("Save page",True,True)
     check_records()
