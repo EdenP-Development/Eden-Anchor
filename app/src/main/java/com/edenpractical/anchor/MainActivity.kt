@@ -327,15 +327,9 @@ class MainActivity : Activity() {
     private fun finishStarterWelcome() {
         starterWelcomePrefs.edit().putBoolean("finished",true).apply()
     }
-    private fun starterWelcomeCard() {
-        val welcome=card(fill=soft)
-        welcome.addView(text("Welcome to Eden Anchor",24f,ink,true).apply {
-            typeface=Typeface.create("serif",Typeface.BOLD)
-            if(Build.VERSION.SDK_INT>=28)isAccessibilityHeading=true
-        })
-        welcome.addView(text("Let's make this notebook yours.",16f,muted))
-        welcome.addView(button("Set up my notebook"){startMyNotebook()})
+    private fun starterWelcomeActions(welcome:LinearLayout) {
         welcome.addView(button("Import a starter profile",false){chooseStarterProfile()})
+        welcome.addView(button("Set up my notebook",false){startMyNotebook()})
         welcome.addView(button("Restore my notebook",false){chooseNotebookRestore()})
         welcome.addView(rowLink("I'll set it up later"){finishStarterWelcome();render()})
     }
@@ -372,7 +366,7 @@ class MainActivity : Activity() {
         support.addView(button("Reach out",false){quickReachOut()},flexibleSlot())
         support.addView(button("My safety plan",false){openTab("My safety plan")},flexibleSlot(true,true))
         content.addView(support,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) })
-        if(showStarterWelcome()) starterWelcomeCard()
+        val offerWelcome=showStarterWelcome()
         val allTasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
         val tasks=allTasks.filter { it.occursOn(day) }
         fun status(t:DailyTask)=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
@@ -434,8 +428,8 @@ class MainActivity : Activity() {
         if(allTasks.isEmpty()) {
             val empty=card()
             val introduction=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-            introduction.addView(text("One thing at a time",20f,ink,true))
-            introduction.addView(text("What would make today a little easier? Let's start there.",15f,muted))
+            introduction.addView(text(if(offerWelcome) "Welcome to Eden Anchor" else "One thing at a time",20f,ink,true))
+            introduction.addView(text(if(offerWelcome) "Let's make this notebook yours." else "What would make today a little easier? Let's start there.",15f,muted))
             if(stackRows()) empty.addView(introduction) else {
                 val introRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
                 introRow.addView(introduction,LinearLayout.LayoutParams(0,-2,1f))
@@ -447,6 +441,7 @@ class MainActivity : Activity() {
                 empty.addView(introRow)
             }
             empty.addView(button("+ Add your first task") { addTask() })
+            if(offerWelcome) starterWelcomeActions(empty)
             empty.addView(button("Choose an example",false) { examples() })
         }
         fun taskCard(t:DailyTask,highlight:Boolean=false,parent:LinearLayout=content) {
