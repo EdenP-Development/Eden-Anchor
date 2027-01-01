@@ -569,6 +569,10 @@ class MainActivity : Activity() {
         status.addView(button(if(enabled) "Turn off focus" else "Turn on focus",!enabled) {
             if(persist { FocusMode.setEnabled(it,!enabled) }) render()
         })
+        val preview=card(fill=soft)
+        preview.addView(text("Before you scroll",18f,ink,true))
+        preview.addView(text("Try out a little reminder before getting distracted. This is a preview; it doesn't look at or interrupt other apps yet.",14f,muted))
+        preview.addView(button("Preview a reminder",false) { focusNudgePreview() })
         val choices=card()
         choices.addView(text("Which tasks matter to you?",18f,ink,true))
         choices.addView(text("Choose what you want help remembering. Even 'skipped' or 'unsure' is a real answer. Pausing focus won't stop your usual reminders.",14f,muted))
@@ -588,6 +592,23 @@ class MainActivity : Activity() {
             choices.addView(checkbox)
         }
         content.addView(button("Back to today",false) { openTab("Today") })
+    }
+    private fun focusNudgePreview() {
+        val phrases=FocusNudgeCopy.phrases(PersonalAnchors.tone(data))
+        var index=0
+        val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(12)) }
+        val dialog=AlertDialog.Builder(this).setTitle("Before you scroll").setView(ScrollView(this).apply { addView(wrap) }).create()
+        wrap.addView(text("Preview only",13f,accent,true))
+        val message=text(phrases[index],19f,ink,true)
+        val panel=card(wrap,fill=soft)
+        panel.addView(message)
+        wrap.addView(button("Review my routine") { dialog.dismiss();openTab("Today") })
+        wrap.addView(button("Continue anyway",false) { dialog.dismiss() })
+        wrap.addView(button("Try another wording",false) {
+            index=(index+1)%phrases.size
+            message.text=phrases[index]
+        })
+        dialog.show()
     }
     private fun addTask() { openTab("Add task") }
     private fun taskSetup() {
