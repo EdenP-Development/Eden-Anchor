@@ -39,6 +39,7 @@ jobs:
           gradle --no-daemon :app:assembleRelease -PanchorVersionCode=100123 -PanchorVersionName=0.1.123
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/release/app-release-unsigned.apk > /tmp/anchor-version.txt
           grep -F "package: name='com.edenpractical.anchor' versionCode='100123' versionName='0.1.123'" /tmp/anchor-version.txt
+          grep -Fx "application-label:'Anchor'" /tmp/anchor-version.txt
       - name: Verify signed-release invitation association
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree app/build/outputs/apk/release/app-release-unsigned.apk AndroidManifest.xml > /tmp/anchor-link-manifest.txt
