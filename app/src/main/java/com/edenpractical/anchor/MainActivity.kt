@@ -162,6 +162,12 @@ class MainActivity : Activity() {
         text=value; textSize=size; setTextColor(color); setPadding(0,dp(2),0,dp(2))
         if(bold) setTypeface(typeface,Typeface.BOLD)
     }
+    private fun routineStatusTag(label:String,foreground:Int,fill:Int)=text(label,13f,foreground,true).apply {
+        background=surface(fill,10)
+        setPadding(dp(10),dp(5),dp(10),dp(5))
+        gravity=Gravity.CENTER
+        layoutParams=LinearLayout.LayoutParams(-2,-2).apply { bottomMargin=dp(4) }
+    }
     private fun button(label: String, primary: Boolean = true, action: () -> Unit) = Button(this).apply {
         text=label; isAllCaps=false; textSize=15f; minHeight=dp(48);minWidth=0;minimumWidth=0
         setTextColor(if(primary) Color.WHITE else accent)
@@ -414,12 +420,19 @@ class MainActivity : Activity() {
         if(tasks.isNotEmpty()) {
             val summary=flexibleRow()
             summary.addView(text("$recorded of ${tasks.size} recorded",14f,muted,true),flexibleSlot())
-            summary.addView(text(if(dueCount>0) "$dueCount to review" else "No tasks due",13f,accent,true),flexibleSlot(false,true))
+            summary.addView(routineStatusTag(if(dueCount>0) "$dueCount to review" else "No tasks due",
+                if(dueCount>0) warningInk else accent,if(dueCount>0) warningFill else soft),flexibleSlot(false,true))
             content.addView(summary)
             content.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {
-                max=tasks.size; this.progress=recorded; progressTintList=ColorStateList.valueOf(accent)
+                val track=surface(Color.rgb(208,228,224),8)
+                val fill=android.graphics.drawable.ScaleDrawable(surface(accent,8),Gravity.START,1f,-1f)
+                progressDrawable=android.graphics.drawable.LayerDrawable(arrayOf(track,fill)).apply {
+                    setId(0,android.R.id.background);setId(1,android.R.id.progress)
+                }
+                setPadding(0,0,0,0)
+                max=tasks.size; this.progress=recorded
                 contentDescription="$recorded of ${tasks.size} recorded"
-                layoutParams=LinearLayout.LayoutParams(-1,dp(6)).apply { topMargin=dp(4);bottomMargin=dp(10) }
+                layoutParams=LinearLayout.LayoutParams(-1,dp(10)).apply { topMargin=dp(5);bottomMargin=dp(12) }
             })
         }
         if(tasks.isEmpty() && allTasks.isNotEmpty()) {
@@ -450,7 +463,8 @@ class MainActivity : Activity() {
             val state=status(t); val due=t.occurrence(day,now.zone)
             val tile=card(parent,fill=if(highlight) soft else paper)
             if(highlight) tile.background=surface(soft,18,accent)
-            if(highlight) tile.addView(text(if(due.isAfter(now)) "Next up" else "Time to check in",13f,if(due.isAfter(now)) accent else warningInk,true))
+            if(highlight) tile.addView(routineStatusTag(if(due.isAfter(now)) "Next up" else "Time to check in",
+                if(due.isAfter(now)) accent else warningInk,if(due.isAfter(now)) paper else warningFill))
             val row=flexibleRow()
             val labels=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
             labels.addView(text(localTime(t.hour,t.minute)+" • "+kindLabel(t.kind),14f,muted))
@@ -467,7 +481,12 @@ class MainActivity : Activity() {
                 })
             }
             val display=if(state=="UNCONFIRMED") { if(due.isAfter(now)) "Upcoming" else "Waiting for your answer" } else statusLabel(state)
-            if(!highlight || state!="UNCONFIRMED") tile.addView(text(display,15f,if(state in listOf("COMPLETE","TAKEN")) accent else muted,true))
+            if(!highlight || state!="UNCONFIRMED") {
+                val affirmative=state in listOf("COMPLETE","TAKEN")
+                val waiting=state=="UNCONFIRMED" && !due.isAfter(now)
+                tile.addView(routineStatusTag(display,if(affirmative) accent else if(waiting) warningInk else muted,
+                    if(affirmative) soft else if(waiting) warningFill else canvas))
+            }
             val rule=Accountability.read(data,t.id)
             val supporter=rule?.let { Accountability.recipient(data,it) }
             if(rule!=null && supporter!=null && state=="UNCONFIRMED") {
@@ -537,7 +556,7 @@ class MainActivity : Activity() {
             compactGroup("Later today",future,false)
         } else expandedRoutineRows.clear()
         if(tasks.isNotEmpty() && pending.isEmpty()) {
-            val done=card()
+            val done=card(fill=soft)
             done.addView(text("You checked in on everything today",18f,ink,true))
             done.addView(text("You made time to check in today. If anything changes, you can update your answers.",15f,muted))
         }
