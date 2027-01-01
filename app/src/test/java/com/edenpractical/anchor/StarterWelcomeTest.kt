@@ -19,4 +19,10 @@ class StarterWelcomeTest {
         assertFalse(StarterWelcome.shouldOffer(0,0,false,false))
         assertFalse(StarterWelcome.shouldOffer(10,0,false,false))
     }
+    @Test fun profileImportRoutesOnlySelectedTaskDraftsToReview() {
+        assertEquals("Add task",StarterWelcome.importDestination(true,true))
+        assertEquals("Today",StarterWelcome.importDestination(true,false))
+        assertEquals("Today",StarterWelcome.importDestination(false,true))
+        assertEquals("Today",StarterWelcome.importDestination(false,false))
+    }
 }
