@@ -36,7 +36,7 @@ class CompactNotebookShelfTest {
         try {
             store.write(fixture)
             val activity=i.startActivitySync(Intent(ctx,MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("anchor_tab","Journal"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("anchor_tab","My notebooks"))
             try {
                 i.waitForIdleSync()
                 i.runOnMainSync {
