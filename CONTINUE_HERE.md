@@ -1,5 +1,11 @@
 # Current Eden Anchor handoff
 
+## Current integration candidate — 2027-01-01 (Central time)
+
+- Main frozen at `28d7bd7917b0d057441d84450cc2c1d39a16e986`; hub compared identical at `308de481d01a8f6d2c785910f78b16de703390b0`. Latest signed internal build 100298, successful run 53184877815, artifact 18419509426. Physical install-over is still an acceptance item.
+- Candidate branch `feat/anchor-ux-attention-integration` carries #159 compact mood input and haptic feedback, #160 routine progress and status cues, #161 optional feelings breakdown and screenshot check, and #162 device-local opt-in attention follow-ups with matching-task dismissal correction at e9e802951d92b76a64b308b5a0e35ab8c23c22d1. Original PR runs 53182344826, 53182605828, 53183535832 and 53185259791 passed; #162 correction run 53187298297 requires read-back. All ten non-MainActivity files matched exact source blobs; fourteen MainActivity hunks applied uniquely on frozen main, combined code read back at 32a2288145a603a4ba7545cfa49d7e56754b7af3. Cumulative CI, review, synthetic visual inspection, main CI and signing gates remain. No app monitoring, forced interruptions, or new sensitive permissions in this integration.
+- After a single verified signed successor, prioritize real, mutually authorized Circle pairing and two-device delivery (offline/reconnect, revocation, permission and push validation). Hosted Cloudflare v5 and synthetic tests are not evidence of real enrollment or delivery. Only then build explicitly shared notes and couple widgets (#115/#147); do not put private records, real contacts, screenshots, or keys in public source. No new paid services or deployment needed for this candidate.
+
 ## Latest checkpoint — 2027-01-01 (Central time)
 
 This supersedes all earlier pending status lines. Live receipts: [#153](https://github.com/EdenP-Development/Eden-Anchor/issues/153), [#115](https://github.com/EdenP-Development/Eden-Anchor/issues/115).
