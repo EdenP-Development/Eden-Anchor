@@ -104,6 +104,8 @@ jobs:
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-populated-today.png qa-output/screens/Today-populated.png
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-recorded-today.png qa-output/screens/Today-recorded.png
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-mood-history.png qa-output/screens/Mood-history.png
+            adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-mood-breakdown.png qa-output/screens/Mood-breakdown.png
+            test -s qa-output/screens/Mood-breakdown.png
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-support-people.png qa-output/screens/Support-people.png
             adb -s "$ANDROID_SERIAL" pull /data/local/tmp/anchor-my-circle.png qa-output/screens/My-circle.png
             test -s qa-output/screens/My-circle.png
