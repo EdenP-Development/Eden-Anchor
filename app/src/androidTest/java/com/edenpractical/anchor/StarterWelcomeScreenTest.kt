@@ -2,6 +2,10 @@ package com.edenpractical.anchor
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.view.WindowManager
+import android.view.inspector.WindowInspector
+import android.widget.CheckBox
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -68,6 +72,66 @@ class StarterWelcomeScreenTest {
             val editor=prefs.edit()
             if(hadFlag)editor.putBoolean("finished",previousFlag) else editor.remove("finished")
             assertTrue(editor.commit())
+        }
+    }
+
+    @Test fun profileReviewProtectsPreviewAndRequiresASelection() {
+        // Inspect the actual dialog window using a public Android 10+ API.
+        if(Build.VERSION.SDK_INT < 29)return
+        val i=InstrumentationRegistry.getInstrumentation()
+        val ctx=i.targetContext
+        val store=PrivateStore(ctx)
+        val previous=store.read()
+        val privacy=ctx.getSharedPreferences("anchor_screen_privacy",0)
+        val previousPrivacy=privacy.all["allow_screenshots"] as? Boolean
+        val welcome=ctx.getSharedPreferences("anchor-welcome",0)
+        val previousWelcome=welcome.all["finished"] as? Boolean
+        val profile=StarterProfiles.parse("""{"schema":"eden-anchor-starter-v1","name":"Synthetic profile","tasks":[{"id":"sample","kind":"ROUTINE","title":"Synthetic routine"}]}""")
+        try {
+            for(allowed in listOf(false,true)) {
+                store.write(JSONObject())
+                ScreenPrivacy.setAllowed(ctx,allowed)
+                val activity=i.startActivitySync(Intent(ctx,MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("anchor_tab","Today"))
+                try {
+                    i.waitForIdleSync()
+                    i.runOnMainSync {
+                        // Exercise the actual post-picker review with a synthetic, validated profile.
+                        MainActivity::class.java.getDeclaredMethod("reviewStarterProfile",StarterProfile::class.java)
+                            .apply { isAccessible=true }.invoke(activity,profile)
+                    }
+                    i.waitForIdleSync()
+                    i.runOnMainSync {
+                        val root=WindowInspector.getGlobalWindowViews().first { view ->
+                            labels(view).any { it.text.toString()=="Review starter profile" }
+                        }
+                        val flags=(root.layoutParams as WindowManager.LayoutParams).flags
+                        assertEquals(!allowed,(flags and WindowManager.LayoutParams.FLAG_SECURE)!=0)
+                        val views=labels(root)
+                        val name=views.single { it is CheckBox && it.text.toString()=="Name" } as CheckBox
+                        val tasks=views.single { it is CheckBox && it.text.toString()=="Unscheduled draft reminders" } as CheckBox
+                        val add=views.single { it.text.toString()=="Add selected" }
+                        assertTrue(add.isEnabled)
+                        name.isChecked=false;tasks.isChecked=false
+                        assertFalse(add.isEnabled)
+                        assertEquals(0,store.read().length())
+                        name.isChecked=true
+                        assertTrue(add.isEnabled)
+                        add.performClick()
+                        assertEquals("Synthetic profile",PreferredName.read(store.read()))
+                        assertTrue(StarterDrafts.read(store.read()).isEmpty())
+                        assertTrue(PrivateStore.tasks(store.read()).isEmpty())
+                    }
+                } finally { i.runOnMainSync { activity.finish() }; i.waitForIdleSync() }
+            }
+        } finally {
+            store.write(previous)
+            val p=privacy.edit()
+            if(previousPrivacy==null)p.remove("allow_screenshots") else p.putBoolean("allow_screenshots",previousPrivacy)
+            assertTrue(p.commit())
+            val w=welcome.edit()
+            if(previousWelcome==null)w.remove("finished") else w.putBoolean("finished",previousWelcome)
+            assertTrue(w.commit())
         }
     }
 }
