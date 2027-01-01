@@ -354,7 +354,9 @@ class MainActivity : Activity() {
                 }
             }
         }
+        if(!ScreenPrivacy.allows(this))dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
+        if(!ScreenPrivacy.allows(this))dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
     private fun today() {
         val day=LocalDate.now()
@@ -1283,17 +1285,24 @@ class MainActivity : Activity() {
             .setView(ScrollView(this).apply { addView(wrap) })
             .setNegativeButton("Cancel",null).setPositiveButton("Add selected",null).create()
         dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val add=dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            fun updateSelection() { add.isEnabled=selected.values.any { it.isChecked } }
+            selected.values.forEach { toggle -> toggle.setOnCheckedChangeListener { _,_ -> updateSelection() } }
+            updateSelection()
+            add.setOnClickListener {
                 val chosen=selected.filterValues { it.isChecked }.keys
-                if(chosen.isEmpty()) { dialog.dismiss();return@setOnClickListener }
+                if(chosen.isEmpty()) return@setOnClickListener
                 if(persist { StarterProfiles.apply(it,profile,chosen) }) {
                     finishStarterWelcome()
                     dialog.dismiss()
                     Toast.makeText(this,"Starter suggestions added where there was room. Existing entries stayed.",Toast.LENGTH_LONG).show()
-                    openTab("Add task")
+                    openTab(StarterWelcome.importDestination(StarterSection.TASKS in chosen,StarterDrafts.read(data).isNotEmpty()))
                 }
             }
-        };dialog.show()
+        }
+        if(!ScreenPrivacy.allows(this))dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.show()
+        if(!ScreenPrivacy.allows(this))dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
     private fun showGuide() {
         AlertDialog.Builder(this).setTitle("A little guide to Anchor")
