@@ -48,8 +48,9 @@ class StarterWelcomeScreenTest {
                     val views=labels(activity.window.decorView)
                     assertEquals(fresh,views.any { it.text.toString()=="Welcome to Eden Anchor" })
                     if(fresh) {
-                        for(label in listOf("Set up my notebook","Import a starter profile","Restore my notebook","I'll set it up later"))
+                        for(label in listOf("Create my profile","Import a starter profile","Restore my notebook","I'll set it up later"))
                             assertTrue(views.any { it.text.toString()==label })
+                        assertTrue(views.indexOfFirst { it.text.toString()=="Create my profile" } in 0 until views.indexOfFirst { it.text.toString()=="My routine" })
                         views.single { it.text.toString()=="I'll set it up later" }.performClick()
                         assertFalse(labels(activity.window.decorView).any { it.text.toString()=="Welcome to Eden Anchor" })
                     }
