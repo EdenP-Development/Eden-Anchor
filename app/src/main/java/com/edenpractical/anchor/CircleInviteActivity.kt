@@ -348,13 +348,15 @@ class CircleInviteActivity:Activity() {
     private fun share(link:CircleInviteLink) {
         try {codec?.let { startActivity(it.shareIntent(link)) }}catch(_:Exception){status="Couldn't open sharing. Try again."}
     }
-    private fun reload() { loadValuesThenRender() }
-    private fun loadValuesThenRender() {
+    private fun reload() { loadValuesThenRender(refreshPendingAfterLoad=true) }
+    private fun loadValuesThenRender(refreshPendingAfterLoad:Boolean=false) {
         runOperation({ val t=System.currentTimeMillis();val s=circleStore?:error("Unavailable")
             CircleViewState(it.isEnrolled(),s.pairs(t),it.pendingInvites(),s.inbox(t),s.labels(t)) }) { snap->
             if(snap!=null){enrolled=snap.enrolled;connectedPairs=snap.pairs;count=connectedPairs.size;pending=snap.pending;inbox=snap.inbox;names=snap.names}
             else status="Couldn't open your connections. Try again later."
-            render()
+            if(snap!=null&&refreshPendingAfterLoad&&incoming==null&&setup==null&&pending.isNotEmpty()){
+                refreshPendingInvitations()
+            }else render()
         }
     }
     private fun <T> runOperation(work:(CircleConnectionController)->T,done:(T?)->Unit) {
