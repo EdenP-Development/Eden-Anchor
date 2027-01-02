@@ -46,6 +46,23 @@ internal class CircleInviteLinkCodec(origin:String) {
             CircleSetupLink(code)
         } catch(_:Exception){null}
     }
+    /** Pasted text is user-entered, not a network request. Support our exact share
+     * wording and complete opaque codes; do not repair/trust arbitrary URLs. */
+    private fun enteredLink(value:String):String? {
+        if(value.length>512)return null
+        return value.trim().removePrefix("I'd like to connect with you on Eden Anchor. ").trim()
+    }
+    fun decodeEnteredInvite(value:String):CircleInviteLink? {
+        val entered=enteredLink(value)?:return null
+        val parts=entered.split('.')
+        if(parts.size==2&&parts.all { id.matches(it) })return CircleInviteLink(parts[0],parts[1])
+        return decode(entered)
+    }
+    fun decodeEnteredSetup(value:String):CircleSetupLink? {
+        val entered=enteredLink(value)?:return null
+        if(id.matches(entered))return CircleSetupLink(entered)
+        return decodeSetup(entered)
+    }
     /** Use with an explicit user tap. Android chooser sends nothing itself. */
     fun shareIntent(invite:CircleInviteLink):Intent=Intent.createChooser(
         Intent(Intent.ACTION_SEND).setType("text/plain")
