@@ -7,6 +7,7 @@ const CODE=/^[a-f0-9]{8}$/;
 // one-use invitation credential, not the legacy comparison code.
 const FRIEND_ALPHABET="0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export const isFriendCode=x=>typeof x==="string"&&/^[0-9A-HJKMNP-TV-Z]{10}$/.test(x);
+export const isDisplayName=x=>typeof x==="string"&&x.length<=32&&x===x.trim()&&!/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(x);
 export const isProfileCode=x=>typeof x==="string"&&/^P-[0-9A-HJKMNP-TV-Z]{10}$/.test(x);
 function randomFriendCode(){
   const b=crypto.getRandomValues(new Uint8Array(10));
@@ -33,6 +34,7 @@ export class CirclePairing {
       code_hash TEXT PRIMARY KEY, invite_id TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL)`));
     this.db.transaction(()=>{
       this.db.run("CREATE TABLE IF NOT EXISTS circle_profiles (device TEXT PRIMARY KEY,code TEXT NOT NULL UNIQUE)");
+      this.db.run("CREATE TABLE IF NOT EXISTS circle_profile_names (device TEXT PRIMARY KEY,display_name TEXT NOT NULL)");
       this.db.run("CREATE TABLE IF NOT EXISTS circle_profile_requests (id TEXT PRIMARY KEY,sender TEXT NOT NULL,recipient TEXT NOT NULL,low TEXT NOT NULL,high TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('pending','declined','active')),expires INTEGER NOT NULL,UNIQUE(low,high))");
     });
     this.db.transaction(()=>this.db.run(`CREATE TABLE IF NOT EXISTS circle_web_pending (
@@ -45,10 +47,24 @@ export class CirclePairing {
     const candidate="P-"+randomFriendCode();
     return this.#auth(token,now,actor=>{
       const existing=this.db.get("SELECT code FROM circle_profiles WHERE device=?",actor);
-      if(existing)return {result:"profile",profileCode:existing.code};
+      if(existing){
+        const name=this.db.get("SELECT display_name FROM circle_profile_names WHERE device=?",actor)?.display_name;
+        return {result:"profile",profileCode:existing.code,...(name?{displayName:name}:{})};
+      }
       if(this.db.get("SELECT 1 FROM circle_profiles WHERE code=?",candidate))return {result:"limited"};
       this.db.run("INSERT INTO circle_profiles(device,code) VALUES (?,?)",actor,candidate);
       return {result:"profile",profileCode:candidate};
+    });
+  }
+  // Optional alias only; no name lookup and no notebook content.
+  async setProfileName({token,now,displayName}){
+    if(!isDisplayName(displayName))return denied();
+    return this.#auth(token,now,actor=>{
+      const profile=this.db.get("SELECT code FROM circle_profiles WHERE device=?",actor);
+      if(!profile)return denied();
+      if(displayName)this.db.run("INSERT INTO circle_profile_names(device,display_name) VALUES (?,?) ON CONFLICT(device) DO UPDATE SET display_name=excluded.display_name",actor,displayName);
+      else this.db.run("DELETE FROM circle_profile_names WHERE device=?",actor);
+      return {result:"profile",profileCode:profile.code,...(displayName?{displayName}:{})};
     });
   }
   async requestFriend({token,now,profileCode,consent}){
@@ -80,8 +96,12 @@ export class CirclePairing {
         if(!this.registry.isActiveDeviceInTransaction(other,now))continue;
         const pair=row.state==="active"?this.db.get("SELECT state,revision FROM circle_pairs WHERE id=?",row.id):null;
         if(row.state==="active"&&pair?.state!=="active")continue;
-        requests.push({requestId:row.id,profileCode:row.code,direction:row.sender===actor?"outgoing":"incoming",
-          state:row.state,...(pair?{pairId:row.id,revision:pair.revision}:{})});
+        const incoming=row.recipient===actor;
+        // A sender may see the recipient name only after acceptance. The recipient
+        // can see the name the sender chose to share with their pending request.
+        const name=(row.state==="active"||(row.state==="pending"&&incoming))?this.db.get("SELECT display_name FROM circle_profile_names WHERE device=?",other)?.display_name:null;
+        requests.push({requestId:row.id,profileCode:row.code,direction:incoming?"incoming":"outgoing",
+          state:row.state,...(name?{displayName:name}:{}),...(pair?{pairId:row.id,revision:pair.revision}:{})});
       }
       return {result:"requests",requests};
     });
@@ -266,4 +286,3 @@ export class CirclePairing {
     });
   }
 }
-
