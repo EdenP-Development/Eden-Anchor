@@ -70,6 +70,8 @@ class MainActivity : Activity() {
     private val saveStarterGuideRequest=2205
     private val saveNotebookRequest=2206
     private val restoreNotebookRequest=2207
+    private val saveStarterProfileRequest=2208
+    private var pendingStarterExport:ByteArray?=null
     private var restoringNotebook=false
     private var exportingNotebook=false
     private var importingMemory=false
@@ -1031,6 +1033,7 @@ class MainActivity : Activity() {
         val profile=card()
         profile.addView(text("Starter profiles",18f,ink,true))
         profile.addView(rowLink("Import a starter profile") { chooseStarterProfile() })
+        profile.addView(rowLink("Export my profile") { chooseStarterExport() })
         profile.addView(rowLink("Reset starter setup") { resetStarterProfile() })
         profile.addView(text("Only available before you start recording. This does not reset the whole app.",14f,muted))
         val privacy=card()
@@ -1254,6 +1257,51 @@ class MainActivity : Activity() {
                     render()
                 }
             }.show()
+    }
+    private fun chooseStarterExport() {
+        if(!ready || pendingStarterExport!=null)return
+        val wrap=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
+        wrap.addView(text("Save your setup for another phone. This file is not password-protected and may contain private text. For your full history and a protected backup, use Keep a copy of my notebook.",15f,ink))
+        val labels=linkedMapOf(
+            StarterSection.NAME to "My name",StarterSection.PLAN to "My personal plan",
+            StarterSection.PEOPLE to "Support people (no phone numbers)",
+            StarterSection.ANCHORS to "My anchors",
+            StarterSection.TASKS to "Routines and medication suggestions",
+            StarterSection.RESOURCES to "Resources",StarterSection.JOURNAL to "Notebooks, reference pages and writing ideas")
+        val checks=linkedMapOf<StarterSection,CheckBox>()
+        wrap.addView(button("Select all",false){checks.values.forEach { it.isChecked=true }})
+        labels.forEach { (section,label) ->
+            val check=CheckBox(this).apply {text=label;minHeight=dp(48);setTextColor(ink)}
+            checks[section]=check;wrap.addView(check)
+        }
+        wrap.addView(text("Recorded journal entries, check-in history, phone permissions and friend connections are not included.",14f,muted))
+        val dialog=AlertDialog.Builder(this).setTitle("Export my profile")
+            .setView(ScrollView(this).apply {addView(wrap)})
+            .setNegativeButton("Cancel",null).setPositiveButton("Choose where to save",null).create()
+        dialog.setOnShowListener {
+            val save=dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            fun refresh(){save.isEnabled=checks.values.any { it.isChecked }}
+            checks.values.forEach { it.setOnCheckedChangeListener { _,_->refresh() } };refresh()
+            save.setOnClickListener {
+                val bytes=runCatching { StarterProfileExport.build(data,checks.filterValues { it.isChecked }.keys) }.getOrNull()
+                if(bytes==null) {
+                    Toast.makeText(this,"This selection is empty, too large or contains conflicting items. Try fewer sections or keep a notebook backup.",Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                pendingStarterExport=bytes
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        type="application/json";addCategory(Intent.CATEGORY_OPENABLE)
+                        putExtra(Intent.EXTRA_TITLE,StarterProfileExport.FILE_NAME)
+                    },saveStarterProfileRequest)
+                    dialog.dismiss()
+                } catch (_:Exception) {
+                    pendingStarterExport=null
+                    Toast.makeText(this,"Couldn't open a place to save your profile.",Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        dialog.show()
     }
     private fun chooseStarterProfile() {
         AlertDialog.Builder(this).setTitle("Make this notebook yours")
@@ -1668,6 +1716,23 @@ class MainActivity : Activity() {
         }
         if(requestCode==starterProfileRequest) {
             if(resultCode==RESULT_OK && ready) result?.data?.let { readStarterProfile(it) }
+            return
+        }
+        if(requestCode==saveStarterProfileRequest) {
+            val bytes=pendingStarterExport;pendingStarterExport=null
+            if(resultCode==RESULT_OK) {
+                val uri=result?.data
+                if(bytes==null || uri?.scheme!="content") {
+                    Toast.makeText(this,"Profile was not saved. Please try exporting again.",Toast.LENGTH_LONG).show()
+                } else Thread({
+                    val saved=runCatching {
+                        contentResolver.openOutputStream(uri,"wt")?.use { it.write(bytes) } ?: error("No output")
+                    }.isSuccess
+                    runOnUiThread {
+                        if(!isFinishing && !isDestroyed) Toast.makeText(this,if(saved)"Your profile is saved." else "Couldn't save the profile. Try another location.",Toast.LENGTH_LONG).show()
+                    }
+                },"anchor-profile-save").start()
+            }
             return
         }
         if(requestCode==saveStarterGuideRequest) {
