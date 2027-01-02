@@ -43,12 +43,14 @@ try{
   let launchError,diagnostic="";
   chrome.on("error",e=>{launchError=e});chrome.stderr.on("data",data=>{diagnostic=(diagnostic+data.toString()).slice(-2000)});
   let port;
-  for(let i=0;i<100&&!port;i++){
+  // Hosted runners may take longer to start Chrome. Keep the gate bounded and
+  // expose startup-only diagnostics if the browser never becomes available.
+  for(let i=0;i<300&&!port;i++){
     if(launchError||chrome.exitCode!==null)throw new Error("Chrome launch failed: "+(launchError?.message||diagnostic));
     try{port=Number((await readFile(join(profile,"DevToolsActivePort"),"utf8")).split("\n")[0])}catch{}
     if(!port)await delay(100);
   }
-  if(!port)throw new Error("Chrome debugging endpoint unavailable");
+  if(!port)throw new Error("Chrome debugging endpoint unavailable after 30s; stderr: "+diagnostic);
   let target;
   for(let i=0;i<100&&!target;i++){
     const r=await fetch("http://127.0.0.1:"+port+"/json/list",{signal:AbortSignal.timeout(3000)});
