@@ -158,4 +158,49 @@ class CirclePairingClientTest {
         assertEquals(CirclePairOutcome.UNCONFIRMED,client.createRequest(credential,true).outcome)
         assertEquals(CirclePairOutcome.UNCONFIRMED,client.acceptCode(credential,"7K3MP82VND",true).outcome)
     }
+    @Test fun profileResponsesRejectWrongRouteAndMismatchedAcceptance() {
+        val client=CirclePairingClient(CirclePairTransport { route,_,_->
+            when(route){
+                CirclePairRoute.PROFILE_CODE->reply(200,"profile",JSONObject().put("profileCode","not-a-code"))
+                CirclePairRoute.PROFILE_REQUESTS->reply(200,"requests",JSONObject().put("requests",org.json.JSONArray().put(
+                    JSONObject().put("requestId",id(2)).put("profileCode","P-7K3MP82VND").put("direction","incoming")
+                        .put("state","active").put("pairId",id(3)).put("revision",2))))
+                CirclePairRoute.PROFILE_RESPOND->reply(200,"active",JSONObject().put("pairId",id(3)).put("revision",2))
+                else->reply(200,"profile",JSONObject().put("profileCode","P-7K3MP82VND"))
+            }
+        },{now})
+        assertEquals(CirclePairOutcome.UNCONFIRMED,client.profile(credential).outcome)
+        assertEquals(CirclePairOutcome.UNCONFIRMED,client.profileRequests(credential).outcome)
+        assertEquals(CirclePairOutcome.UNCONFIRMED,client.respondFriend(credential,id(2),true).outcome)
+        assertEquals(CirclePairOutcome.UNCONFIRMED,client.respondFriend(credential,id(3),false).outcome)
+        assertEquals(CirclePairOutcome.UNCONFIRMED,client.requestFriend(credential,"P-7K3MP82VND",true).outcome)
+    }
+    @Test fun profileNamesAreOptionalAndOnlyShownForAuthorizedRequests() {
+        val address="P-7K3MP82VND"
+        var direction="incoming"
+        var name="Example"
+        var calls=0
+        val client=CirclePairingClient(CirclePairTransport { route,_,body->
+            calls++
+            when(route){
+                CirclePairRoute.PROFILE_NAME->reply(200,"profile",JSONObject().put("profileCode",address).apply {
+                    if(body.getString("displayName").isNotBlank())put("displayName",name)
+                })
+                CirclePairRoute.PROFILE_REQUESTS->reply(200,"requests",JSONObject().put("requests",org.json.JSONArray().put(
+                    JSONObject().put("requestId",id(2)).put("profileCode",address).put("direction",direction)
+                        .put("state","pending").put("displayName",name))))
+                else->error("Unexpected route")
+            }
+        },{now})
+        assertEquals(CirclePairOutcome.DENIED,client.setProfileName(credential,"A\nB").outcome)
+        assertEquals(0,calls)
+        assertEquals("Example",client.setProfileName(credential,"Example").displayName)
+        assertEquals(CirclePairOutcome.UNCONFIRMED,client.setProfileName(credential,"Other").outcome)
+        assertNull(client.setProfileName(credential,"").displayName)
+        assertEquals("Example",client.profileRequests(credential).requests.single().displayName)
+        direction="outgoing"
+        assertEquals(CirclePairOutcome.UNCONFIRMED,client.profileRequests(credential).outcome)
+        direction="incoming";name="A\nB"
+        assertEquals(CirclePairOutcome.UNCONFIRMED,client.profileRequests(credential).outcome)
+    }
 }

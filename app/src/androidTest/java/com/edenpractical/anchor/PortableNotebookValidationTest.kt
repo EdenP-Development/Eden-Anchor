@@ -92,4 +92,17 @@ class PortableNotebookValidationTest {
         repeat(CustomNotebooks.LIMIT) { a.put(JSONObject().put("id","fixture-"+it).put("name","Notebook "+it)) }
         reject(d)
     }
+    @Test fun referenceFlagIsStrictAndBackwardCompatible() {
+        val d=JSONObject()
+        val p=StarterPrompt("reference",NotebookKind.OTHER,"Reference","Draft text",reference=true)
+        StarterPrompts.add(d,p)
+        PortableNotebookValidation.validate(d)
+        assertTrue(StarterPrompts.read(d).single().reference)
+        val row=d.getJSONObject("starterPrompts").getJSONObject("reference")
+        row.put("reference","true")
+        assertThrows(Exception::class.java){PortableNotebookValidation.validate(d)}
+        row.remove("reference")
+        PortableNotebookValidation.validate(d)
+        assertFalse(StarterPrompts.read(d).single().reference)
+    }
 }

@@ -33,6 +33,37 @@ internal class CircleConnectionController(private val store:CircleLocalStore,
         } catch(_:Exception) { unknown() }
     }
 
+    /** Explicit opt-in from the profile screen. Return only the public address, never a token. */
+    fun startProfile(consent:Boolean):CirclePairReply=synchronized(lock) {
+        try {
+            if(!consent)return@synchronized denied()
+            if(store.credentialForRequest(clock())==null){
+                val marker=store.enrollmentMarker()?:return@synchronized denied()
+                val response=client.start(true)
+                if(response.outcome!=CirclePairOutcome.ENROLLED)return@synchronized CirclePairReply(response.outcome)
+                val credential=response.credential?:return@synchronized unknown()
+                if(!store.installForMarker(marker,credential,clock()))return@synchronized unknown()
+            }
+            profile()
+        } catch(_:Exception) { unknown() }
+    }
+    fun profile()=withCredential { c->client.profile(c) }
+    fun setProfileName(name:String)=withCredential { c->client.setProfileName(c,name) }
+    fun requestFriend(code:String,consent:Boolean)=withCredential { c->client.requestFriend(c,code,consent) }
+    fun profileRequests()=withCredential { c->
+        val result=client.profileRequests(c)
+        if(result.outcome!=CirclePairOutcome.REQUESTS)return@withCredential result
+        // A request-list entry alone does not activate local message access.
+        for(item in result.requests.filter { it.state=="active" }){
+            val pairId=item.pairId?:return@withCredential unknown()
+            if(refreshAuthenticated(c,pairId).outcome!=CirclePairOutcome.ACTIVE)return@withCredential unknown()
+        }
+        result
+    }
+    fun respondFriend(requestId:String,accept:Boolean)=withCredential { c->
+        establish(c,client.respondFriend(c,requestId,accept))
+    }
+
     fun createLink(consent:Boolean)=rememberRequest { c->client.createLink(c,consent) }
     fun createRequest(consent:Boolean)=rememberRequest { c->client.createRequest(c,consent) }
     private fun rememberRequest(create:(CircleCredential)->CirclePairReply)=withCredential { c->
