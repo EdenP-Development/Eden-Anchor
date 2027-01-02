@@ -4,8 +4,8 @@
   "modules": [
     {
       "name": "circle-device-registry.mjs",
-      "bytes": 9755,
-      "sha256": "6bfce2d1d18f33a536561f5577dc1862cc90fbf7bedd012e006cb5c897ef12b4"
+      "bytes": 10866,
+      "sha256": "63b57e370475b9a08ac9a4ca6a2ddd335e9744b1c01629bb14e48d78c260d88c"
     },
     {
       "name": "circle-ledger.mjs",
@@ -19,13 +19,13 @@
     },
     {
       "name": "circle-pairing-adapter.mjs",
-      "bytes": 6003,
-      "sha256": "9f40fe3ea56feeae5115d5762e5502c423a8ebe1dffa696ec2c408c5da408361"
+      "bytes": 7236,
+      "sha256": "a060a95a6195a818994288f1971259b00e86880f0e5a5483cdd7eae0bc9aa715"
     },
     {
       "name": "circle-pairing.mjs",
-      "bytes": 12955,
-      "sha256": "f67cb9ce87b5e3671b2a3c2f6c3f020645585293d2402c7ac1a1215a9ba92e28"
+      "bytes": 17945,
+      "sha256": "e706d9fde0ef48be224abdb03412e004a1b6571d2f5b063a48d93ebbe7449c39"
     },
     {
       "name": "circle-policy.mjs",
@@ -34,8 +34,8 @@
     },
     {
       "name": "circle-service.mjs",
-      "bytes": 5944,
-      "sha256": "add63206c4326b9f82adf207a27cf2991ebbaf258201b0086f9ed1cb9304ed91"
+      "bytes": 6485,
+      "sha256": "1b7bd15621dab6a83a9351b76e3816d6f5a78003b22c3a6b8c50f3bd4c8f0a06"
     },
     {
       "name": "circle-signal-adapter.mjs",
@@ -64,10 +64,10 @@
     },
     {
       "name": "circle-worker.mjs",
-      "bytes": 1902,
-      "sha256": "32116948a86aaeb22e2792482abc3bc0b3fa535e2e9798265693cf7e64da1600"
+      "bytes": 1997,
+      "sha256": "cba0855ed1eac192d5285421675b6195efdf12b020cb45bd9d75157c25981826"
     }
   ],
-  "totalBytes": 211168,
-  "packageSha256": "fb653df77a133372cddec3a57db466ef80038e8574e7a8d7e7c220eb469f0fb8"
+  "totalBytes": 219138,
+  "packageSha256": "eb156d6dda8042b13b0f3c1a3df58e9479ad12fdbeb483bd0f14a7a55f666ef7"
 }
