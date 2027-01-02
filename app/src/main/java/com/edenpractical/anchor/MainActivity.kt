@@ -749,7 +749,7 @@ class MainActivity : Activity() {
         layout.addView(button("Select all routine suggestions",false) { checks.values.forEach { it.isChecked=true } })
         layout.addView(button("Clear selection",false) { checks.values.forEach { it.isChecked=false } })
         drafts.forEach { d ->
-            val check=CheckBox(this).apply { text=d.title+" • "+localTime(d.hour!!,d.minute!!);setTextColor(ink);minHeight=dp(48) }
+            val check=CheckBox(this).apply { text=d.title+" • "+localTime(d.hour!!,d.minute!!)+" • "+daysLabel(d.days);setTextColor(ink);minHeight=dp(48) }
             checks[d.id]=check;layout.addView(check)
         }
         val dialog=AlertDialog.Builder(this).setTitle("Make a starter routine")
@@ -976,7 +976,7 @@ class MainActivity : Activity() {
             layout.addView(text("Copy the instructions from your prescription or care team. Anchor does not choose doses or tell you what to do about a missed dose.",14f,muted))
         }
         layout.addView(text(if(kind==TaskKind.MEDICATION) "Daily time" else "Time",15f,ink,true));layout.addView(clock)
-        var selectedDays=existing?.days ?: DailyTask.ALL_DAYS
+        var selectedDays=existing?.days ?: starter?.days ?: DailyTask.ALL_DAYS
         if(kind!=TaskKind.MEDICATION) {
             layout.addView(text("Repeat on",15f,ink,true))
             val dayButton=button(daysLabel(selectedDays),false){}
@@ -1329,7 +1329,7 @@ class MainActivity : Activity() {
         group(StarterSection.PEOPLE,"Support people (no phone numbers or sharing)",profile.people.joinToString("\n\n") { listOf(it.name+" — "+it.relationship,it.situations.joinToString { s -> s.label },it.strengths,it.boundaries,it.availability).filter { v -> v.isNotBlank() }.joinToString("\n") })
         group(StarterSection.ANCHORS,"Personal anchors",profile.anchors.joinToString("\n\n") { it.title+": "+it.body })
         group(StarterSection.TASKS,"Unscheduled draft reminders",profile.tasks.joinToString("\n\n") { d ->
-            listOf(d.title,kindLabel(d.kind),d.dose,d.directions,if(d.hour!=null && d.minute!=null) "Suggested: "+localTime(d.hour,d.minute) else "").filter { it.isNotBlank() }.joinToString(" • ")
+            listOf(d.title,kindLabel(d.kind),d.dose,d.directions,if(d.hour!=null && d.minute!=null) "Suggested: "+localTime(d.hour,d.minute)+" • "+daysLabel(d.days) else "").filter { it.isNotBlank() }.joinToString(" • ")
         })
         group(StarterSection.RESOURCES,"Resources",profile.resources.joinToString("\n\n") { listOf(it.title,it.url,it.note).filter { v -> v.isNotBlank() }.joinToString("\n") })
         group(StarterSection.JOURNAL,"Notebooks, reference pages and writing ideas",(profile.notebooks.map { "Notebook: "+it.name }+profile.prompts.map { (if(it.reference)"Reference: " else "Writing idea: ")+it.title+": "+it.prompt }).joinToString("\n\n"))
