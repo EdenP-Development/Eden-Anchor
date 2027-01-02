@@ -110,6 +110,38 @@ test("bootstrap fails closed if absent, invalid, disabled, future or expired or 
   assert.equal((await f.call(redeem,null,body))[0],403);
 });
 
+test("readable first-device setup code requires preapproval and can be used only once",async t=>{
+  const code="START-7K3MP82VND",redeem="/v1/circle/enrollment/redeem";
+  const grant=async(createdAt=now)=>JSON.stringify({codeHash:await codeHash(code),createdAt,expiresAt:createdAt+15*60000});
+  const body={code,consent:true};
+  for(const binding of [undefined,await grant(now-15*60000),await grant(now+1)]){
+    const f=fixture(t,true,binding,null);
+    assert.equal((await f.call(redeem,null,body))[0],403);
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n,0);
+  }
+  const f=fixture(t,true,await grant(),null);
+  assert.equal((await f.call(redeem,null,{code,consent:false}))[0],403);
+  assert.equal((await f.call(redeem,null,{code:"START-7K3MP-82VND",consent:true}))[0],400);
+  assert.equal((await f.call(redeem,null,{code:"START-7K3MP82VNE",consent:true}))[0],403);
+  assert.equal((await f.call("/v1/circle/invite/accept-code-new",null,{friendCode:code,consent:true}))[0],400);
+  const results=await Promise.all([f.call(redeem,null,body),f.call(redeem,null,body)]);
+  assert.deepEqual(results.map(x=>x[0]).sort(),[201,403]);
+  const first=results.find(x=>x[0]===201)[1];
+  f.reopen();
+  assert.equal((await f.call(redeem,null,body))[0],403);
+  const [status,invite]=await f.call("/v1/circle/invite/create-request",first.token,{consent:true});
+  assert.equal(status,200);
+  const [joined,second]=await f.call("/v1/circle/invite/accept-code-new",null,{friendCode:invite.friendCode,consent:true});
+  assert.equal(joined,201);
+  const [,pair]=await f.call("/v1/circle/invite/status",first.token,{inviteId:invite.inviteId});
+  assert.equal((await f.call("/v1/circle/signals/send",first.token,{pairId:pair.pairId,eventId:id(48),kind:"heart",revision:pair.revision,createdAt:now}))[0],202);
+  assert.equal((await f.call("/v1/circle/signals/next",second.token,{}))[1].signal.kind,"heart");
+  const blocked=fixture(t,true,await grant());
+  const [,approved]=await blocked.call("/v1/operator/enrollment/approve",key);
+  assert.equal((await blocked.call(redeem,null,{code:approved.code,consent:true}))[0],201);
+  assert.equal((await blocked.call(redeem,null,body))[0],403);
+});
+
 test("browser companion uses existing Android link and fixed-note wire protocol",async t=>{
   const f=fixture(t);
   const [,grant]=await f.call("/v1/operator/enrollment/approve",key);
