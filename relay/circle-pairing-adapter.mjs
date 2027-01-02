@@ -2,6 +2,7 @@
 // No public Worker binding or operator mint/cancel route. Never log request data.
 import {keys,id,reply,boundedJson} from "./circle-signal-adapter.mjs";
 import {isFriendCode} from "./circle-pairing.mjs";
+import {isSetupCode} from "./circle-device-registry.mjs";
 const prefix="/v1/circle/";
 const schemas=Object.freeze({
   "enrollment/redeem":"code,consent","invite/create":"consent","invite/join":"consent,secret",
@@ -33,7 +34,8 @@ export function makeCirclePairingHandler({registry,ledger,pairing,clock=Date.now
     let body;
     try{body=await boundedJson(request);}catch(e){return reply("invalid",e instanceof RangeError?413:400);}
     if(!keys(body,schemas[route]))return reply("invalid",400);
-    for(const key of ["code","secret","inviteId","pairId"])if(Object.hasOwn(body,key)&&!id(body[key]))return reply("invalid",400);
+    for(const key of ["secret","inviteId","pairId"])if(Object.hasOwn(body,key)&&!id(body[key]))return reply("invalid",400);
+    if(enrollment&&!id(body.code)&&!isSetupCode(body.code))return reply("invalid",400);
     if(Object.hasOwn(body,"friendCode")&&!isFriendCode(body.friendCode))return reply("invalid",400);
     if(Object.hasOwn(body,"consent")&&body.consent!==true)return reply("denied",403);
     if(Object.hasOwn(body,"comparisonCode")&&(typeof body.comparisonCode!=="string"||! /^[a-f0-9]{8}$/.test(body.comparisonCode)))return reply("invalid",400);
