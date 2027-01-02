@@ -174,3 +174,46 @@ test("web recovery enrollment shares native active-device admission cap without 
   assert.equal(await f.registry.revoke(others[0].token,now),true);
   assert.equal((await f.pairing.commitWebInvite({...opts,proof:pending.proof})).result,"connected");
 });
+
+test("friend code and full link are alternate credentials for the same one-use request",async t=>{
+  const f=await fixture(t);
+  const i=await f.pairing.create({token:f.a.token,now,consent:true,link:true,friendCode:true});
+  assert.equal(i.result,"open");
+  assert.match(i.friendCode,/^[0-9A-HJKMNP-TV-Z]{10}$/);
+  assert.equal(i.friendCode.length,10);
+  assert.ok(!JSON.stringify(f.db.prepare("SELECT * FROM circle_friend_codes").get()).includes(i.friendCode));
+  assert.equal((await f.pairing.acceptCode({token:f.a.token,friendCode:i.friendCode,now,consent:true})).result,"denied");
+  assert.equal((await f.pairing.acceptCode({token:f.b.token,friendCode:i.friendCode,now,consent:false})).result,"denied");
+  assert.equal((await f.pairing.acceptCode({token:f.b.token,friendCode:i.friendCode,now,consent:true})).result,"active");
+  assert.equal((await f.pairing.acceptLink({token:f.c.token,inviteId:i.inviteId,secret:i.secret,now,consent:true})).result,"denied");
+  assert.equal((await f.pairing.acceptCode({token:f.c.token,friendCode:i.friendCode,now,consent:true})).result,"denied");
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_friend_codes").get().n,0);
+});
+test("link acceptance, cancellation, expiry and inactive creator invalidate friend codes",async t=>{
+  const f=await fixture(t);
+  const create=()=>f.pairing.create({token:f.a.token,now,consent:true,link:true,friendCode:true});
+  const accept=(i,at=now)=>f.pairing.acceptCode({token:f.c.token,friendCode:i.friendCode,now:at,consent:true});
+  const i=await create();
+  assert.equal((await f.pairing.acceptLink({token:f.b.token,inviteId:i.inviteId,secret:i.secret,now,consent:true})).result,"active");
+  assert.equal((await accept(i)).result,"denied");
+  const cancelled=await create();
+  assert.equal((await f.pairing.cancel({token:f.a.token,inviteId:cancelled.inviteId,now})).result,"cancelled");
+  assert.equal((await accept(cancelled)).result,"denied");
+  const expired=await create();
+  assert.equal((await accept(expired,expired.expiresAt)).result,"denied");
+  const revoked=await create();
+  f.db.prepare("UPDATE circle_devices SET revoked=1 WHERE id=?").run(f.a.deviceId);
+  assert.equal((await accept(revoked)).result,"denied");
+});
+test("concurrent new recipient code and link claims yield only one connection",async t=>{
+  const f=await fixture(t);
+  const i=await f.pairing.create({token:f.a.token,now,consent:true,link:true,friendCode:true});
+  const results=await Promise.all([
+    f.pairing.acceptCode({friendCode:i.friendCode,now,consent:true,newInstall:true}),
+    f.pairing.acceptLink({inviteId:i.inviteId,secret:i.secret,now,consent:true,newInstall:true})
+  ]);
+  assert.equal(results.filter(x=>x.result==="linked").length,1);
+  assert.equal(results.filter(x=>x.result==="denied").length,1);
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_pairs").get().n,1);
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_devices").get().n,4);
+});
