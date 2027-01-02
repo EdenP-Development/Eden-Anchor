@@ -50,6 +50,9 @@ class MyCircleTest {
                 i.waitForIdleSync()
                 i.runOnMainSync {
                     find(a.window.decorView,"My circle",true)!!.performClick()
+                    assertNotNull(find(a.window.decorView,"Anchor friends",false))
+                    assertNotNull(find(a.window.decorView,"Friends & requests",true))
+                    assertNotNull(find(a.window.decorView,"Send a text",false))
                     assertNotNull(find(a.window.decorView,"Synthetic person",false))
                     assertNotNull(find(a.window.decorView,"Send a little note",true))
                     assertNotNull(find(a.window.decorView,"Add a phone number",true))
@@ -68,7 +71,7 @@ class MyCircleTest {
             } finally { i.runOnMainSync { a.finish() } }
         } finally {store.write(prior)}
     }
-    @Test fun routineComesBeforeEverydayToolsAndSettingsAreGrouped() {
+    @Test fun circleIsEasyToFindRoutineStillPrecedesOtherToolsAndSettingsAreGrouped() {
         val i=InstrumentationRegistry.getInstrumentation()
         val ctx=i.targetContext
         val store=PrivateStore(ctx)
@@ -88,16 +91,24 @@ class MyCircleTest {
                     val today=labels(a.window.decorView)
                     fun index(label:String)=today.indexOfFirst { it.text.toString()==label }
                     assertTrue(index("Reach out") in 0 until index("My routine"))
-                    assertTrue(index("My routine") in 0 until index("My circle"))
-                    assertTrue(index("My circle") in 0 until index("Focus mode"))
+                    assertTrue(index("My safety plan") in 0 until index("My circle"))
+                    assertTrue(index("My circle") in 0 until index("My routine"))
+                    assertTrue(index("My routine") in 0 until index("Focus mode"))
+                    assertEquals(1,today.count { it is Button&&it.text.toString()=="My circle" })
                     (today.first { it is Button&&it.text.toString()=="Settings" } as Button).performClick()
                     val settings=labels(a.window.decorView)
                     fun named(label:String)=settings.single { it.text.toString()==label }
                     assertSame(named("Make it yours").parent,named("Reminder settings").parent)
                     assertSame(named("Your notebook").parent,named("Keep a copy of my notebook").parent)
-                    assertSame(named("Starter profiles").parent,named("Reset starter profile").parent)
+                    assertSame(named("Starter profiles").parent,named("Reset starter setup").parent)
                     assertSame(named("Help and updates").parent,named("Updates").parent)
                     assertNotSame(named("Your notebook").parent,named("Starter profiles").parent)
+                    assertNotNull(named("Only available before you start recording. This does not reset the whole app."))
+                    (named("My profile & preferences") as Button).performClick()
+                    val profile=labels(a.window.decorView)
+                    assertTrue(profile.any { it.text.toString()=="My profile" })
+                    assertTrue(profile.any { it is Button && it.text.toString()=="Add a name" })
+                    assertTrue(profile.any { it is Button && it.text.toString()=="My friend code & requests" })
                     assertEquals(fixture.toString(),store.read().toString())
                 }
             } finally {i.runOnMainSync { a.finish() }}

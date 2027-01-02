@@ -79,7 +79,8 @@ internal object PortableNotebookValidation {
         prompts.keys().asSequence().forEach { id ->
             require(id.isNotBlank() && id.length<=80) { "Invalid writing idea ID" }
             val o=row(prompts.opt(id))
-            keys(o,setOf("kind","title","prompt"),setOf("notebookId"))
+            keys(o,setOf("kind","title","prompt"),setOf("notebookId","reference"))
+            bool(o,"reference",true)
             val kind=enumValue<NotebookKind>(string(o,"kind",30,true))
             string(o,"title",JournalEntries.MAX_TITLE,true)
             string(o,"prompt",2000,true)
