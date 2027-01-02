@@ -1330,7 +1330,7 @@ class MainActivity : Activity() {
             listOf(d.title,kindLabel(d.kind),d.dose,d.directions,if(d.hour!=null && d.minute!=null) "Suggested: "+localTime(d.hour,d.minute) else "").filter { it.isNotBlank() }.joinToString(" • ")
         })
         group(StarterSection.RESOURCES,"Resources",profile.resources.joinToString("\n\n") { listOf(it.title,it.url,it.note).filter { v -> v.isNotBlank() }.joinToString("\n") })
-        group(StarterSection.JOURNAL,"Notebook writing prompts",(profile.notebooks.map { "Notebook: "+it.name }+profile.prompts.map { it.title+": "+it.prompt }).joinToString("\n\n"))
+        group(StarterSection.JOURNAL,"Notebooks, reference pages and writing ideas",(profile.notebooks.map { "Notebook: "+it.name }+profile.prompts.map { (if(it.reference)"Reference: " else "Writing idea: ")+it.title+": "+it.prompt }).joinToString("\n\n"))
         wrap.addView(text("Nothing is scheduled until you choose a time. Confirm prescriptions with your care team. Keep this file private; it can contain sensitive information.",14f,muted))
         val connectAfterImport=CheckBox(this).apply {
             text="Get my friend code after import";isChecked=false;minHeight=dp(48);setTextColor(ink)
@@ -3059,6 +3059,8 @@ class MainActivity : Activity() {
     }
     private fun myNotebooks() {
         val entries=JournalEntries.read(data)
+        val starterPages=StarterPrompts.read(data)
+        val references=starterPages.filter { it.reference }
         val custom=CustomNotebooks.read(data)
         val selectedNotebook=custom.firstOrNull { it.id==customNotebookFilter }
         if(selectedNotebook==null)customNotebookFilter=null
@@ -3114,13 +3116,13 @@ class MainActivity : Activity() {
             if(custom.size<CustomNotebooks.LIMIT)own.addView(button("+ New notebook",false){customNotebookEditor(null)})
             if(custom.isEmpty())own.addView(text("Make a notebook for anything that matters to you.",14f,muted))
             custom.forEachIndexed { index,n ->
-                shelfBook(own,n.name,entries.count { it.notebookId==n.id },index) { customNotebookFilter=n.id;notebookFilter=null;showWritingIdeas=false;render() }
+                shelfBook(own,n.name,entries.count { it.notebookId==n.id }+references.count { it.notebookId==n.id },index) { customNotebookFilter=n.id;notebookFilter=null;showWritingIdeas=false;render() }
             }
             val builtIn=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
             content.addView(builtIn)
             groupHeading("More notebooks",builtIn)
             NotebookKind.entries.forEachIndexed { index,kind ->
-                shelfBook(builtIn,kind.label,entries.count { it.kind==kind&&it.notebookId.isBlank() },index) {
+                shelfBook(builtIn,kind.label,entries.count { it.kind==kind&&it.notebookId.isBlank() }+references.count { it.kind==kind&&it.notebookId.isBlank() },index) {
                     notebookFilter=kind;customNotebookFilter=null;showWritingIdeas=false;render()
                 }
             }
@@ -3137,8 +3139,8 @@ class MainActivity : Activity() {
         find.addView(button(if(notebookQuery.isBlank()) "Find a page" else "Change search",false){notebookSearch(false)},flexibleSlot())
         if(notebookQuery.isNotBlank())find.addView(button("Clear search",false){notebookQuery="";render()},flexibleSlot(true,true))
         content.addView(find)
-        val prompts=StarterPrompts.read(data).filter {
-            if(selectedNotebook!=null) it.notebookId==selectedNotebook.id else if(notebookFilter!=null) it.notebookId.isBlank()&&it.kind==notebookFilter else false
+        val prompts=starterPages.filter {
+            !it.reference&&(if(selectedNotebook!=null) it.notebookId==selectedNotebook.id else if(notebookFilter!=null) it.notebookId.isBlank()&&it.kind==notebookFilter else false)
         }
         if(inBook && prompts.isNotEmpty()) {
             val panel=card(fill=soft)
@@ -3152,10 +3154,33 @@ class MainActivity : Activity() {
                 })
             }
         }
+        val scopedReferences=if(paperFilter)emptyList() else references.filter {
+            if(selectedNotebook!=null)it.notebookId==selectedNotebook.id
+            else notebookFilter==null||(it.notebookId.isBlank()&&it.kind==notebookFilter)
+        }
+        val visibleReferences=StarterPrompts.searchReferences(scopedReferences,custom,notebookQuery)
+        if(visibleReferences.isNotEmpty()){
+            groupHeading("Reference pages")
+            visibleReferences.forEach { p->
+                val tile=card()
+                tile.addView(text(p.title,18f,ink,true))
+                tile.addView(text(p.prompt,15f,muted).apply {maxLines=4;ellipsize=android.text.TextUtils.TruncateAt.END})
+                tile.addView(button("Read reference",false){
+                    val dialog=AlertDialog.Builder(this).setTitle(p.title).setMessage(p.prompt)
+                        .setNegativeButton("Close",null)
+                        .setNeutralButton("Edit reference"){_,_->editStarterPrompt(p)}
+                        .setPositiveButton("Write about it"){_,_->if(entries.size<JournalEntries.MAX_ENTRIES)journalEditor(null,p)}.create()
+                    if(!ScreenPrivacy.allows(this))dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    dialog.show()
+                    if(!ScreenPrivacy.allows(this))dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                })
+            }
+        }
         val scoped=entries.filter { (if(selectedNotebook!=null) it.notebookId==selectedNotebook.id else notebookFilter==null || (it.kind==notebookFilter && it.notebookId.isBlank())) && (!paperFilter || it.writeOnPaper) }
         val visible=JournalEntries.search(scoped,custom,notebookQuery).sortedByDescending { it.created }
-        if(notebookQuery.isNotBlank())content.addView(text("${visible.size} ${if(visible.size==1) "page found" else "pages found"}",14f,muted))
-        if(visible.isEmpty()) {
+        val matchedCount=visible.size+visibleReferences.size
+        if(notebookQuery.isNotBlank())content.addView(text("$matchedCount ${if(matchedCount==1) "page found" else "pages found"}",14f,muted))
+        if(visible.isEmpty()&&visibleReferences.isEmpty()) {
             val empty=card()
             empty.addView(text(if(notebookQuery.isNotBlank()) "No pages found" else if(paperFilter) "Nothing to write down yet" else "Your first page is waiting",19f,ink,true))
             empty.addView(text(if(notebookQuery.isNotBlank()) "Try a different word, or clear your search to see every page here." else if(paperFilter) "You can mark any page to write in your paper notebook later." else "Tap New page and write whatever you want. Come back and edit it whenever you need.",15f,muted))
@@ -3172,7 +3197,10 @@ class MainActivity : Activity() {
             tile.addView(button("Open page",false){journalEditor(entry)})
         }
         if(inBook) {
-            if(StarterPrompts.read(data).size<StarterPrompts.LIMIT)content.addView(button("+ Add writing idea",false){editStarterPrompt(StarterPrompt(UUID.randomUUID().toString(),notebookFilter?:NotebookKind.OTHER,"","",customNotebookFilter.orEmpty()))})
+            if(starterPages.size<StarterPrompts.LIMIT){
+                content.addView(button("+ Add reference page",false){editStarterPrompt(StarterPrompt(UUID.randomUUID().toString(),notebookFilter?:NotebookKind.OTHER,"","",customNotebookFilter.orEmpty(),true))})
+                content.addView(button("+ Add writing idea",false){editStarterPrompt(StarterPrompt(UUID.randomUUID().toString(),notebookFilter?:NotebookKind.OTHER,"","",customNotebookFilter.orEmpty()))})
+            }
             selectedNotebook?.let { n -> content.addView(button("Edit notebook name",false){customNotebookEditor(n)}) }
         }
         content.addView(button("All notebooks",false){resetNotebookView();render()})
@@ -3218,31 +3246,32 @@ class MainActivity : Activity() {
     private fun editStarterPrompt(p:StarterPrompt) {
         val wrap=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(10)) }
         val title=edit("Title",p.title)
-        val prompt=edit("Question or idea",p.prompt,true)
+        val prompt=edit(if(p.reference)"Reference text" else "Question or idea",p.prompt,true)
+        val reference=CheckBox(this).apply {text="Keep as a reference page";isChecked=p.reference;minHeight=dp(48);setTextColor(ink)}
         val custom=CustomNotebooks.read(data)
         val notebooks=Spinner(this).apply {
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("General writing idea")+custom.map { it.name })
             setSelection(custom.indexOfFirst { it.id==p.notebookId }+1)
             minimumHeight=dp(48)
         }
-        wrap.addView(title);wrap.addView(prompt);wrap.addView(text("Notebook",15f,ink,true));wrap.addView(notebooks)
-        val dialog=AlertDialog.Builder(this).setTitle("Make this idea yours")
+        wrap.addView(title);wrap.addView(prompt);wrap.addView(reference);wrap.addView(text("Notebook",15f,ink,true));wrap.addView(notebooks)
+        val dialog=AlertDialog.Builder(this).setTitle(if(p.reference)"Edit reference page" else "Make this idea yours")
             .setView(ScrollView(this).apply { addView(wrap) }).setNegativeButton("Cancel",null)
             .setNeutralButton("Remove",null).setPositiveButton("Save",null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val t=title.text.toString().trim(); val v=prompt.text.toString().trim()
                 if(t.isBlank()||t.length>JournalEntries.MAX_TITLE||v.isBlank()||v.length>2000) {
-                    prompt.error="Add a title and a short prompt";return@setOnClickListener
+                    prompt.error="Add a title and text up to 2000 characters";return@setOnClickListener
                 }
                 if(persist { copy ->
                     val destination=custom.getOrNull(notebooks.selectedItemPosition-1)
-                    val next=p.copy(title=t,prompt=v,kind=if(destination==null) p.kind else NotebookKind.OTHER,notebookId=destination?.id.orEmpty())
+                    val next=p.copy(title=t,prompt=v,kind=if(destination==null) p.kind else NotebookKind.OTHER,notebookId=destination?.id.orEmpty(),reference=reference.isChecked)
                     if(StarterPrompts.read(copy).any { it.id==p.id }) StarterPrompts.update(copy,next) else StarterPrompts.add(copy,next)
                 }) {dialog.dismiss();render()}
             }
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                AlertDialog.Builder(this).setTitle("Remove this writing idea?")
+                AlertDialog.Builder(this).setTitle(if(p.reference)"Remove this reference page?" else "Remove this writing idea?")
                     .setNegativeButton("Keep",null).setPositiveButton("Remove") { _,_ ->
                         if(persist { StarterPrompts.remove(it,p.id) }) {dialog.dismiss();render()}
                     }.show()
