@@ -62,13 +62,16 @@ class CircleInviteActivity:Activity() {
             incoming=intent.dataString?.let { codec?.decode(it) }
             setup=intent.dataString?.let { codec?.decodeSetup(it) }
             // Don't accept automatically, don't preserve the secret in saved instance state.
-            if(incoming==null&&setup==null)status="This invitation couldn't be opened. Ask for a new link."
+            if(incoming==null&&setup==null)status="Couldn't open that invitation. Paste the original link here to try again."
         }
         if(controller==null){unavailable=true;render();return}
         if(incoming!=null||setup!=null){render();return}
         reload()
     }
-    override fun onResume(){super.onResume();ScreenPrivacy.apply(this)}
+    override fun onResume(){
+        super.onResume();ScreenPrivacy.apply(this)
+        if(!busy&&incoming==null&&setup==null&&pending.isNotEmpty())refreshPendingInvitations()
+    }
     override fun onDestroy() {disposed=true;worker.shutdownNow();super.onDestroy()}
     private fun background(color:Int,outline:Boolean=false)=GradientDrawable().apply {setColor(color);cornerRadius=dp(12).toFloat();if(outline)setStroke(dp(1),Color.rgb(177,205,201))}
     private fun label(value:String,size:Float=16f,color:Int=ink,bold:Boolean=false)=TextView(this).apply {
@@ -132,9 +135,10 @@ class CircleInviteActivity:Activity() {
             return
         }
         panel.addView(label(if(count>0)"Little notes" else "Invite someone",28f,ink,true))
-        if(count==0)panel.addView(label("Send a private link to someone you trust. They open it and accept.",16f,muted))
+        if(count==0)panel.addView(label(if(enrolled)"Invite someone you trust, or accept an invitation they send you." else "Connect with someone by opening their invitation.",16f,muted))
         if(status.isNotBlank())panel.addView(label(status,16f,teal,true))
         if(busy){panel.addView(label("Give me a moment…",16f,muted));return}
+        if(count==0)action("Enter invitation",!enrolled){enterInvitation()}
         if(count>0){
             val person=CirclePersonPicker.selected(connectedPairs,selectedPairId)
             if(count>1||person==null){
@@ -208,18 +212,18 @@ class CircleInviteActivity:Activity() {
             action("Turn off note alerts",false){CircleNoteAlerts.disable(this);status="Note alerts are off.";render()}
         }
         if(enrolled){
-            action("Share invitation link"){
+            action("Invite someone"){
                 runOperation({ it.createLink(true) }) { result->
                     val i=result?.inviteId;val s=result?.secret
                     if(result?.outcome==CirclePairOutcome.OPEN&&i!=null&&s!=null){
                         val linkToShare=CircleInviteLink(i,s);lastLink=linkToShare
-                        status="Invitation ready. Share it with the person you want to connect with."
+                        status="Invitation ready. Send it to the person you want to connect with."
                         share(linkToShare);loadValuesThenRender()
                     } else {status="Couldn't make an invitation right now. Try again later.";render()}
                 }
             }
             if(pending.isNotEmpty()){
-                panel.addView(label("Waiting for an answer",20f,ink,true))
+                panel.addView(label("Sent invitations",20f,ink,true))
                 pending.forEachIndexed { index,item->
                     panel.addView(label(if(pending.size==1)"Invitation" else "Invitation "+(index+1),16f,muted))
                     action("Check invitation",false){
@@ -243,8 +247,48 @@ class CircleInviteActivity:Activity() {
                     }
                 }
             }
-        } else panel.addView(label("This phone isn't set up to send invitations yet. You can open a link someone sends you.",16f,muted))
+        } else panel.addView(label("Starting a new private circle? Enter your one-time setup link or code here, too.",14f,muted))
+        if(count>0)action("Enter invitation",false){enterInvitation()}
         action("Back to My circle",false){finish()}
+    }
+    private fun enterInvitation() {
+        val field=android.widget.EditText(this).apply {
+            hint="Paste a link or invitation code"
+            maxLines=4
+            inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSaveEnabled=false
+            importantForAutofill=android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+            filters=arrayOf(android.text.InputFilter.LengthFilter(512))
+        }
+        val holder=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(8),dp(24),0);addView(field)
+        }
+        val dialog=AlertDialog.Builder(this).setTitle("Enter an invitation")
+            .setMessage("Paste the full link or code someone sent you. Nothing happens until you accept.")
+            .setView(holder).setNegativeButton("Cancel",null).setPositiveButton("Continue",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value=field.text.toString()
+                val invite=codec?.decodeEnteredInvite(value)
+                val activation=codec?.decodeEnteredSetup(value)
+                if(invite==null&&activation==null){
+                    field.error="That isn't a complete Anchor invitation.";return@setOnClickListener
+                }
+                field.text.clear();dialog.dismiss()
+                incoming=invite;setup=activation;status=""
+                setIntent(Intent(this,CircleInviteActivity::class.java))
+                render()
+            }
+        }
+        dialog.show()
+    }
+    private fun refreshPendingInvitations() {
+        val ids=pending.map { it.inviteId }
+        if(ids.isEmpty())return
+        runOperation({ ctl->ids.map { ctl.checkInvitation(it).outcome } }) { results->
+            if(results?.any { it==CirclePairOutcome.ACTIVE }==true)status="You're connected."
+            loadValuesThenRender()
+        }
     }
     private fun editConnectionName(pairId:String,initial:String) {
         val field=android.widget.EditText(this).apply {
