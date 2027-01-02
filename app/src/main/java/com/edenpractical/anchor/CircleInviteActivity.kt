@@ -115,7 +115,7 @@ class CircleInviteActivity:Activity() {
                 runOperation({ it.enroll(activation.code,true) }) { result->
                     if(result==CirclePairOutcome.ENROLLED){
                         setup=null;setIntent(Intent(this,CircleInviteActivity::class.java));status="You're ready to invite someone.";loadValuesThenRender()
-                    } else {status="Couldn't finish setting up this phone. Ask for a new setup link.";render()}
+                    } else {status="Couldn't finish setting up this phone. Ask for a new setup code.";render()}
                 }
             }
             action("Not now",false,!busy){finish()}
@@ -258,13 +258,13 @@ class CircleInviteActivity:Activity() {
                     }
                 }
             }
-        } else panel.addView(label("Starting a new private circle? Enter your one-time setup link or code here, too.",14f,muted))
+        } else panel.addView(label("Starting your own circle? Enter your one-time setup code here, too.",14f,muted))
         if(count>0)action("Enter friend code or link",false){enterInvitation()}
         action("Back to My circle",false){finish()}
     }
     private fun enterInvitation() {
         val field=android.widget.EditText(this).apply {
-            hint="Friend code or invitation link"
+            hint="Friend code, setup code or link"
             maxLines=4
             inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             isSaveEnabled=false
@@ -275,16 +275,18 @@ class CircleInviteActivity:Activity() {
             orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(8),dp(24),0);addView(field)
         }
         val dialog=AlertDialog.Builder(this).setTitle("Enter an invitation")
-            .setMessage("Enter the friend code or paste the invitation link. You'll confirm before connecting.")
+            .setMessage("Enter a friend code, setup code or invitation link. You'll confirm before connecting.")
             .setView(holder).setNegativeButton("Cancel",null).setPositiveButton("Continue",null).create()
+        ScreenPrivacy.apply(dialog)
         dialog.setOnShowListener {
+            ScreenPrivacy.apply(dialog)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val value=field.text.toString()
                 val invite=codec?.decodeEnteredInvite(value)
                 val activation=codec?.decodeEnteredSetup(value)
                 val code=if(invite==null&&activation==null)codec?.decodeEnteredFriendCode(value) else null
                 if(invite==null&&activation==null&&code==null){
-                    field.error="That isn't a complete Anchor invitation.";return@setOnClickListener
+                    field.error="Enter a complete Anchor code or link.";return@setOnClickListener
                 }
                 field.text.clear();dialog.dismiss()
                 incoming=invite;incomingCode=code;setup=activation;status=""
