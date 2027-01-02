@@ -63,6 +63,28 @@ class CircleInviteScreenTest {
         } finally {i.runOnMainSync {activity.finish()}}
     }
 
+    @Test fun dialogHonorsLocalScreenPrivacyPreference() {
+        val i=InstrumentationRegistry.getInstrumentation()
+        val ctx=i.targetContext
+        val before=ScreenPrivacy.allows(ctx)
+        val activity=i.startActivitySync(Intent(ctx,CircleInviteActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            i.runOnMainSync {
+                val dialog=android.app.AlertDialog.Builder(activity).setTitle("Test").create()
+                try {
+                    ScreenPrivacy.setAllowed(ctx,false)
+                    ScreenPrivacy.apply(dialog)
+                    dialog.show()
+                    ScreenPrivacy.apply(dialog)
+                    val mask=android.view.WindowManager.LayoutParams.FLAG_SECURE
+                    assertTrue(requireNotNull(dialog.window).attributes.flags and mask != 0)
+                    ScreenPrivacy.setAllowed(ctx,true)
+                    ScreenPrivacy.apply(dialog)
+                    assertTrue(requireNotNull(dialog.window).attributes.flags and mask == 0)
+                } finally { dialog.dismiss() }
+            }
+        } finally { i.runOnMainSync {ScreenPrivacy.setAllowed(ctx,before);activity.finish()} }
+    }
     @Test fun senderRequestRetainsPendingIdButNotCodeOrLinkSecret() {
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val raw=PrivateStore.circleStore(ctx);val before=raw.read()
