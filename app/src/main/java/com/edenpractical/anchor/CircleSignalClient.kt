@@ -32,9 +32,9 @@ internal class CircleHttpsTransport(origin:String):CircleTransport,CirclePairTra
         postFixed(route.path,credential,body)
     override fun post(route:CirclePairRoute,credential:CircleCredential?,body:JSONObject):CircleReply {
         require((route in setOf(CirclePairRoute.ENROLL,CirclePairRoute.START,CirclePairRoute.ACCEPT_LINK_NEW,CirclePairRoute.ACCEPT_CODE_NEW))==(credential==null))
-        return postFixed(route.path,credential,body)
+        return postFixed(route.path,credential,body,if(route==CirclePairRoute.PROFILE_REQUESTS)8192 else 4096)
     }
-    private fun postFixed(path:String,credential:CircleCredential?,body:JSONObject):CircleReply {
+    private fun postFixed(path:String,credential:CircleCredential?,body:JSONObject,responseLimit:Int=4096):CircleReply {
         if(credential!=null)require(Regex("[a-f0-9]{64}").matches(credential.token))
         val bytes=body.toString().toByteArray(Charsets.UTF_8)
         require(bytes.size<=1024)
@@ -62,7 +62,7 @@ internal class CircleHttpsTransport(origin:String):CircleTransport,CirclePairTra
                 while(true) {
                     val size=input.read(buffer)
                     if(size<0)break
-                    require(response.size()+size<=4096)
+                    require(response.size()+size<=responseLimit)
                     response.write(buffer,0,size)
                 }
             }
