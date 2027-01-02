@@ -64,6 +64,16 @@ class CircleInviteLinkTest {
         assertNull(codec.decodeEnteredSetup(link.replace("#","?code=")))
         assertNull(codec.decodeEnteredSetup("123456"))
     }
+    @Test fun readableSetupCodeIsDistinctFromFriendCodeAndForeignLinks() {
+        val code="START-7K3MP82VND"
+        assertEquals(code,codec.decodeEnteredSetup(" start-7k3mp-82vnd ")!!.code)
+        assertEquals(code,codec.decodeEnteredSetup(code)!!.code)
+        assertNull(codec.decodeEnteredFriendCode(code))
+        assertNull(codec.decodeEnteredInvite(code))
+        assertNull(codec.decodeEnteredSetup("7K3MP-82VND"))
+        assertNull(codec.decodeEnteredSetup("START-7K3MI-82VND"))
+        assertNull(codec.decodeEnteredSetup("https://other.invalid/circle/setup#"+code))
+    }
     @Test fun newRecipientNeedsOnlyExplicitLinkAcceptance()=withStore { store->
         var calls=0
         val controller=CircleConnectionController(store,CirclePairingClient(CirclePairTransport { route,c,body->
