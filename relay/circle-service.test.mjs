@@ -529,3 +529,30 @@ test("stable profile codes address requests, not login or connection authority",
   assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_pairs").get().n,1);
   assert.equal(await profile(a),ac);
 });
+
+test("profile aliases are optional and disclosed only to incoming requests and accepted friends",async t=>{
+  const f=fixture(t,true,undefined,null,false,true),p="/v1/circle/";
+  const start=async()=>{const [s,r]=await f.call(p+"enrollment/start",null,{consent:true});assert.equal(s,201);return r.token};
+  const a=await start(),b=await start(),c=await start();
+  const profile=async token=>(await f.call(p+"profile/code",token,{}))[1];
+  const ac=(await profile(a)).profileCode,bc=(await profile(b)).profileCode;await profile(c);
+  assert.equal((await f.call(p+"profile/name",null,{displayName:"Example"}))[0],401);
+  for(const n of [" A","A\nB","A\u202eB","A\u2028B","x".repeat(33),123])
+    assert.equal((await f.call(p+"profile/name",a,{displayName:n}))[0],400);
+  assert.deepEqual(await f.call(p+"profile/name",a,{displayName:"Example A"}),[200,{result:"profile",profileCode:ac,displayName:"Example A"}]);
+  assert.deepEqual(await f.call(p+"profile/name",b,{displayName:"Example B"}),[200,{result:"profile",profileCode:bc,displayName:"Example B"}]);
+  f.reopen();assert.equal((await profile(a)).displayName,"Example A");
+  const [,r]=await f.call(p+"profile/request",a,{profileCode:bc,consent:true});
+  const list=async token=>(await f.call(p+"profile/requests",token,{}))[1].requests;
+  assert.equal((await list(b))[0].displayName,"Example A");
+  assert.equal((await list(a))[0].displayName,undefined);
+  assert.deepEqual(await list(c),[]);
+  assert.equal((await f.call(p+"profile/respond",b,{requestId:r.requestId,accept:true}))[0],200);
+  assert.equal((await list(a))[0].displayName,"Example B");
+  assert.equal((await list(b))[0].displayName,"Example A");
+  assert.deepEqual(await f.call(p+"profile/name",a,{displayName:""}),[200,{result:"profile",profileCode:ac}]);
+  assert.equal((await list(b))[0].displayName,undefined);
+  assert.equal((await f.call(p+"pair/disconnect",a,{pairId:r.requestId}))[0],200);
+  assert.deepEqual(await list(b),[]);
+  assert.equal((await f.call(p+"profile/name",a,{displayName:"Example",journal:"not allowed"}))[0],400);
+});
