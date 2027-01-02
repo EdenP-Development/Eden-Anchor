@@ -4,7 +4,9 @@ import org.json.JSONObject
 import org.json.JSONTokener
 
 internal enum class CirclePairRoute(val path:String) {
-    ENROLL("/v1/circle/enrollment/redeem"),
+    ENROLL("/v1/circle/enrollment/redeem"), START("/v1/circle/enrollment/start"),
+    PROFILE_CODE("/v1/circle/profile/code"), PROFILE_NAME("/v1/circle/profile/name"), PROFILE_REQUEST("/v1/circle/profile/request"),
+    PROFILE_REQUESTS("/v1/circle/profile/requests"), PROFILE_RESPOND("/v1/circle/profile/respond"),
     CREATE_LINK("/v1/circle/invite/create-link"), ACCEPT_LINK("/v1/circle/invite/accept-link"),
     ACCEPT_LINK_NEW("/v1/circle/invite/accept-link-new"),
     CREATE_REQUEST("/v1/circle/invite/create-request"), ACCEPT_CODE("/v1/circle/invite/accept-code"),
@@ -19,8 +21,11 @@ internal fun interface CirclePairTransport {
 }
 internal enum class CirclePairOutcome {
     ENROLLED, LINKED, OPEN, JOINED, WAITING, ACTIVE, CLOSED, CANCELLED, PAUSED, RESUMED, UNCHANGED, REVOKED,
-    DENIED, LIMITED, UNCONFIRMED
+    PROFILE, REQUESTED, REQUESTS, DECLINED, DENIED, LIMITED, UNCONFIRMED
 }
+internal class CircleProfileRequest(val requestId:String,val profileCode:String,val direction:String,val state:String,
+    val pairId:String?=null,val revision:Long?=null,val displayName:String?=null)
+
 /** Sensitive response fields remain process-local. No logs, saved instance state, or imports.
  * A waiting or joined response is not consent from both people. A pair-status response is
  * authoritative for incoming pause and revision; a confirm response does not include pause.
@@ -28,7 +33,8 @@ internal enum class CirclePairOutcome {
 internal class CirclePairReply(val outcome:CirclePairOutcome,val credential:CircleCredential?=null,
     val inviteId:String?=null,val secret:String?=null,val comparisonCode:String?=null,
     val expiresAt:Long?=null,val confirmed:Boolean?=null,val pairId:String?=null,
-    val revision:Long?=null,val incomingPaused:Boolean?=null,val friendCode:String?=null) {
+    val revision:Long?=null,val incomingPaused:Boolean?=null,val friendCode:String?=null,val profileCode:String?=null,val requestId:String?=null,
+    val requests:List<CircleProfileRequest> = emptyList(),val displayName:String?=null) {
     override fun toString()="CirclePairReply(outcome=$outcome)"
     fun pairState():CirclePair? =
         if(outcome in setOf(CirclePairOutcome.ACTIVE,CirclePairOutcome.LINKED)&&pairId!=null&&revision!=null&&incomingPaused!=null)
@@ -41,6 +47,8 @@ internal class CirclePairReply(val outcome:CirclePairOutcome,val credential:Circ
 internal class CirclePairingClient(private val transport:CirclePairTransport,private val clock:()->Long=System::currentTimeMillis) {
     companion object {
         private val id=Regex("[a-f0-9]{64}")
+        internal val profileCodePattern=Regex("P-[0-9A-HJKMNP-TV-Z]{10}")
+        internal fun validDisplayName(name:String)=name.length<=32&&name==name.trim()&&!Regex("[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}]").containsMatchIn(name)
         private val code=Regex("[a-f0-9]{8}")
         private const val DAY=86_400_000L
         private const val WINDOW=900_000L
@@ -56,6 +64,14 @@ internal class CirclePairingClient(private val transport:CirclePairTransport,pri
     }
     fun enroll(enrollmentCode:String,consent:Boolean)=if(consent&&(id.matches(enrollmentCode)||CircleSetupCode.valid(enrollmentCode)))
         request(CirclePairRoute.ENROLL,null,JSONObject().put("code",enrollmentCode).put("consent",true)) else denied()
+    fun start(consent:Boolean)=if(consent)request(CirclePairRoute.START,null,JSONObject().put("consent",true)) else denied()
+    fun profile(c:CircleCredential)=request(CirclePairRoute.PROFILE_CODE,c,JSONObject())
+    fun setProfileName(c:CircleCredential,name:String)=if(validDisplayName(name))request(CirclePairRoute.PROFILE_NAME,c,JSONObject().put("displayName",name)) else denied()
+    fun requestFriend(c:CircleCredential,profileCode:String,consent:Boolean)=if(consent&&profileCodePattern.matches(profileCode))
+        request(CirclePairRoute.PROFILE_REQUEST,c,JSONObject().put("profileCode",profileCode).put("consent",true)) else denied()
+    fun profileRequests(c:CircleCredential)=request(CirclePairRoute.PROFILE_REQUESTS,c,JSONObject())
+    fun respondFriend(c:CircleCredential,requestId:String,accept:Boolean)=if(id.matches(requestId))
+        request(CirclePairRoute.PROFILE_RESPOND,c,JSONObject().put("requestId",requestId).put("accept",accept)) else denied()
     fun create(c:CircleCredential,consent:Boolean)=if(consent)
         request(CirclePairRoute.CREATE,c,JSONObject().put("consent",true)) else denied()
     fun createLink(c:CircleCredential,consent:Boolean)=if(consent)
@@ -88,7 +104,7 @@ internal class CirclePairingClient(private val transport:CirclePairTransport,pri
             if(started<0||started>Long.MAX_VALUE-91*DAY)return denied()
             if(c!=null&&(!id.matches(c.token)||c.generation<1||c.expiresAt<=started))return denied()
             val response=transport.post(route,c,body)
-            require(response.body.toByteArray(Charsets.UTF_8).size<=4096)
+            require(response.body.toByteArray(Charsets.UTF_8).size<=(if(route==CirclePairRoute.PROFILE_REQUESTS)8192 else 4096))
             val tokener=JSONTokener(response.body)
             val obj=tokener.nextValue() as? JSONObject ?: return unknown()
             require(tokener.nextClean()=='\u0000')
@@ -98,7 +114,7 @@ internal class CirclePairingClient(private val transport:CirclePairTransport,pri
             val result=obj.string("result")
             if(response.status==401||response.status==403)return if(obj.exact("result")&&result=="denied")denied() else unknown()
             if(response.status==429)return if(obj.exact("result")&&result in setOf("limited","unavailable"))CirclePairReply(CirclePairOutcome.LIMITED) else unknown()
-            if(route==CirclePairRoute.ENROLL&&response.status==201&&result=="enrolled"){
+            if(route in setOf(CirclePairRoute.ENROLL,CirclePairRoute.START)&&response.status==201&&result=="enrolled"){
                 require(obj.exact("result","token","generation","expiresAt"))
                 val expiration=obj.number("expiresAt")
                 require(obj.number("generation")==1L&&expiration>now&&expiration<=now+91*DAY)
@@ -121,6 +137,46 @@ internal class CirclePairingClient(private val transport:CirclePairTransport,pri
                 require(requested.isEmpty()||requested==it)
             }
             return when(result){
+                "profile"->{
+                    require(route in setOf(CirclePairRoute.PROFILE_CODE,CirclePairRoute.PROFILE_NAME))
+                    val hasName=obj.has("displayName")
+                    require(if(hasName)obj.exact("result","profileCode","displayName") else obj.exact("result","profileCode"))
+                    val name=if(hasName)obj.string("displayName").also { require(it.isNotBlank()&&validDisplayName(it)) } else null
+                    if(route==CirclePairRoute.PROFILE_NAME)require(name.orEmpty()==body.getString("displayName"))
+                    CirclePairReply(CirclePairOutcome.PROFILE,profileCode=obj.string("profileCode").also { require(profileCodePattern.matches(it)) },displayName=name)
+                }
+                "requested"->{
+                    require(route==CirclePairRoute.PROFILE_REQUEST&&obj.exact("result","requestId"))
+                    CirclePairReply(CirclePairOutcome.REQUESTED,requestId=obj.identifier("requestId"))
+                }
+                "requests"->{
+                    require(route==CirclePairRoute.PROFILE_REQUESTS&&obj.exact("result","requests"))
+                    val list=obj.getJSONArray("requests")
+                    require(list.length()<=16)
+                    val seen=mutableSetOf<String>()
+                    val items=(0 until list.length()).map { index->
+                        val item=list.getJSONObject(index)
+                        val state=item.string("state")
+                        val direction=item.string("direction")
+                        val requestId=item.identifier("requestId")
+                        require(state in setOf("pending","declined","active")&&direction in setOf("incoming","outgoing")&&seen.add(requestId))
+                        val address=item.string("profileCode").also { require(profileCodePattern.matches(it)) }
+                        val active=state=="active"
+                        val required=mutableListOf("requestId","profileCode","direction","state")
+                        if(active)required.addAll(listOf("pairId","revision"))
+                        val hasName=item.has("displayName")
+                        if(hasName){
+                            require(active||(state=="pending"&&direction=="incoming"))
+                            required.add("displayName")
+                        }
+                        require(item.exact(*required.toTypedArray()))
+                        val name=if(hasName)item.string("displayName").also { require(it.isNotBlank()&&validDisplayName(it)) } else null
+                        val pairId=if(active)item.identifier("pairId").also { require(it==requestId) } else null
+                        val revision=if(active)item.number("revision").also { require(it>=2) } else null
+                        CircleProfileRequest(requestId,address,direction,state,pairId,revision,name)
+                    }
+                    CirclePairReply(CirclePairOutcome.REQUESTS,requests=items)
+                }
                 "open"->{
                     require(route in setOf(CirclePairRoute.CREATE,CirclePairRoute.CREATE_LINK,CirclePairRoute.CREATE_REQUEST,CirclePairRoute.INVITE_STATUS))
                     val creating=route in setOf(CirclePairRoute.CREATE,CirclePairRoute.CREATE_LINK,CirclePairRoute.CREATE_REQUEST)
@@ -141,10 +197,11 @@ internal class CirclePairingClient(private val transport:CirclePairTransport,pri
                 }
                 "active"->{
                     val status=route==CirclePairRoute.PAIR_STATUS
-                    require(status||route==CirclePairRoute.CONFIRM||route==CirclePairRoute.INVITE_STATUS||route==CirclePairRoute.ACCEPT_LINK||route==CirclePairRoute.ACCEPT_CODE)
+                    require(status||route==CirclePairRoute.CONFIRM||route==CirclePairRoute.INVITE_STATUS||route==CirclePairRoute.ACCEPT_LINK||route==CirclePairRoute.ACCEPT_CODE||route==CirclePairRoute.PROFILE_RESPOND)
                     require(if(status)obj.exact("result","pairId","revision","incomingPaused") else obj.exact("result","pairId","revision"))
                     val pairId=checkedId("pairId")
-                    if(!status&&route!=CirclePairRoute.ACCEPT_CODE)require(pairId==body.getString("inviteId"))
+                    if(route==CirclePairRoute.PROFILE_RESPOND)require(body.getBoolean("accept")&&pairId==body.getString("requestId"))
+                    else if(!status&&route!=CirclePairRoute.ACCEPT_CODE)require(pairId==body.getString("inviteId"))
                     val revision=obj.number("revision").also { require(it>=1&&(route!=CirclePairRoute.ACCEPT_CODE||it==2L)) }
                     CirclePairReply(CirclePairOutcome.ACTIVE,pairId=pairId,revision=revision,
                         incomingPaused=if(status)obj.boolean("incomingPaused") else null)
@@ -157,6 +214,7 @@ internal class CirclePairingClient(private val transport:CirclePairTransport,pri
                         CirclePairRoute.CANCEL->setOf("cancelled")
                         CirclePairRoute.PAUSE->if(body.getBoolean("paused"))setOf("paused","unchanged") else setOf("resumed","unchanged")
                         CirclePairRoute.DISCONNECT->setOf("revoked")
+                        CirclePairRoute.PROFILE_RESPOND->if(!body.getBoolean("accept"))setOf("declined") else emptySet()
                         else->emptySet()
                     }
                     require(result in allowed)

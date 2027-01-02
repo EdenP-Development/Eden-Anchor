@@ -18,6 +18,13 @@ import java.util.concurrent.Executors
  * No fake connection or guessed origin in the ordinary app.
  */
 class CircleInviteActivity:Activity() {
+    companion object {
+        private const val PROFILE_START="anchor.internal.profileStart"
+        internal fun openForNewProfile(activity:Activity) {
+            val token=CircleProfileLaunch.issue()
+            activity.startActivity(Intent(activity,CircleInviteActivity::class.java).putExtra(PROFILE_START,token))
+        }
+    }
     private val worker=Executors.newSingleThreadExecutor()
     private var controller:CircleConnectionController?=null
     private var codec:CircleInviteLinkCodec?=null
@@ -26,6 +33,10 @@ class CircleInviteActivity:Activity() {
     private var setup:CircleSetupLink?=null
     private var lastLink:CircleInviteLink?=null
     private var lastFriendCode:String?=null
+    private var profileCode:String?=null
+    private var sharedDisplayName:String?=null
+    private var friendRequests:List<CircleProfileRequest> = emptyList()
+    private var requestsLoaded=false
     private var busy=false
     private var disposed=false
     private var status=""
@@ -36,6 +47,8 @@ class CircleInviteActivity:Activity() {
     private var connectedPairs:List<CirclePair> = emptyList()
     private var inbox:List<CircleInboxItem> = emptyList()
     private var names:Map<String,String> = emptyMap()
+    private fun visibleNames():Map<String,String> = friendRequests.filter { it.state=="active"&&it.pairId!=null&&it.displayName!=null }
+        .associate { requireNotNull(it.pairId) to requireNotNull(it.displayName) } + names
     // Explicit, volatile recipient selection. Never saved across activity recreation.
     private var selectedPairId:String?=null
     private var requestedAllNoteAlerts=false
@@ -60,6 +73,10 @@ class CircleInviteActivity:Activity() {
             controller=CircleConnectionController(store,CirclePairingClient(transport))
             signalClient=CircleSignalClient(store,transport)
         }
+        // This exported Activity also receives links. Only a process-local one-use
+        // authorization from the profile creation screen can start registration.
+        val startProfile=intent.action!=Intent.ACTION_VIEW&&CircleProfileLaunch.consume(intent.getStringExtra(PROFILE_START))
+        intent.removeExtra(PROFILE_START)
         if(intent.action==Intent.ACTION_VIEW){
             incoming=intent.dataString?.let { codec?.decode(it) }
             setup=intent.dataString?.let { codec?.decodeSetup(it) }
@@ -68,11 +85,14 @@ class CircleInviteActivity:Activity() {
         }
         if(controller==null){unavailable=true;render();return}
         if(incoming!=null||setup!=null){render();return}
-        reload()
+        if(startProfile)requestMyCode() else reload()
     }
     override fun onResume(){
         super.onResume();ScreenPrivacy.apply(this)
-        if(!busy&&incoming==null&&incomingCode==null&&setup==null&&pending.isNotEmpty())refreshPendingInvitations()
+        if(!busy&&incoming==null&&incomingCode==null&&setup==null){
+            if(profileCode!=null)refreshFriends()
+            else if(pending.isNotEmpty())refreshPendingInvitations()
+        }
     }
     override fun onDestroy() {disposed=true;worker.shutdownNow();super.onDestroy()}
     private fun background(color:Int,outline:Boolean=false)=GradientDrawable().apply {setColor(color);cornerRadius=dp(12).toFloat();if(outline)setStroke(dp(1),Color.rgb(177,205,201))}
@@ -140,17 +160,18 @@ class CircleInviteActivity:Activity() {
             action("Not now",false,!busy){finish()}
             return
         }
-        panel.addView(label(if(count>0)"Little notes" else "Invite someone",28f,ink,true))
-        if(count==0)panel.addView(label(if(enrolled)"Invite someone you trust, or accept an invitation they send you." else "Connect with someone by opening their invitation.",16f,muted))
+        panel.addView(label(if(count>0)"Little notes" else if(profileCode!=null)"Friends" else "Invite someone",28f,ink,true))
+        if(count==0&&profileCode==null)panel.addView(label(if(enrolled)"Invite someone you trust, or accept an invitation they send you." else "Connect with someone by opening their invitation.",16f,muted))
         if(status.isNotBlank())panel.addView(label(status,16f,teal,true))
         if(busy){panel.addView(label("Give me a moment…",16f,muted));return}
-        if(count==0)action("Enter friend code or link",!enrolled){enterInvitation()}
+        showFriends()
+        if(count==0&&profileCode==null)action("Enter friend code or link",false){enterInvitation()}
         if(count>0){
             val person=CirclePersonPicker.selected(connectedPairs,selectedPairId)
             if(count>1||person==null){
                 panel.addView(label("Choose someone",20f,ink,true))
                 for(pair in CirclePersonPicker.ordered(connectedPairs)){
-                    val title=CirclePersonPicker.label(pair,connectedPairs,names)
+                    val title=CirclePersonPicker.label(pair,connectedPairs,visibleNames())
                     val saved=CirclePersonPicker.notesFor(pair,inbox).size
                     val suffix=if(saved==0) "" else if(saved==1) " · 1 saved note" else " · $saved saved notes"
                     action(title+suffix,pair.pairId==person?.pairId){
@@ -160,7 +181,7 @@ class CircleInviteActivity:Activity() {
             }
             if(person!=null){
                 val name=names[person.pairId]
-                panel.addView(label(CirclePersonPicker.label(person,connectedPairs,names),22f,ink,true))
+                panel.addView(label(CirclePersonPicker.label(person,connectedPairs,visibleNames()),22f,ink,true))
                 action("❤️  Send a heart"){sendNote(person.pairId,CircleSignal.HEART)}
                 action("Send a little note",false){chooseNote(person.pairId)}
                 action(if(name==null)"Add their name" else "Change name",false){editConnectionName(person.pairId,name.orEmpty())}
@@ -209,8 +230,8 @@ class CircleInviteActivity:Activity() {
             else if(alerts)panel.addView(label("You have more than one connection now. Choose whether to receive alerts from everyone.",14f,muted))
             val visibleNotes=CirclePersonPicker.notesFor(person,inbox)
             if(visibleNotes.isNotEmpty()&&person!=null){
-                val from=names[person.pairId]
-                panel.addView(label(if(from==null)"Little notes for you" else "Little notes from "+CirclePersonPicker.label(person,connectedPairs,names),18f,ink,true))
+                val from=visibleNames()[person.pairId]
+                panel.addView(label(if(from==null)"Little notes for you" else "Little notes from "+CirclePersonPicker.label(person,connectedPairs,visibleNames()),18f,ink,true))
                 visibleNotes.take(12).forEach { note->panel.addView(label(note.kind.message,18f,teal,true)) }
             }
         }
@@ -218,7 +239,7 @@ class CircleInviteActivity:Activity() {
             action("Turn off note alerts",false){CircleNoteAlerts.disable(this);status="Note alerts are off.";render()}
         }
         if(enrolled){
-            action("Invite someone"){
+            action(if(profileCode==null)"Invite someone" else "Share a one-time invite",profileCode==null){
                 runOperation({ it.createRequest(true) }) { result->
                     val i=result?.inviteId;val secret=result?.secret;val code=result?.friendCode
                     if(result?.outcome==CirclePairOutcome.OPEN&&i!=null&&secret!=null&&code!=null){
@@ -258,9 +279,134 @@ class CircleInviteActivity:Activity() {
                     }
                 }
             }
-        } else panel.addView(label("Starting your own circle? Enter your one-time setup code here, too.",14f,muted))
-        if(count>0)action("Enter friend code or link",false){enterInvitation()}
+        }
+        if(count>0||profileCode!=null)action("Enter friend code or link",false){enterInvitation()}
         action("Back to My circle",false){finish()}
+    }
+    private fun requestMyCode(){
+        runOperation({ it.startProfile(true) }) { result->
+            if(result?.outcome==CirclePairOutcome.PROFILE){
+                profileCode=result.profileCode;sharedDisplayName=result.displayName;status="Your friend code is ready.";refreshFriends()
+            } else {
+                status="Your notebook is ready. Couldn't get your friend code right now. Try again later."
+                loadValuesThenRender()
+            }
+        }
+    }
+    private fun showFriends() {
+        val code=profileCode
+        if(code==null){
+            action("Get my friend code"){requestMyCode()}
+            return
+        }
+        sharedDisplayName?.let { panel.addView(label(it,22f,ink,true)) }
+        action(if(sharedDisplayName==null)"Set name for friends" else "Edit name for friends",false){editSharedName()}
+        panel.addView(label("Your friend code",16f,muted))
+        panel.addView(label(code,26f,teal,true))
+        action("Share my code"){
+            runCatching {
+                val share=Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT,"Add me on Eden Anchor: "+code)
+                startActivity(Intent.createChooser(share,"Share my friend code"))
+            }.onFailure { status="Couldn't open sharing. Try again.";render() }
+        }
+        action("Copy my code",false){
+            val clipboard=getSystemService(android.content.ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Anchor friend code",code))
+            status="Friend code copied.";render()
+        }
+        action("Add friend"){enterProfileCode()}
+        panel.addView(label("Friend requests",20f,ink,true))
+        val waiting=friendRequests.filter { it.state=="pending" }
+        if(!requestsLoaded)panel.addView(label("Requests not checked yet.",15f,muted))
+        else if(waiting.isEmpty())panel.addView(label("No pending requests.",15f,muted))
+        for(item in waiting){
+            panel.addView(label(item.displayName?:item.profileCode,18f,ink,true))
+            if(item.displayName!=null)panel.addView(label(item.profileCode,14f,muted))
+            if(item.direction=="incoming"){
+                action("Accept request"){respondToFriend(item,true)}
+                action("Decline request",false){respondToFriend(item,false)}
+            }else panel.addView(label("Request sent · Waiting for them to accept",15f,muted))
+        }
+        friendRequests.filter { it.state=="declined"&&it.direction=="outgoing" }.forEach {
+            panel.addView(label(it.profileCode+" · Request declined",15f,muted))
+        }
+        action("Refresh friend requests",false){refreshFriends()}
+    }
+    private fun editSharedName(){
+        val field=android.widget.EditText(this).apply {
+            hint="Name or nickname";setSingleLine(true);isSaveEnabled=false
+            filters=arrayOf(android.text.InputFilter.LengthFilter(32))
+            setText(sharedDisplayName.orEmpty())
+        }
+        val holder=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(8),dp(24),0);addView(field)}
+        val dialog=AlertDialog.Builder(this).setTitle("Name for friends")
+            .setMessage("People you send requests to and connected friends can see this name. Leave it blank to remove it. Your notebook remains private.")
+            .setView(holder).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
+        dialog.setOnShowListener {
+            ScreenPrivacy.apply(dialog)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name=field.text.toString().trim()
+                if(!CirclePairingClient.validDisplayName(name)){
+                    field.error="Use a short name on one line.";return@setOnClickListener
+                }
+                dialog.dismiss()
+                runOperation({ it.setProfileName(name) }) { response->
+                    if(response?.outcome==CirclePairOutcome.PROFILE&&response.profileCode==profileCode){
+                        sharedDisplayName=response.displayName;status=if(name.isBlank())"Name removed." else "Name saved."
+                    }else status="Couldn't confirm that change. Try again."
+                    render()
+                }
+            }
+        }
+        dialog.show()
+    }
+    private fun enterProfileCode(){
+        val field=android.widget.EditText(this).apply {
+            hint="Their friend code"
+            setSingleLine(true);isSaveEnabled=false
+            inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            filters=arrayOf(android.text.InputFilter.LengthFilter(32))
+        }
+        val holder=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(8),dp(24),0);addView(field)}
+        val dialog=AlertDialog.Builder(this).setTitle("Add friend")
+            .setMessage("Enter the friend code they shared with you. They can accept or decline your request.")
+            .setView(holder).setNegativeButton("Cancel",null).setPositiveButton("Send request",null).create()
+        dialog.setOnShowListener {
+            ScreenPrivacy.apply(dialog)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val code=field.text.toString().trim().uppercase(java.util.Locale.ROOT)
+                if(!CirclePairingClient.profileCodePattern.matches(code)||code==profileCode){
+                    field.error="Enter their complete friend code.";return@setOnClickListener
+                }
+                dialog.dismiss()
+                runOperation({ it.requestFriend(code,true) }) { response->
+                    status=if(response?.outcome==CirclePairOutcome.REQUESTED)"Friend request sent." else "Couldn't send that request. Check their code and try again."
+                    refreshFriends(false)
+                }
+            }
+        }
+        dialog.show()
+    }
+    private fun respondToFriend(item:CircleProfileRequest,accept:Boolean){
+        runOperation({ it.respondFriend(item.requestId,accept) }) { result->
+            status=when(result?.outcome){
+                CirclePairOutcome.ACTIVE->"You're connected."
+                CirclePairOutcome.DECLINED->"Request declined."
+                else->"Couldn't confirm that change. Try again."
+            }
+            refreshFriends(false)
+        }
+    }
+    private fun refreshFriends(showError:Boolean=true){
+        runOperation({ it.profileRequests() }) { response->
+            if(response?.outcome==CirclePairOutcome.REQUESTS){friendRequests=response.requests;requestsLoaded=true}
+            else {
+                friendRequests=emptyList();requestsLoaded=false
+                if(showError)status="Couldn't check friend requests right now. Try again."
+            }
+            loadValuesThenRender()
+        }
     }
     private fun enterInvitation() {
         val field=android.widget.EditText(this).apply {
@@ -373,8 +519,15 @@ class CircleInviteActivity:Activity() {
                 }
             }
             else status="Couldn't open your connections. Try again later."
-            if(snap!=null&&refreshPendingAfterLoad&&incoming==null&&incomingCode==null&&setup==null&&pending.isNotEmpty()){
-                refreshPendingInvitations()
+            if(snap!=null&&!snap.enrolled){profileCode=null;sharedDisplayName=null;friendRequests=emptyList();requestsLoaded=false}
+            if(snap!=null&&refreshPendingAfterLoad&&incoming==null&&incomingCode==null&&setup==null){
+                if(snap.enrolled)runOperation({ it.profile() }) { response->
+                    if(response?.outcome==CirclePairOutcome.PROFILE){
+                        profileCode=response.profileCode;sharedDisplayName=response.displayName;refreshFriends(false)
+                    } else if(pending.isNotEmpty())refreshPendingInvitations()
+                    else render()
+                }
+                else render()
             }else render()
         }
     }
@@ -388,5 +541,20 @@ class CircleInviteActivity:Activity() {
                 if(!disposed&&!isFinishing){busy=false;done(result)}
             }
         }
+    }
+}
+
+/** An exported deep-link Activity must never trust an incoming Intent flag alone. */
+internal object CircleProfileLaunch {
+    private data class Pending(val token:String,val expires:Long)
+    private val pending=java.util.concurrent.atomic.AtomicReference<Pending?>()
+    internal fun issue(now:Long=android.os.SystemClock.elapsedRealtime()):String {
+        val token=java.util.UUID.randomUUID().toString()
+        pending.set(Pending(token,now+60_000L))
+        return token
+    }
+    internal fun consume(token:String?,now:Long=android.os.SystemClock.elapsedRealtime()):Boolean {
+        val value=pending.get()?:return false
+        return token!=null&&token==value.token&&now<value.expires&&now>=value.expires-60_000L&&pending.compareAndSet(value,null)
     }
 }

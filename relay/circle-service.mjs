@@ -11,10 +11,11 @@ import {makeCircleSignalHandler,reply} from "./circle-signal-adapter.mjs";
 const HEX=/^[a-f0-9]{64}$/;
 const SIGNAL=new Set(["/v1/circle/signals/send","/v1/circle/signals/next","/v1/circle/signals/ack"]);
 const PAIR=new Set(["enrollment/redeem","invite/create-link","invite/accept-link","invite/accept-link-new","invite/create-request","invite/accept-code","invite/accept-code-new","invite/status","invite/cancel","pair/status","pair/pause","pair/disconnect"].map(p=>"/v1/circle/"+p));
-const OP="/v1/operator/enrollment/approve";
+const PROFILE=new Set(["profile/code","profile/name","profile/request","profile/requests","profile/respond"].map(p=>"/v1/circle/"+p));
+const OP="/v1/operator/enrollment/approve",START="/v1/circle/enrollment/start";
 const headers={"cache-control":"no-store","referrer-policy":"no-referrer","x-content-type-options":"nosniff","content-security-policy":"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"};
 const fp=/^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/;
-export function isCirclePost(path,webEnabled=false){return SIGNAL.has(path)||PAIR.has(path)||path===OP||(webEnabled===true&&isWebCirclePost(path))}
+export function isCirclePost(path,webEnabled=false,selfServiceEnabled=false){return (selfServiceEnabled===true&&(path===START||PROFILE.has(path)))||SIGNAL.has(path)||PAIR.has(path)||path===OP||(webEnabled===true&&isWebCirclePost(path))}
 export function publicCirclePage(request,{origin,fingerprint,enabled,webEnabled=false}){
   const u=new URL(request.url);
   if(!enabled||privateOrigin(origin)!==u.origin||u.search)return reply("unavailable",404);
@@ -38,8 +39,10 @@ function matchesOperator(auth,key){
   let diff=0;for(let i=0;i<64;i++)diff|=token.charCodeAt(i)^key.charCodeAt(i);
   return diff===0;
 }
-export function makePrivateCircleService({db,origin,enabled=false,webEnabled=false,operatorKey,bootstrapGrant,clock=Date.now}){
+export function makePrivateCircleService({db,origin,enabled=false,webEnabled=false,operatorKey,bootstrapGrant,selfServiceEnabled=false,clock=Date.now}){
   if(!db||typeof clock!=="function")throw new TypeError("Invalid service configuration");
+  // The experimental mode cannot coexist with an operator/initial-owner grant.
+  const startEnabled=selfServiceEnabled===true&&operatorKey==null&&bootstrapGrant==null;
   const registry=new CircleDeviceRegistry(db,bootstrapGrant),ledger=new CircleLedger(db),pairing=new CirclePairing(registry,ledger);
   db.transaction(()=>db.run("CREATE TABLE IF NOT EXISTS circle_admission (scope TEXT NOT NULL,bucket INTEGER NOT NULL,n INTEGER NOT NULL,PRIMARY KEY(scope,bucket))"));
   const budget=(scope,limit)=>{
@@ -53,7 +56,7 @@ export function makePrivateCircleService({db,origin,enabled=false,webEnabled=fal
       return true;
     });
   };
-  const pairingHandler=makeCirclePairingHandler({registry,ledger,pairing,clock,allowRedemption:()=>budget("admit",24)});
+  const pairingHandler=makeCirclePairingHandler({registry,ledger,pairing,clock,allowRedemption:()=>budget("admit",24),selfServiceEnabled:startEnabled});
   const signalHandler=makeCircleSignalHandler({registry,ledger,clock});
   // Internal dispatch is never exposed outside this closure. A browser request
   // consumes the outer global budget once, and each enrollment operation shares
@@ -61,7 +64,7 @@ export function makePrivateCircleService({db,origin,enabled=false,webEnabled=fal
   const nativeDispatch=async request=>{
     const path=new URL(request.url).pathname;
     if(SIGNAL.has(path))return signalHandler(request);
-    if(PAIR.has(path))return pairingHandler(request);
+    if(PAIR.has(path)||(startEnabled&&(path===START||PROFILE.has(path))))return pairingHandler(request);
     return reply("unavailable",404);
   };
   const web=enabled&&webEnabled===true&&privateOrigin(origin)?makeCircleWebSession({
@@ -70,7 +73,7 @@ export function makePrivateCircleService({db,origin,enabled=false,webEnabled=fal
   return async request=>{
     try {
       const url=new URL(request.url);
-      if(!enabled||privateOrigin(origin)!==url.origin||url.search||url.hash||(!isCirclePost(url.pathname)&&!(web&&isWebCirclePost(url.pathname))))return reply("unavailable",404);
+      if(!enabled||privateOrigin(origin)!==url.origin||url.search||url.hash||(!isCirclePost(url.pathname,false,startEnabled)&&!(web&&isWebCirclePost(url.pathname))))return reply("unavailable",404);
       if(request.method!=="POST")return reply("invalid",405);
       if(!budget("all",120))return reply("limited",429);
       if(web&&isWebCirclePost(url.pathname))return await web(request);
@@ -85,4 +88,3 @@ export function makePrivateCircleService({db,origin,enabled=false,webEnabled=fal
     }catch{return reply("unavailable",503)}
   };
 }
-

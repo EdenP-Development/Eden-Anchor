@@ -7,6 +7,8 @@ const CODE=/^[a-f0-9]{8}$/;
 // one-use invitation credential, not the legacy comparison code.
 const FRIEND_ALPHABET="0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export const isFriendCode=x=>typeof x==="string"&&/^[0-9A-HJKMNP-TV-Z]{10}$/.test(x);
+export const isDisplayName=x=>typeof x==="string"&&x.length<=32&&x===x.trim()&&!/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(x);
+export const isProfileCode=x=>typeof x==="string"&&/^P-[0-9A-HJKMNP-TV-Z]{10}$/.test(x);
 function randomFriendCode(){
   const b=crypto.getRandomValues(new Uint8Array(10));
   try{return Array.from(b,v=>FRIEND_ALPHABET[v&31]).join("");}finally{b.fill(0);}
@@ -30,10 +32,98 @@ export class CirclePairing {
       state TEXT NOT NULL CHECK(state IN ('open','joined','active','cancelled')))`));
     this.db.transaction(()=>this.db.run(`CREATE TABLE IF NOT EXISTS circle_friend_codes (
       code_hash TEXT PRIMARY KEY, invite_id TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL)`));
+    this.db.transaction(()=>{
+      this.db.run("CREATE TABLE IF NOT EXISTS circle_profiles (device TEXT PRIMARY KEY,code TEXT NOT NULL UNIQUE)");
+      this.db.run("CREATE TABLE IF NOT EXISTS circle_profile_names (device TEXT PRIMARY KEY,display_name TEXT NOT NULL)");
+      this.db.run("CREATE TABLE IF NOT EXISTS circle_profile_requests (id TEXT PRIMARY KEY,sender TEXT NOT NULL,recipient TEXT NOT NULL,low TEXT NOT NULL,high TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('pending','declined','active')),expires INTEGER NOT NULL,UNIQUE(low,high))");
+    });
     this.db.transaction(()=>this.db.run(`CREATE TABLE IF NOT EXISTS circle_web_pending (
       proof_hash TEXT PRIMARY KEY, invite_id TEXT NOT NULL,
       created INTEGER NOT NULL, expires INTEGER NOT NULL,
       used INTEGER NOT NULL DEFAULT 0 CHECK(used IN (0,1)))`));
+  }
+  // A profile code is a public address, not an invitation secret or a login.
+  async profile({token,now}){
+    const candidate="P-"+randomFriendCode();
+    return this.#auth(token,now,actor=>{
+      const existing=this.db.get("SELECT code FROM circle_profiles WHERE device=?",actor);
+      if(existing){
+        const name=this.db.get("SELECT display_name FROM circle_profile_names WHERE device=?",actor)?.display_name;
+        return {result:"profile",profileCode:existing.code,...(name?{displayName:name}:{})};
+      }
+      if(this.db.get("SELECT 1 FROM circle_profiles WHERE code=?",candidate))return {result:"limited"};
+      this.db.run("INSERT INTO circle_profiles(device,code) VALUES (?,?)",actor,candidate);
+      return {result:"profile",profileCode:candidate};
+    });
+  }
+  // Optional alias only; no name lookup and no notebook content.
+  async setProfileName({token,now,displayName}){
+    if(!isDisplayName(displayName))return denied();
+    return this.#auth(token,now,actor=>{
+      const profile=this.db.get("SELECT code FROM circle_profiles WHERE device=?",actor);
+      if(!profile)return denied();
+      if(displayName)this.db.run("INSERT INTO circle_profile_names(device,display_name) VALUES (?,?) ON CONFLICT(device) DO UPDATE SET display_name=excluded.display_name",actor,displayName);
+      else this.db.run("DELETE FROM circle_profile_names WHERE device=?",actor);
+      return {result:"profile",profileCode:profile.code,...(displayName?{displayName}:{})};
+    });
+  }
+  async requestFriend({token,now,profileCode,consent}){
+    if(consent!==true||!isProfileCode(profileCode))return denied();
+    const requestId=randomHex(32);
+    return this.#auth(token,now,actor=>{
+      const sender=this.db.get("SELECT code FROM circle_profiles WHERE device=?",actor);
+      const target=this.db.get("SELECT device FROM circle_profiles WHERE code=?",profileCode);
+      if(!sender||!target||target.device===actor||!this.registry.isActiveDeviceInTransaction(target.device,now))return denied();
+      this.db.run("DELETE FROM circle_profile_requests WHERE state!='active' AND expires<=?",now);
+      const [low,high]=[actor,target.device].sort();
+      if(this.db.get("SELECT 1 FROM circle_pairs WHERE low=? AND high=?",low,high))return {result:"unavailable"};
+      const existing=this.db.get("SELECT id,sender,state FROM circle_profile_requests WHERE low=? AND high=?",low,high);
+      if(existing)return existing.sender===actor&&existing.state==="pending"?{result:"requested",requestId:existing.id}:{result:"unavailable"};
+      const count=Number(this.db.get("SELECT COUNT(*) n FROM circle_profile_requests WHERE sender=? AND state!='active'",actor).n);
+      if(count>=4)return {result:"limited"};
+      this.db.run("INSERT INTO circle_profile_requests(id,sender,recipient,low,high,state,expires) VALUES (?,?,?,?,?,'pending',?)",
+        requestId,actor,target.device,low,high,now+7*DAY);
+      return {result:"requested",requestId};
+    });
+  }
+  async profileRequests({token,now}){
+    return this.#auth(token,now,actor=>{
+      const requests=[];
+      for(let offset=0;offset<16;offset++){
+        const row=this.db.get("SELECT r.*,p.code FROM circle_profile_requests r JOIN circle_profiles p ON p.device=CASE WHEN r.sender=? THEN r.recipient ELSE r.sender END JOIN circle_devices d ON d.id=p.device LEFT JOIN circle_pairs cp ON cp.id=r.id WHERE (r.sender=? OR r.recipient=?) AND d.revoked=0 AND d.expires_at>? AND ((r.state='active' AND cp.state='active') OR (r.state!='active' AND r.expires>?)) ORDER BY r.id LIMIT 1 OFFSET ?",actor,actor,actor,now,now,offset);
+        if(!row)break;
+        const other=row.sender===actor?row.recipient:row.sender;
+        if(!this.registry.isActiveDeviceInTransaction(other,now))continue;
+        const pair=row.state==="active"?this.db.get("SELECT state,revision FROM circle_pairs WHERE id=?",row.id):null;
+        if(row.state==="active"&&pair?.state!=="active")continue;
+        const incoming=row.recipient===actor;
+        // A sender may see the recipient name only after acceptance. The recipient
+        // can see the name the sender chose to share with their pending request.
+        const name=(row.state==="active"||(row.state==="pending"&&incoming))?this.db.get("SELECT display_name FROM circle_profile_names WHERE device=?",other)?.display_name:null;
+        requests.push({requestId:row.id,profileCode:row.code,direction:incoming?"incoming":"outgoing",
+          state:row.state,...(name?{displayName:name}:{}),...(pair?{pairId:row.id,revision:pair.revision}:{})});
+      }
+      return {result:"requests",requests};
+    });
+  }
+  async respondFriend({token,now,requestId,accept}){
+    if(!validId(requestId)||typeof accept!=="boolean")return denied();
+    return this.#auth(token,now,actor=>{
+      const row=this.db.get("SELECT * FROM circle_profile_requests WHERE id=?",requestId);
+      if(!row||row.recipient!==actor||!this.registry.isActiveDeviceInTransaction(row.sender,now))return denied();
+      if(row.state==="active"&&accept){
+        const pair=this.db.get("SELECT state,revision FROM circle_pairs WHERE id=?",row.id);
+        return pair?.state==="active"?{result:"active",pairId:row.id,revision:pair.revision}:denied();
+      }
+      if(row.state!=="pending"||row.expires<=now)return denied();
+      if(!accept){
+        this.db.run("UPDATE circle_profile_requests SET state='declined' WHERE id=?",row.id);
+        return {result:"declined"};
+      }
+      if(this.ledger.activateConfirmedInTransaction({pairId:row.id,inviter:row.sender,invitee:actor,now})!=="active")return {result:"unavailable"};
+      this.db.run("UPDATE circle_profile_requests SET state='active' WHERE id=?",row.id);
+      return {result:"active",pairId:row.id,revision:2};
+    });
   }
   async #auth(token,now,fn){
     if(!validTime(now))return denied();
@@ -196,4 +286,3 @@ export class CirclePairing {
     });
   }
 }
-
