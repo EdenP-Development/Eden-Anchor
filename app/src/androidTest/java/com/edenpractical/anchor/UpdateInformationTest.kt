@@ -42,7 +42,7 @@ class UpdateInformationTest {
                 tap("Settings")
                 assertNotNull(find(activity.window.decorView,"Reminder settings"))
                 assertNotNull(find(activity.window.decorView,"Help & setup"))
-                assertNotNull(find(activity.window.decorView,"Personal preferences"))
+                assertNotNull(find(activity.window.decorView,"My profile & preferences"))
                 assertNull(find(activity.window.decorView,"There is no official in-app update check yet."))
             }
             i.waitForIdleSync();Thread.sleep(300)
