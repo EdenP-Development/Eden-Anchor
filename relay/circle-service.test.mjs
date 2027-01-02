@@ -391,3 +391,36 @@ test("web assets and routes are exact, default off, same-origin and install entr
   assert.equal(publicCirclePage(new Request("https://else.invalid/circle/web"),settings).status,404);
   assert.match(await get("/circle/setup").text(),/Open this link on your phone/);
 });
+
+test("friend request supports a code or link, and new recipient needs only explicit acceptance",async t=>{
+  const f=fixture(t);
+  assert.equal((await f.call("/v1/circle/invite/create-request",null,{consent:true}))[0],401);
+  const [,grant]=await f.call("/v1/operator/enrollment/approve",key);
+  const [,first]=await f.call("/v1/circle/enrollment/redeem",null,{code:grant.code,consent:true});
+  const [status,i]=await f.call("/v1/circle/invite/create-request",first.token,{consent:true});
+  assert.equal(status,200);
+  assert.match(i.friendCode,/^[0-9A-HJKMNP-TV-Z]{10}$/);
+  assert.equal((await f.call("/v1/circle/invite/accept-code-new",null,{friendCode:"123456",consent:true}))[0],400);
+  assert.equal((await f.call("/v1/circle/invite/accept-code-new",null,{friendCode:i.friendCode,consent:false}))[0],403);
+  assert.equal((await f.call("/v1/circle/invite/accept-code-new",first.token,{friendCode:i.friendCode,consent:true}))[0],403);
+  const [accepted,second]=await f.call("/v1/circle/invite/accept-code-new",null,{friendCode:i.friendCode,consent:true});
+  assert.equal(accepted,201);
+  assert.equal(second.pairId,i.inviteId);
+  assert.equal((await f.call("/v1/circle/invite/accept-link-new",null,{inviteId:i.inviteId,secret:i.secret,consent:true}))[0],403);
+  assert.equal((await f.call("/v1/circle/invite/status",first.token,{inviteId:i.inviteId}))[1].result,"active");
+  assert.equal((await f.call("/v1/circle/signals/send",first.token,{pairId:i.inviteId,eventId:id(99),kind:"heart",revision:2,createdAt:now}))[0],202);
+  assert.equal((await f.call("/v1/circle/signals/next",second.token,{}))[1].signal.kind,"heart");
+});
+test("friend-code attempts from enrolled and new devices share existing admission budget",async t=>{
+  const f=fixture(t);
+  const [,grant]=await f.call("/v1/operator/enrollment/approve",key);
+  const [,first]=await f.call("/v1/circle/enrollment/redeem",null,{code:grant.code,consent:true});
+  for(let i=0;i<23;i++){
+    const response=await f.call(i%2?"/v1/circle/invite/accept-code":"/v1/circle/invite/accept-code-new",i%2?first.token:null,{friendCode:"0000000000",consent:true});
+    assert.equal(response[0],403);
+  }
+  assert.equal((await f.call("/v1/circle/invite/accept-code",first.token,{friendCode:"0000000000",consent:true}))[0],429);
+  assert.equal((await f.call("/v1/circle/invite/accept-code-new",null,{friendCode:"0000000000",consent:true}))[0],429);
+  f.setTime(now+60000);
+  assert.equal((await f.call("/v1/circle/invite/accept-code-new",null,{friendCode:"0000000000",consent:true}))[0],403);
+});
