@@ -61,4 +61,40 @@ class NotebookShelfOrganizationTest {
             } finally {i.runOnMainSync { a.finish() }}
         } finally {store.write(before)}
     }
+    @Test fun referencesAreVisibleAndCountedWithoutInventingJournalEntries() {
+        val i=InstrumentationRegistry.getInstrumentation()
+        val ctx=i.targetContext
+        val store=PrivateStore(ctx)
+        val before=store.read()
+        val sample=JSONObject()
+        val book=CustomNotebook("reference-book","Example reference book")
+        CustomNotebooks.write(sample,book)
+        StarterPrompts.add(sample,StarterPrompt("ref",NotebookKind.OTHER,"Example reference page","Example draft body",book.id,true))
+        StarterPrompts.add(sample,StarterPrompt("idea",NotebookKind.OTHER,"Example writing idea","Example question",book.id))
+        fun labels(v:View):List<TextView> = when(v) {
+            is TextView -> listOf(v)
+            is ViewGroup -> (0 until v.childCount).flatMap { labels(v.getChildAt(it)) }
+            else -> emptyList()
+        }
+        try {
+            store.write(sample)
+            val a=i.startActivitySync(Intent(ctx,MainActivity::class.java).putExtra("anchor_tab","My notebooks").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            try {
+                i.waitForIdleSync()
+                i.runOnMainSync {
+                    val cover=labels(a.window.decorView).single { it is Button&&it.text.toString()==book.name }
+                    assertEquals(book.name+", 1 page",cover.contentDescription.toString())
+                    cover.performClick()
+                    val opened=labels(a.window.decorView)
+                    assertTrue(opened.any { it.text.toString()=="Reference pages" })
+                    assertTrue(opened.any { it.text.toString()=="Example reference page" })
+                    assertTrue(opened.any { it.text.toString()=="Example draft body" })
+                    assertTrue(opened.any { it.text.toString()=="Writing ideas (1)" })
+                    assertTrue(opened.any { it.text.toString()=="Read reference" })
+                    assertTrue(JournalEntries.read(store.read()).isEmpty())
+                    assertEquals(sample.toString(),store.read().toString())
+                }
+            } finally {i.runOnMainSync {a.finish()}}
+        } finally {store.write(before)}
+    }
 }
