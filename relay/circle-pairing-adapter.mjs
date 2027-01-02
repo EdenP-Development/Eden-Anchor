@@ -1,11 +1,11 @@
 // EA-CIRCLE-01A.8 — synthetic enrollment and pairing request adapter.
 // No public Worker binding or operator mint/cancel route. Never log request data.
 import {keys,id,reply,boundedJson} from "./circle-signal-adapter.mjs";
-import {isFriendCode,isProfileCode} from "./circle-pairing.mjs";
+import {isFriendCode,isProfileCode,isDisplayName} from "./circle-pairing.mjs";
 import {isSetupCode} from "./circle-device-registry.mjs";
 const prefix="/v1/circle/";
 const schemas=Object.freeze({
-  "enrollment/redeem":"code,consent","enrollment/start":"consent","profile/code":"","profile/request":"consent,profileCode","profile/requests":"","profile/respond":"accept,requestId","invite/create":"consent","invite/join":"consent,secret",
+  "enrollment/redeem":"code,consent","enrollment/start":"consent","profile/code":"","profile/name":"displayName","profile/request":"consent,profileCode","profile/requests":"","profile/respond":"accept,requestId","invite/create":"consent","invite/join":"consent,secret",
   "invite/create-link":"consent","invite/accept-link":"consent,inviteId,secret",
   "invite/accept-link-new":"consent,inviteId,secret",
   "invite/create-request":"consent","invite/accept-code":"consent,friendCode","invite/accept-code-new":"consent,friendCode",
@@ -36,6 +36,7 @@ export function makeCirclePairingHandler({registry,ledger,pairing,clock=Date.now
     try{body=await boundedJson(request);}catch(e){return reply("invalid",e instanceof RangeError?413:400);}
     if(!keys(body,schemas[route]))return reply("invalid",400);
     for(const key of ["secret","inviteId","pairId","requestId"])if(Object.hasOwn(body,key)&&!id(body[key]))return reply("invalid",400);
+    if(Object.hasOwn(body,"displayName")&&!isDisplayName(body.displayName))return reply("invalid",400);
     if(Object.hasOwn(body,"profileCode")&&!isProfileCode(body.profileCode))return reply("invalid",400);
     if(Object.hasOwn(body,"accept")&&typeof body.accept!=="boolean")return reply("invalid",400);
     if(enrollment&&!id(body.code)&&!isSetupCode(body.code))return reply("invalid",400);
@@ -47,6 +48,7 @@ export function makeCirclePairingHandler({registry,ledger,pairing,clock=Date.now
       const now=clock(),opts={token,now,...body};let out;
       switch(route){
         case "profile/code":out=await pairing.profile(opts);break;
+        case "profile/name":out=await pairing.setProfileName(opts);break;
         case "profile/request":out=await pairing.requestFriend(opts);break;
         case "profile/requests":out=await pairing.profileRequests(opts);break;
         case "profile/respond":out=await pairing.respondFriend(opts);break;
@@ -68,7 +70,7 @@ export function makeCirclePairingHandler({registry,ledger,pairing,clock=Date.now
         case "pair/disconnect":out={result:await ledger.revokeWithCredential({...opts,registry})};break;
       }
       switch(out.result){
-        case "profile":return reply("profile",200,{profileCode:out.profileCode});
+        case "profile":return reply("profile",200,{profileCode:out.profileCode,...(out.displayName?{displayName:out.displayName}:{})});
         case "requested":return reply("requested",200,{requestId:out.requestId});
         case "requests":return reply("requests",200,{requests:out.requests});
         case "enrolled":
