@@ -11,7 +11,7 @@ import {makeCircleSignalHandler,reply} from "./circle-signal-adapter.mjs";
 const HEX=/^[a-f0-9]{64}$/;
 const SIGNAL=new Set(["/v1/circle/signals/send","/v1/circle/signals/next","/v1/circle/signals/ack"]);
 const PAIR=new Set(["enrollment/redeem","invite/create-link","invite/accept-link","invite/accept-link-new","invite/create-request","invite/accept-code","invite/accept-code-new","invite/status","invite/cancel","pair/status","pair/pause","pair/disconnect"].map(p=>"/v1/circle/"+p));
-const PROFILE=new Set(["profile/code","profile/request","profile/requests","profile/respond"].map(p=>"/v1/circle/"+p));
+const PROFILE=new Set(["profile/code","profile/name","profile/request","profile/requests","profile/respond"].map(p=>"/v1/circle/"+p));
 const OP="/v1/operator/enrollment/approve",START="/v1/circle/enrollment/start";
 const headers={"cache-control":"no-store","referrer-policy":"no-referrer","x-content-type-options":"nosniff","content-security-policy":"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"};
 const fp=/^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/;
@@ -88,4 +88,3 @@ export function makePrivateCircleService({db,origin,enabled=false,webEnabled=fal
     }catch{return reply("unavailable",503)}
   };
 }
-
