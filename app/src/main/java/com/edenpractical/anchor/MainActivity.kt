@@ -457,19 +457,6 @@ class MainActivity : Activity() {
         }
         if(allTasks.isEmpty()) {
             val empty=card()
-            val introduction=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-            introduction.addView(text("One thing at a time",20f,ink,true))
-            introduction.addView(text("What would make today a little easier? Let's start there.",15f,muted))
-            if(stackRows()) empty.addView(introduction) else {
-                val introRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
-                introRow.addView(introduction,LinearLayout.LayoutParams(0,-2,1f))
-                introRow.addView(ImageView(this).apply {
-                    setImageResource(R.drawable.anchor_calm)
-                    scaleType=ImageView.ScaleType.FIT_CENTER
-                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                },LinearLayout.LayoutParams(dp(56),dp(56)).apply { marginStart=dp(6) })
-                empty.addView(introRow)
-            }
             empty.addView(button("+ Add your first task") { addTask() })
             empty.addView(button("Choose an example",false) { examples() })
         }
