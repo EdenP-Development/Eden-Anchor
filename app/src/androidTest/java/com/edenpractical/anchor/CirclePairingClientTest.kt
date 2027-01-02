@@ -33,6 +33,24 @@ class CirclePairingClientTest {
         assertFalse(enrolled.toString().contains(id(8)))
         assertEquals(1,calls)
     }
+    @Test fun readableSetupCodeRequiresConsentAndCanonicalWireFormat() {
+        val setup="START-7K3MP82VND"
+        var calls=0
+        val client=CirclePairingClient(CirclePairTransport { route,c,body->
+            calls++;assertEquals(CirclePairRoute.ENROLL,route);assertNull(c)
+            assertEquals(setOf("code","consent"),body.keys().asSequence().toSet())
+            assertEquals(setup,body.getString("code"))
+            assertTrue(body.getBoolean("consent"))
+            reply(201,"enrolled",JSONObject().put("token",id(8)).put("generation",1)
+                .put("expiresAt",now+86_400_000L))
+        },{now})
+        assertEquals(CirclePairOutcome.DENIED,client.enroll(setup,false).outcome)
+        assertEquals(CirclePairOutcome.DENIED,client.enroll("7K3MP82VND",true).outcome)
+        assertEquals(CirclePairOutcome.DENIED,client.enroll("START-7K3MP-82VND",true).outcome)
+        assertEquals(0,calls)
+        assertEquals(CirclePairOutcome.ENROLLED,client.enroll(setup,true).outcome)
+        assertEquals(1,calls)
+    }
     @Test fun confirmationDoesNotBecomeLocalPairUntilAuthoritativeStatus() {
         var calls=0
         val client=CirclePairingClient(CirclePairTransport { route,_,body->
