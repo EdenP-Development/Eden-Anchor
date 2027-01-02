@@ -40,6 +40,30 @@ class CircleInviteLinkTest {
         assertNull(codec.decodeSetup(link.replace("/circle/setup","/circle/invite")))
         assertNull(codec.decodeSetup(link.replace("https:","http:")))
     }
+    @Test fun pastedInvitationSupportsOriginalShareTextAndCompleteCode() {
+        val link=codec.encode(CircleInviteLink(id(7),id(8)))
+        val share="I'd like to connect with you on Eden Anchor. "+link
+        assertEquals(id(7),codec.decodeEnteredInvite("  "+share+"\n")!!.inviteId)
+        assertEquals(id(8),codec.decodeEnteredInvite(id(7)+"."+id(8))!!.secret)
+        assertEquals(id(8),codec.decodeEnteredInvite(link)!!.secret)
+        assertNull(codec.decodeEnteredSetup(link))
+        assertNull(codec.decodeEnteredInvite("https://example.invalid/circle/invite"))
+        assertNull(codec.decodeEnteredInvite(link.replace("example.invalid","other.invalid")))
+        assertNull(codec.decodeEnteredInvite(link.replace("#","?secret=")))
+        assertNull(codec.decodeEnteredInvite("123456"))
+        assertNull(codec.decodeEnteredInvite(share+" trailing text"))
+        assertNull(codec.decodeEnteredInvite(" ".repeat(513)+link))
+    }
+    @Test fun pastedFirstSetupAcceptsFullLinkOrCompleteCodeButNotForeignOrigin() {
+        val link="https://example.invalid/circle/setup#"+id(9)
+        assertEquals(id(9),codec.decodeEnteredSetup("\n"+link+" ")!!.code)
+        assertEquals(id(9),codec.decodeEnteredSetup(id(9))!!.code)
+        assertNull(codec.decodeEnteredInvite(id(9)))
+        assertNull(codec.decodeEnteredSetup("https://example.invalid/circle/setup"))
+        assertNull(codec.decodeEnteredSetup(link.replace("example.invalid","other.invalid")))
+        assertNull(codec.decodeEnteredSetup(link.replace("#","?code=")))
+        assertNull(codec.decodeEnteredSetup("123456"))
+    }
     @Test fun newRecipientNeedsOnlyExplicitLinkAcceptance()=withStore { store->
         var calls=0
         val controller=CircleConnectionController(store,CirclePairingClient(CirclePairTransport { route,c,body->
