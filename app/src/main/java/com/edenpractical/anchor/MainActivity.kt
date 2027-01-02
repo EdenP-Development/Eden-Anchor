@@ -339,8 +339,8 @@ class MainActivity : Activity() {
         starterWelcomePrefs.edit().putBoolean("finished",true).apply()
     }
     private fun starterWelcomeActions(welcome:LinearLayout) {
+        welcome.addView(button("Create my profile"){startMyNotebook()})
         welcome.addView(button("Import a starter profile",false){chooseStarterProfile()})
-        welcome.addView(button("Set up my notebook",false){startMyNotebook()})
         welcome.addView(button("Restore my notebook",false){chooseNotebookRestore()})
         welcome.addView(rowLink("I'll set it up later"){finishStarterWelcome();render()})
     }
@@ -351,19 +351,23 @@ class MainActivity : Activity() {
         wrap.addView(text("What should I call you? You can leave this blank.",15f,muted))
         val name=edit("Name or nickname",PreferredName.read(data).orEmpty())
         wrap.addView(name)
-        val dialog=AlertDialog.Builder(this).setTitle("Make it yours")
+        wrap.addView(text("Create your profile and get a friend code. Your private notebook stays on this phone. You can also use Anchor offline.",15f,muted))
+        val dialog=AlertDialog.Builder(this).setTitle("Create your profile")
             .setView(ScrollView(this).apply { addView(wrap) })
-            .setNegativeButton("Back",null).setPositiveButton("Continue",null).create()
+            .setNegativeButton("Back",null).setNeutralButton("Use offline",null).setPositiveButton("Create profile",null).create()
         dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            fun complete(connect:Boolean) {
                 val value=name.text.toString()
                 if(!PreferredName.valid(value)) {
-                    name.error="Use up to 32 characters on one line.";return@setOnClickListener
+                    name.error="Use up to 32 characters on one line.";return
                 }
                 if(value.isBlank() || persist { PreferredName.write(it,value) }) {
                     finishStarterWelcome();dialog.dismiss();openTab("Today")
+                    if(connect) CircleInviteActivity.openForNewProfile(this)
                 }
             }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { complete(true) }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { complete(false) }
         }
         if(!ScreenPrivacy.allows(this))dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
@@ -374,12 +378,19 @@ class MainActivity : Activity() {
         val now=ZonedDateTime.now()
         section("Today",day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)))
         restoreReminderNotice()
+        val offerWelcome=showStarterWelcome()
+        if(offerWelcome){
+            val welcome=card(fill=soft)
+            welcome.addView(text("Welcome to Eden Anchor",22f,ink,true))
+            welcome.addView(text("Create your profile or bring your existing notebook.",15f,muted))
+            starterWelcomeActions(welcome)
+        }
         // Reach a real person or the safety plan without scrolling through the routine.
         val support=flexibleRow()
         support.addView(button("Reach out",false){quickReachOut()},flexibleSlot())
         support.addView(button("My safety plan",false){openTab("My safety plan")},flexibleSlot(true,true))
-        content.addView(support,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) })
-        val offerWelcome=showStarterWelcome()
+        content.addView(support,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(4) })
+        content.addView(button("My circle",false){openTab("My circle")})
         val allTasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
         val tasks=allTasks.filter { it.occursOn(day) }
         fun status(t:DailyTask)=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
@@ -407,13 +418,10 @@ class MainActivity : Activity() {
             row.addView(button("Take a moment",false) { chooseGrounding() },flexibleSlot(true,true))
             panel.addView(row)
             val links=flexibleRow()
-            links.addView(rowLink("My circle"){openTab("My circle")},flexibleSlot())
-            links.addView(rowLink("Write a page"){openTab("My notebooks");if(JournalEntries.read(data).size<JournalEntries.MAX_ENTRIES)journalEditor(null)},flexibleSlot(true,true))
+            links.addView(rowLink("Write a page"){openTab("My notebooks");if(JournalEntries.read(data).size<JournalEntries.MAX_ENTRIES)journalEditor(null)},flexibleSlot())
+            links.addView(rowLink(focusLabel){openTab("Focus")},flexibleSlot(true,true))
             panel.addView(links)
-            val routineTools=flexibleRow()
-            routineTools.addView(rowLink(focusLabel){openTab("Focus")},flexibleSlot())
-            if(allTasks.isNotEmpty())routineTools.addView(rowLink("Manage schedule"){scheduleList()},flexibleSlot(true,true))
-            panel.addView(routineTools)
+            if(allTasks.isNotEmpty())panel.addView(rowLink("Manage schedule"){scheduleList()})
         }
         val pending=tasks.filter { status(it)=="UNCONFIRMED" }
         val recordedTasks=tasks.filter { status(it)!="UNCONFIRMED" }
@@ -448,8 +456,8 @@ class MainActivity : Activity() {
         if(allTasks.isEmpty()) {
             val empty=card()
             val introduction=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-            introduction.addView(text(if(offerWelcome) "Welcome to Eden Anchor" else "One thing at a time",20f,ink,true))
-            introduction.addView(text(if(offerWelcome) "Let's make this notebook yours." else "What would make today a little easier? Let's start there.",15f,muted))
+            introduction.addView(text("One thing at a time",20f,ink,true))
+            introduction.addView(text("What would make today a little easier? Let's start there.",15f,muted))
             if(stackRows()) empty.addView(introduction) else {
                 val introRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
                 introRow.addView(introduction,LinearLayout.LayoutParams(0,-2,1f))
@@ -461,7 +469,6 @@ class MainActivity : Activity() {
                 empty.addView(introRow)
             }
             empty.addView(button("+ Add your first task") { addTask() })
-            if(offerWelcome) starterWelcomeActions(empty)
             empty.addView(button("Choose an example",false) { examples() })
         }
         fun taskCard(t:DailyTask,highlight:Boolean=false,parent:LinearLayout=content) {
@@ -1026,7 +1033,7 @@ class MainActivity : Activity() {
         val everyday=card()
         everyday.addView(text("Make it yours",18f,ink,true))
         everyday.addView(rowLink("Reminder settings") { openTab("Reminders") })
-        everyday.addView(rowLink("Personal preferences") { openTab("Personal preferences") })
+        everyday.addView(rowLink("My profile & preferences") { openTab("Personal preferences") })
         everyday.addView(rowLink("Phone time & balance") { openTab("Balance settings") })
         val notebook=card()
         notebook.addView(text("Your notebook",18f,ink,true))
@@ -1035,7 +1042,8 @@ class MainActivity : Activity() {
         val profile=card()
         profile.addView(text("Starter profiles",18f,ink,true))
         profile.addView(rowLink("Import a starter profile") { chooseStarterProfile() })
-        profile.addView(rowLink("Reset starter profile") { resetStarterProfile() })
+        profile.addView(rowLink("Reset starter setup") { resetStarterProfile() })
+        profile.addView(text("Only available before you start recording. This does not reset the whole app.",14f,muted))
         val privacy=card()
         privacy.addView(text("Privacy",18f,ink,true))
         privacy.addView(Switch(this).apply {
@@ -1324,6 +1332,10 @@ class MainActivity : Activity() {
         group(StarterSection.RESOURCES,"Resources",profile.resources.joinToString("\n\n") { listOf(it.title,it.url,it.note).filter { v -> v.isNotBlank() }.joinToString("\n") })
         group(StarterSection.JOURNAL,"Notebook writing prompts",(profile.notebooks.map { "Notebook: "+it.name }+profile.prompts.map { it.title+": "+it.prompt }).joinToString("\n\n"))
         wrap.addView(text("Nothing is scheduled until you choose a time. Confirm prescriptions with your care team. Keep this file private; it can contain sensitive information.",14f,muted))
+        val connectAfterImport=CheckBox(this).apply {
+            text="Get my friend code after import";isChecked=false;minHeight=dp(48);setTextColor(ink)
+        }
+        if(showStarterWelcome())wrap.addView(connectAfterImport)
         val dialog=AlertDialog.Builder(this).setTitle("Review starter profile")
             .setView(ScrollView(this).apply { addView(wrap) })
             .setNegativeButton("Cancel",null).setPositiveButton("Add selected",null).create()
@@ -1340,6 +1352,7 @@ class MainActivity : Activity() {
                     dialog.dismiss()
                     Toast.makeText(this,"Starter suggestions added where there was room. Existing entries stayed.",Toast.LENGTH_LONG).show()
                     openTab(StarterWelcome.importDestination(StarterSection.TASKS in chosen,StarterDrafts.read(data).isNotEmpty()))
+                    if(connectAfterImport.isChecked)CircleInviteActivity.openForNewProfile(this)
                 }
             }
         }
@@ -2113,12 +2126,13 @@ class MainActivity : Activity() {
         dialog.show()
     }
     private fun personalPreferences() {
-        section("Personal preferences")
+        section("My profile")
         val settings=card(fill=soft)
         settings.addView(text("Make it yours",19f,ink,true))
         settings.addView(text("What should I call you?",15f,ink,true))
-        settings.addView(button(PreferredName.read(data) ?: "Add a name",false) { editPreferredName() })
+        settings.addView(button(PreferredName.read(data)?.let { "Edit name: "+it } ?: "Add a name",false) { editPreferredName() })
         settings.addView(text("Optional. It only appears inside Anchor, never in notifications or shared guides.",14f,muted))
+        settings.addView(button("My friend code & requests",false){startActivity(Intent(this,CircleInviteActivity::class.java))})
         val tone=PersonalAnchors.tone(data)
         settings.addView(text("How should reminders sound?",15f,ink,true))
         settings.addView(button(tone.label,false) {
@@ -2526,9 +2540,9 @@ class MainActivity : Activity() {
     private fun myCircle() {
         section("My circle","You don't need a reason to say hello.")
         val invite=card(fill=soft)
-        invite.addView(text("Little notes",21f,ink,true))
-        invite.addView(text(if(BuildConfig.CIRCLE_ORIGIN.isEmpty())"Private invitations aren't ready yet. You can still send a text." else "Send a heart, say I love you, or invite someone you care about.",14f,muted))
-        invite.addView(button("Little notes & invitations"){startActivity(Intent(this,CircleInviteActivity::class.java))})
+        invite.addView(text("Anchor friends",21f,ink,true))
+        invite.addView(text(if(BuildConfig.CIRCLE_ORIGIN.isEmpty())"Friend requests aren't available in this build. You can still send a text below." else "Invite a friend, accept a request, or send a little note.",14f,muted))
+        invite.addView(button("Friends & requests"){startActivity(Intent(this,CircleInviteActivity::class.java))})
         val people=SupportPeople.read(data)
         val reminderSettings=runCatching { ConnectionReminderStore.read(data) }
         val reminders=reminderSettings.getOrDefault(emptyList())
@@ -2546,9 +2560,9 @@ class MainActivity : Activity() {
         }
         if(people.isEmpty()) {
             val empty=card(fill=soft)
-            empty.addView(text("Someone on your mind?",20f,ink,true))
-            empty.addView(text("Add someone you care about, then send a little message whenever you like.",15f,muted))
-            empty.addView(button("Add someone"){supportPersonEditor(null)})
+            empty.addView(text("Phone contacts",20f,ink,true))
+            empty.addView(text("Save someone's phone number to reach them using your regular texting app.",15f,muted))
+            empty.addView(button("Add a phone contact"){supportPersonEditor(null)})
         } else {
             groupHeading("Send a text")
             content.addView(rowLink("Talk about today") { chooseEverydayConversation() })
@@ -2589,7 +2603,6 @@ class MainActivity : Activity() {
             }
             content.addView(button("+ Add someone",false){supportPersonEditor(null)})
         }
-        content.addView(text("Connected notes and regular texts are separate. Choose what you want to send.",14f,muted))
         content.addView(button("Support people",false){supportSituation=null;openTab("Support people")})
     }
     private fun connectionReminderEditor(personId:String,existingId:String?) {
