@@ -14,7 +14,7 @@ data class StarterAnchor(val id:String,val kind:AnchorKind,val title:String,val 
 data class StarterProfile(val name:String,val plan:Map<SafetyField,String>,val people:List<StarterPerson>,
     val anchors:List<StarterAnchor>,val tasks:List<StarterTask>,val resources:List<SavedResource> = emptyList(),val prompts:List<StarterPrompt> = emptyList(),val notebooks:List<CustomNotebook> = emptyList())
 
-data class StarterPrompt(val id:String,val kind:NotebookKind,val title:String,val prompt:String,val notebookId:String="")
+data class StarterPrompt(val id:String,val kind:NotebookKind,val title:String,val prompt:String,val notebookId:String="",val reference:Boolean=false)
 object StarterPrompts {
     private const val KEY="starterPrompts"
     const val LIMIT=40
@@ -22,18 +22,25 @@ object StarterPrompts {
         val rows=data.optJSONObject(KEY)?:return emptyList()
         return rows.keys().asSequence().take(LIMIT).mapNotNull { id ->
             runCatching { val o=rows.getJSONObject(id)
-                StarterPrompt(id,NotebookKind.valueOf(o.getString("kind")),o.getString("title"),o.getString("prompt"),o.optString("notebookId"))
+                StarterPrompt(id,NotebookKind.valueOf(o.getString("kind")),o.getString("title"),o.getString("prompt"),o.optString("notebookId"),if(o.has("reference"))o.get("reference") as Boolean else false)
             }.getOrNull()
         }.toList()
     }
     fun add(data:JSONObject,p:StarterPrompt) {
         val rows=data.optJSONObject(KEY)?:JSONObject().also { data.put(KEY,it) }
         if(rows.has(p.id)||rows.length()>=LIMIT||read(data).any { it.title.equals(p.title,true) })return
-        rows.put(p.id,JSONObject().put("kind",p.kind.name).put("title",p.title).put("prompt",p.prompt).put("notebookId",p.notebookId))
+        rows.put(p.id,JSONObject().put("kind",p.kind.name).put("title",p.title).put("prompt",p.prompt).put("notebookId",p.notebookId).apply { if(p.reference)put("reference",true) })
     }
     fun update(data:JSONObject,p:StarterPrompt) {
         val rows=data.optJSONObject(KEY)?:return
-        if(rows.has(p.id)) rows.put(p.id,JSONObject().put("kind",p.kind.name).put("title",p.title).put("prompt",p.prompt).put("notebookId",p.notebookId))
+        if(rows.has(p.id)) rows.put(p.id,JSONObject().put("kind",p.kind.name).put("title",p.title).put("prompt",p.prompt).put("notebookId",p.notebookId).apply { if(p.reference)put("reference",true) })
+    }
+    fun searchReferences(pages:List<StarterPrompt>,notebooks:List<CustomNotebook>,query:String):List<StarterPrompt> {
+        val words=query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        val names=notebooks.associate { it.id to it.name }
+        return pages.filter { p ->
+            p.reference&&words.all { word->listOf(p.title,p.prompt,names[p.notebookId]?:p.kind.label).any { it.contains(word,true) } }
+        }
     }
     fun remove(data:JSONObject,id:String) { data.optJSONObject(KEY)?.remove(id) }
 }
@@ -163,11 +170,12 @@ object StarterProfiles {
         }
         require(notebooks.map { it.id }.distinct().size==notebooks.size && notebooks.map { it.name.lowercase(java.util.Locale.ROOT) }.distinct().size==notebooks.size)
         val prompts=rows(root,"prompts",StarterPrompts.LIMIT).map { o ->
-            keys(o,setOf("id","kind","title","prompt","notebookId"))
+            keys(o,setOf("id","kind","title","prompt","notebookId","reference"))
             val notebookId=str(o,"notebookId",48).takeIf { it.isNotBlank() }?.let { "starter-"+it }.orEmpty()
             val kind=NotebookKind.valueOf(str(o,"kind",30,true))
             require(notebookId.isBlank() || (kind==NotebookKind.OTHER && notebooks.any { it.id==notebookId }))
-            StarterPrompt(id(o),kind,str(o,"title",JournalEntries.MAX_TITLE,true),str(o,"prompt",2000,true),notebookId)
+            val reference=if(o.has("reference"))o.get("reference") as? Boolean ?: error("Invalid reference flag") else false
+            StarterPrompt(id(o),kind,str(o,"title",JournalEntries.MAX_TITLE,true),str(o,"prompt",2000,true),notebookId,reference)
         }
         require(resources.map { it.id }.distinct().size==resources.size && prompts.map { it.id }.distinct().size==prompts.size)
         require(people.map { it.id }.toSet().size==people.size && anchors.map { it.id }.toSet().size==anchors.size && tasks.map { it.id }.toSet().size==tasks.size)
