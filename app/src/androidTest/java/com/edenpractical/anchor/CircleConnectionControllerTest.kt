@@ -193,4 +193,18 @@ class CircleConnectionControllerTest {
         assertEquals(CirclePairOutcome.UNCONFIRMED,result.outcome)
         assertNull(result.profileCode);assertNull(store.credentialForRequest(now))
     }
+    @Test fun profileCreationLaunchCannotBeForgedOrReused() {
+        val now=1000L
+        val token=CircleProfileLaunch.issue(now)
+        assertFalse(CircleProfileLaunch.consume(null,now))
+        assertFalse(CircleProfileLaunch.consume("external-intent",now))
+        assertFalse(CircleProfileLaunch.consume(token,now-1))
+        assertTrue(CircleProfileLaunch.consume(token,now))
+        assertFalse(CircleProfileLaunch.consume(token,now))
+        val expired=CircleProfileLaunch.issue(now)
+        assertFalse(CircleProfileLaunch.consume(expired,now+60_000L))
+        val current=CircleProfileLaunch.issue(now+60_001L)
+        assertFalse(CircleProfileLaunch.consume(expired,now+60_001L))
+        assertTrue(CircleProfileLaunch.consume(current,now+60_001L))
+    }
 }
