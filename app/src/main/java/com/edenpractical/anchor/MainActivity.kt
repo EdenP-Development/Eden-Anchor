@@ -389,8 +389,10 @@ class MainActivity : Activity() {
         val support=flexibleRow()
         support.addView(button("Reach out",false){quickReachOut()},flexibleSlot())
         support.addView(button("My safety plan",false){openTab("My safety plan")},flexibleSlot(true,true))
+        // Keep all three familiar entry points in a single row at normal widths.
+        // At narrow widths or large text sizes, flexibleRow keeps full-width touch targets.
+        support.addView(button("My circle",false){openTab("My circle")},flexibleSlot(true,true))
         content.addView(support,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(4) })
-        content.addView(button("My circle",false){openTab("My circle")})
         val allTasks=PrivateStore.tasks(data).sortedWith(compareBy({it.hour},{it.minute}))
         val tasks=allTasks.filter { it.occursOn(day) }
         fun status(t:DailyTask)=data.optJSONObject("responses")?.optJSONObject(t.key(day))?.optString("status") ?: "UNCONFIRMED"
