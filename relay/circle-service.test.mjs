@@ -10,18 +10,18 @@ import {CircleDeviceRegistry} from "./circle-device-registry.mjs";
 import {makeWebInbox} from "./circle-web-inbox.mjs";
 const origin="https://example.invalid",now=1800000000000,key="a".repeat(64);
 const id=n=>n.toString(16).padStart(64,"0");
-function fixture(t,enabled=true,bootstrapGrant,operatorKey=key,webEnabled=false){
+function fixture(t,enabled=true,bootstrapGrant,operatorKey=key,webEnabled=false,selfServiceEnabled=false){
   const db=new DatabaseSync(":memory:");t.after(()=>db.close());
   const adapter={run:(s,...a)=>db.prepare(s).run(...a),get:(s,...a)=>db.prepare(s).get(...a),
     transaction(fn){db.exec("BEGIN IMMEDIATE");try{const r=fn();db.exec("COMMIT");return r}catch(e){db.exec("ROLLBACK");throw e}}};
   let time=now;
-  let handle=makePrivateCircleService({db:adapter,origin,enabled,webEnabled,operatorKey,bootstrapGrant,clock:()=>time});
+  let handle=makePrivateCircleService({db:adapter,origin,enabled,webEnabled,operatorKey,bootstrapGrant,selfServiceEnabled,clock:()=>time});
   const call=async(path,token,body=null,method="POST",host=origin)=>{
     const r=await handle(new Request(host+path,{method,headers:{"content-type":"application/json",...(token?{authorization:"Bearer "+token}:{})},
       ...(body===null?{}:{body:JSON.stringify(body)})}));
     assert.equal(r.headers.get("cache-control"),"no-store");return [r.status,await r.json()];
   };
-  return {db,adapter,call,request:req=>handle(req),setTime:n=>time=n,reopen:()=>{handle=makePrivateCircleService({db:adapter,origin,enabled,webEnabled,operatorKey,bootstrapGrant,clock:()=>time})}};
+  return {db,adapter,call,request:req=>handle(req),setTime:n=>time=n,reopen:()=>{handle=makePrivateCircleService({db:adapter,origin,enabled,webEnabled,operatorKey,bootstrapGrant,selfServiceEnabled,clock:()=>time})}};
 }
 test("private service connects two installations via one invite and relays a fixed personal signal",async t=>{
   const f=fixture(t);
@@ -455,4 +455,77 @@ test("friend-code attempts from enrolled and new devices share existing admissio
   assert.equal((await f.call("/v1/circle/invite/accept-code-new",null,{friendCode:"0000000000",consent:true}))[0],429);
   f.setTime(now+60000);
   assert.equal((await f.call("/v1/circle/invite/accept-code-new",null,{friendCode:"0000000000",consent:true}))[0],403);
+});
+
+
+test("self-service pilot is opt-in, refuses operator/bootstrap coexistence and invalid consent",async t=>{
+  const path="/v1/circle/enrollment/start";
+  assert.equal(isCirclePost(path),false);
+  assert.equal(isCirclePost(path,false,true),true);
+  for(const f of [fixture(t),fixture(t,true,undefined,key,false,true),fixture(t,true,await startupGrant(),null,false,true)]){
+    assert.equal((await f.call(path,null,{consent:true}))[0],404);
+    assert.equal(f.db.prepare("SELECT count(*) n FROM circle_devices").get().n,0);
+  }
+  const f=fixture(t,true,undefined,null,false,true);
+  assert.equal((await f.call(path,null,{consent:false}))[0],403);
+  assert.equal((await f.call(path,null,{consent:true,deviceId:id(1)}))[0],400);
+  assert.equal((await f.call(path,id(1),{consent:true}))[0],403);
+  assert.equal(f.db.prepare("SELECT count(*) n FROM circle_devices").get().n,0);
+});
+test("in-app start creates an unconnected installation, then friend accepts and sends a note",async t=>{
+  const f=fixture(t,true,undefined,null,false,true),start="/v1/circle/enrollment/start";
+  const [s,first]=await f.call(start,null,{consent:true});assert.equal(s,201);
+  assert.equal(f.db.prepare("SELECT count(*) n FROM circle_pairs").get().n,0);
+  const [i,invite]=await f.call("/v1/circle/invite/create-request",first.token,{consent:true});assert.equal(i,200);
+  const [a,second]=await f.call("/v1/circle/invite/accept-code-new",null,{friendCode:invite.friendCode,consent:true});assert.equal(a,201);
+  const [,pair]=await f.call("/v1/circle/invite/status",first.token,{inviteId:invite.inviteId});
+  assert.equal(pair.result,"active");
+  const [,outsider]=await f.call(start,null,{consent:true});
+  assert.equal((await f.call("/v1/circle/pair/status",outsider.token,{pairId:pair.pairId}))[0],403);
+  assert.deepEqual(await f.call("/v1/circle/signals/next",outsider.token,{}),[200,{result:"empty"}]);
+  assert.equal((await f.call("/v1/circle/signals/send",first.token,{pairId:pair.pairId,eventId:id(48),kind:"heart",revision:pair.revision,createdAt:now}))[0],202);
+  assert.equal((await f.call("/v1/circle/signals/next",second.token,{}))[1].signal.kind,"heart");
+});
+test("self-start allocations are atomic, daily bounded and reserve recipient capacity",async t=>{
+  const f=fixture(t,true,undefined,null,false,true),path="/v1/circle/enrollment/start";
+  const result=await Promise.all(Array.from({length:5},()=>f.call(path,null,{consent:true})));
+  assert.deepEqual(result.map(x=>x[0]).sort(),[201,201,201,201,429]);
+  f.reopen();assert.equal((await f.call(path,null,{consent:true}))[0],429);
+  f.setTime(now+86400001);
+  for(let n=0;n<4;n++)assert.equal((await f.call(path,null,{consent:true}))[0],201);
+  f.setTime(now+2*86400001);assert.equal((await f.call(path,null,{consent:true}))[0],429);
+  assert.equal(f.db.prepare("SELECT count(*) n FROM circle_devices").get().n,8);
+  const first=result.find(x=>x[0]===201)[1];
+  const [s,invite]=await f.call("/v1/circle/invite/create-request",first.token,{consent:true});assert.equal(s,200);
+  assert.equal((await f.call("/v1/circle/invite/accept-code-new",null,{friendCode:invite.friendCode,consent:true}))[0],201);
+});
+test("stable profile codes address requests, not login or connection authority",async t=>{
+  const f=fixture(t,true,undefined,null,false,true),p="/v1/circle/";
+  const start=async()=>{const [s,r]=await f.call(p+"enrollment/start",null,{consent:true});assert.equal(s,201);return r.token};
+  const a=await start(),b=await start(),c=await start();
+  const profile=async token=>{const [s,r]=await f.call(p+"profile/code",token,{});assert.equal(s,200);return r.profileCode};
+  const ac=await profile(a),bc=await profile(b);await profile(c);assert.notEqual(ac,bc);
+  assert.match(ac,/^P-[0-9A-HJKMNP-TV-Z]{10}$/);
+  f.reopen();assert.equal(await profile(a),ac);
+  assert.equal((await f.call(p+"profile/code",null,{}))[0],401);
+  assert.equal((await f.call(p+"profile/request",a,{profileCode:ac,consent:true}))[0],403);
+  const [s,r]=await f.call(p+"profile/request",a,{profileCode:bc,consent:true});assert.equal(s,200);
+  assert.deepEqual(await f.call(p+"profile/request",a,{profileCode:bc,consent:true}),[200,r]);
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_pairs").get().n,0);
+  assert.deepEqual((await f.call(p+"profile/requests",b,{}))[1].requests,[{requestId:r.requestId,profileCode:ac,direction:"incoming",state:"pending"}]);
+  assert.deepEqual((await f.call(p+"profile/requests",c,{}))[1].requests,[]);
+  for(const token of [a,c])assert.equal((await f.call(p+"profile/respond",token,{requestId:r.requestId,accept:true}))[0],403);
+  const [accepted,pair]=await f.call(p+"profile/respond",b,{requestId:r.requestId,accept:true});assert.equal(accepted,200);
+  assert.equal(pair.result,"active");
+  assert.deepEqual(await f.call(p+"profile/respond",b,{requestId:r.requestId,accept:true}),[200,pair]);
+  const [_,list]=await f.call(p+"profile/requests",a,{});assert.equal(list.requests[0].pairId,pair.pairId);
+  assert.equal((await f.call(p+"signals/send",a,{pairId:pair.pairId,eventId:id(49),kind:"heart",revision:pair.revision,createdAt:now}))[0],202);
+  assert.equal((await f.call(p+"signals/next",b,{}))[1].signal.kind,"heart");
+  assert.equal((await f.call(p+"pair/status",c,{pairId:pair.pairId}))[0],403);
+  const cc=await profile(c);
+  const [,r2]=await f.call(p+"profile/request",a,{profileCode:cc,consent:true});
+  assert.equal((await f.call(p+"profile/respond",c,{requestId:r2.requestId,accept:false}))[1].result,"declined");
+  assert.equal((await f.call(p+"profile/respond",c,{requestId:r2.requestId,accept:true}))[0],403);
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM circle_pairs").get().n,1);
+  assert.equal(await profile(a),ac);
 });
