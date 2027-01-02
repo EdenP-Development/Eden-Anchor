@@ -58,8 +58,29 @@ class CircleInviteScreenTest {
                 val views=labels(activity.window.decorView)
                 assertTrue(views.any { it.text.toString().contains("aren't available in this build") })
                 assertTrue(views.any { it is Button&&it.text.toString()=="Back to My circle" })
-                assertFalse(views.any { it is Button&&it.text.toString() in listOf("Accept invitation","Share invitation link") })
+                assertFalse(views.any { it is Button&&it.text.toString() in listOf("Accept invitation","Invite someone","Enter friend code or link") })
             }
         } finally {i.runOnMainSync {activity.finish()}}
+    }
+
+    @Test fun senderRequestRetainsPendingIdButNotCodeOrLinkSecret() {
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val raw=PrivateStore.circleStore(ctx);val before=raw.read()
+        try {
+            raw.write(JSONObject())
+            val store=CircleLocalStore(ctx)
+            assertTrue(store.install(CircleCredential(id(1),1,now+86_400_000L),now))
+            val code="7K3MP82VND"
+            val client=CirclePairingClient(CirclePairTransport { route,_,_->
+                assertEquals(CirclePairRoute.CREATE_REQUEST,route)
+                CircleReply(200,JSONObject().put("result","open").put("inviteId",id(2))
+                    .put("secret",id(3)).put("friendCode",code).put("expiresAt",now+600_000).toString())
+            },{now})
+            val ctl=CircleConnectionController(store,client,{now})
+            assertEquals(code,ctl.createRequest(true).friendCode)
+            assertEquals(listOf(CirclePendingInvite(id(2),now+600_000)),ctl.pendingInvites())
+            assertFalse(raw.read().toString().contains(code))
+            assertFalse(raw.read().toString().contains(id(3)))
+        } finally {raw.write(before)}
     }
 }
