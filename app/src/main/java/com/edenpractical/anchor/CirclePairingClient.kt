@@ -54,7 +54,7 @@ internal class CirclePairingClient(private val transport:CirclePairTransport,pri
         private fun denied()=CirclePairReply(CirclePairOutcome.DENIED)
         private fun unknown()=CirclePairReply(CirclePairOutcome.UNCONFIRMED)
     }
-    fun enroll(enrollmentCode:String,consent:Boolean)=if(consent&&id.matches(enrollmentCode))
+    fun enroll(enrollmentCode:String,consent:Boolean)=if(consent&&(id.matches(enrollmentCode)||CircleSetupCode.valid(enrollmentCode)))
         request(CirclePairRoute.ENROLL,null,JSONObject().put("code",enrollmentCode).put("consent",true)) else denied()
     fun create(c:CircleCredential,consent:Boolean)=if(consent)
         request(CirclePairRoute.CREATE,c,JSONObject().put("consent",true)) else denied()
