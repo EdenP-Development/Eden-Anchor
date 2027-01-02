@@ -6,6 +6,7 @@ const TTL=90*86400000, DAY=86400000;
 export const enrollmentLimits=Object.freeze({ttl:15*60000,open:4,daily:16,activeDevices:16});
 const time=x=>Number.isSafeInteger(x)&&x>=0&&x<=Number.MAX_SAFE_INTEGER-TTL;
 const isCredential=x=>typeof x==="string"&&HEX.test(x);
+export const isSetupCode=x=>typeof x==="string"&&/^START-[0-9A-HJKMNP-TV-Z]{10}$/.test(x);
 function hex(bytes){return Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");}
 function randomHex(){
   const bytes=crypto.getRandomValues(new Uint8Array(32));
@@ -100,7 +101,7 @@ export class CircleDeviceRegistry {
   // Approval and one-use code must be presented. Consume in the SAME
   // transaction as install creation. Rate limit attempts at future service boundary.
   async redeemEnrollment({code,consent,now}){
-    if(consent!==true||!isCredential(code)||!time(now))return {result:"denied"};
+    if(consent!==true||!(isCredential(code)||isSetupCode(code))||!time(now))return {result:"denied"};
     const hash=await digest(code),prepared=await this.#prepareInstall();
     return this.db.transaction(()=>{
       const row=this.db.get("SELECT id,state,created_at,expires_at FROM circle_enrollment WHERE code_hash=?",hash);
@@ -114,7 +115,7 @@ export class CircleDeviceRegistry {
           hash,g.createdAt,g.expiresAt);
         return {result:"enrolled",...this.#insertInstall(prepared,now)};
       }
-      if(row.state!=="open"||now<row.created_at||now>=row.expires_at)return {result:"denied"};
+      if(!isCredential(code)||row.state!=="open"||now<row.created_at||now>=row.expires_at)return {result:"denied"};
       const active=Number(this.db.get("SELECT COUNT(*) n FROM circle_devices WHERE revoked=0 AND expires_at>?",now).n);
       if(active>=enrollmentLimits.activeDevices)return {result:"unavailable"};
       const install=this.#insertInstall(prepared,now);

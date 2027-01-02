@@ -12,6 +12,12 @@ object ScreenPrivacy {
     fun setAllowed(context:Context,allowed:Boolean){
         context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().putBoolean(ALLOW,allowed).apply()
     }
+    fun apply(dialog:android.app.AlertDialog){
+        dialog.window?.let { window->
+            if(allows(dialog.context))window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
     fun apply(activity:Activity){
         if(allows(activity))activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)

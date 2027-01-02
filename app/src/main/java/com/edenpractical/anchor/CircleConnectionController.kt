@@ -33,8 +33,10 @@ internal class CircleConnectionController(private val store:CircleLocalStore,
         } catch(_:Exception) { unknown() }
     }
 
-    fun createLink(consent:Boolean)=withCredential { c->
-        val result=client.createLink(c,consent)
+    fun createLink(consent:Boolean)=rememberRequest { c->client.createLink(c,consent) }
+    fun createRequest(consent:Boolean)=rememberRequest { c->client.createRequest(c,consent) }
+    private fun rememberRequest(create:(CircleCredential)->CirclePairReply)=withCredential { c->
+        val result=create(c)
         if(result.outcome==CirclePairOutcome.OPEN){
             val inviteId=result.inviteId?:return@withCredential unknown()
             val expiresAt=result.expiresAt?:return@withCredential unknown()
@@ -59,13 +61,17 @@ internal class CircleConnectionController(private val store:CircleLocalStore,
         if(result.outcome==CirclePairOutcome.CANCELLED&&!store.removeInvite(c,inviteId,clock()))unknown() else result
     }
     /** Accept the link explicitly. New recipients do not enter a separate enrollment code. */
-    fun acceptLink(inviteId:String,secret:String,consent:Boolean):CirclePairReply=synchronized(lock) {
+    fun acceptLink(inviteId:String,secret:String,consent:Boolean)=
+        acceptRequest(consent){c->client.acceptLink(c,inviteId,secret,true)}
+    fun acceptCode(friendCode:String,consent:Boolean)=
+        acceptRequest(consent){c->client.acceptCode(c,friendCode,true)}
+    private fun acceptRequest(consent:Boolean,accept:(CircleCredential?)->CirclePairReply):CirclePairReply=synchronized(lock) {
         try {
             if(!consent)return@synchronized denied()
             val c=store.credentialForRequest(clock())
-            if(c!=null)return@synchronized withCredential { current->establish(current,client.acceptLink(current,inviteId,secret,true)) }
+            if(c!=null)return@synchronized withCredential { current->establish(current,accept(current)) }
             val marker=store.enrollmentMarker()?:return@synchronized denied()
-            val result=client.acceptLink(null,inviteId,secret,true)
+            val result=accept(null)
             if(result.outcome!=CirclePairOutcome.LINKED)return@synchronized result
             val credential=result.credential?:return@synchronized unknown()
             val pair=result.pairState()?:return@synchronized unknown()
