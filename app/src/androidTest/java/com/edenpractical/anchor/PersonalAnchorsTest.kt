@@ -104,7 +104,7 @@ class PersonalAnchorsTest {
                     assertNull(find(activity.window.decorView,"My Anchors"))
                     tap("Plan");tap("Open My Anchors")
                     assertNull(find(activity.window.decorView,"Show a personal anchor on Today"))
-                    tap("Back");tap("Settings");tap("Personal preferences")
+                    tap("Back");tap("Settings");tap("My profile & preferences")
                     (find(activity.window.decorView,"Show a personal anchor on Today") as CheckBox).performClick()
                     tap("Today")
                     assertNotNull(find(activity.window.decorView,"My Anchors"))
