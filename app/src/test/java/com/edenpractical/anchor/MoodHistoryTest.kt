@@ -44,4 +44,20 @@ class MoodHistoryTest {
         assertEquals(1,days.sumOf { it.total })
         assertEquals(2,days.first().lowest)
     }
+    @Test fun breakdownUsesOnlyRecordedFeelingsInSelectedWindow() {
+        val samples=listOf(
+            sample("2026-12-28T18:00:00Z",1),
+            sample("2026-12-29T08:00:00Z",5),
+            sample("2026-12-29T18:00:00Z",5),
+            sample("2026-12-14T18:00:00Z",3),
+            sample("2026-12-30T18:00:00Z",2),
+            sample("2026-12-29T18:00:00Z",0)
+        )
+        val week=MoodHistory.summarize(samples,today,zone,7)
+        val month=MoodHistory.summarize(samples,today,zone,30)
+        assertEquals(listOf(1,0,0,0,2),MoodHistory.breakdown(week))
+        assertEquals(listOf(1,0,1,0,2),MoodHistory.breakdown(month))
+        assertEquals(week.sumOf { it.total },MoodHistory.breakdown(week).sum())
+        assertEquals(listOf(0,0,0,0,0),MoodHistory.breakdown(MoodHistory.summarize(emptyList(),today,zone,30)))
+    }
 }

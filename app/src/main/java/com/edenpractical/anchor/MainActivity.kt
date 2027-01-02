@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private var historyFilter = 0
     private val expandedRoutineRows = mutableSetOf<String>()
     private var moodDays = 7
+    private var moodBreakdown = false
     private var supportSituation:SupportSituation? = null
     private var scheduledCheckIn: Pair<String,LocalDate>? = null
     private val nfcScanner by lazy { NfcScanController(this) }
@@ -86,6 +87,8 @@ class MainActivity : Activity() {
                 paperFilter=savedInstanceState?.getBoolean("notebook_paper")?:false
             }
             historyFilter=savedInstanceState?.getInt("history_filter")?.takeIf { it in 0..2 } ?: 0
+            moodDays=savedInstanceState?.getInt("mood_days")?.takeIf { it==7 || it==30 } ?: 7
+            moodBreakdown=savedInstanceState?.getBoolean("mood_breakdown")?:false
             settingsReturn=savedInstanceState?.getString("settings_return")?.takeIf { it in notebookTabs } ?: "Today"
             circleReturn=savedInstanceState?.getString("circle_return")?.takeIf { it in listOf("Today","Plan") } ?: "Today"
             remindersReturn=savedInstanceState?.getString("reminders_return")?.takeIf { it in listOf("Today","Settings","Help") } ?: "Today"
@@ -103,6 +106,8 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(outState)
         outState.putString("anchor_tab",tab)
         outState.putInt("history_filter",historyFilter)
+        outState.putInt("mood_days",moodDays)
+        outState.putBoolean("mood_breakdown",moodBreakdown)
         outState.putString("settings_return",settingsReturn)
         outState.putString("circle_return",circleReturn)
         outState.putString("reminders_return",remindersReturn)
@@ -161,6 +166,12 @@ class MainActivity : Activity() {
     private fun text(value: String, size: Float = 16f, color: Int = ink, bold: Boolean = false): TextView = TextView(this).apply {
         text=value; textSize=size; setTextColor(color); setPadding(0,dp(2),0,dp(2))
         if(bold) setTypeface(typeface,Typeface.BOLD)
+    }
+    private fun routineStatusTag(label:String,foreground:Int,fill:Int)=text(label,13f,foreground,true).apply {
+        background=surface(fill,10)
+        setPadding(dp(10),dp(5),dp(10),dp(5))
+        gravity=Gravity.CENTER
+        layoutParams=LinearLayout.LayoutParams(-2,-2).apply { bottomMargin=dp(4) }
     }
     private fun button(label: String, primary: Boolean = true, action: () -> Unit) = Button(this).apply {
         text=label; isAllCaps=false; textSize=15f; minHeight=dp(48);minWidth=0;minimumWidth=0
@@ -414,12 +425,19 @@ class MainActivity : Activity() {
         if(tasks.isNotEmpty()) {
             val summary=flexibleRow()
             summary.addView(text("$recorded of ${tasks.size} recorded",14f,muted,true),flexibleSlot())
-            summary.addView(text(if(dueCount>0) "$dueCount to review" else "No tasks due",13f,accent,true),flexibleSlot(false,true))
+            summary.addView(routineStatusTag(if(dueCount>0) "$dueCount to review" else "No tasks due",
+                if(dueCount>0) warningInk else accent,if(dueCount>0) warningFill else soft),flexibleSlot(false,true))
             content.addView(summary)
             content.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {
-                max=tasks.size; this.progress=recorded; progressTintList=ColorStateList.valueOf(accent)
+                val track=surface(Color.rgb(208,228,224),8)
+                val fill=android.graphics.drawable.ScaleDrawable(surface(accent,8),Gravity.START,1f,-1f)
+                progressDrawable=android.graphics.drawable.LayerDrawable(arrayOf(track,fill)).apply {
+                    setId(0,android.R.id.background);setId(1,android.R.id.progress)
+                }
+                setPadding(0,0,0,0)
+                max=tasks.size; this.progress=recorded
                 contentDescription="$recorded of ${tasks.size} recorded"
-                layoutParams=LinearLayout.LayoutParams(-1,dp(6)).apply { topMargin=dp(4);bottomMargin=dp(10) }
+                layoutParams=LinearLayout.LayoutParams(-1,dp(10)).apply { topMargin=dp(5);bottomMargin=dp(12) }
             })
         }
         if(tasks.isEmpty() && allTasks.isNotEmpty()) {
@@ -450,7 +468,8 @@ class MainActivity : Activity() {
             val state=status(t); val due=t.occurrence(day,now.zone)
             val tile=card(parent,fill=if(highlight) soft else paper)
             if(highlight) tile.background=surface(soft,18,accent)
-            if(highlight) tile.addView(text(if(due.isAfter(now)) "Next up" else "Time to check in",13f,if(due.isAfter(now)) accent else warningInk,true))
+            if(highlight) tile.addView(routineStatusTag(if(due.isAfter(now)) "Next up" else "Time to check in",
+                if(due.isAfter(now)) accent else warningInk,if(due.isAfter(now)) paper else warningFill))
             val row=flexibleRow()
             val labels=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
             labels.addView(text(localTime(t.hour,t.minute)+" • "+kindLabel(t.kind),14f,muted))
@@ -467,7 +486,12 @@ class MainActivity : Activity() {
                 })
             }
             val display=if(state=="UNCONFIRMED") { if(due.isAfter(now)) "Upcoming" else "Waiting for your answer" } else statusLabel(state)
-            if(!highlight || state!="UNCONFIRMED") tile.addView(text(display,15f,if(state in listOf("COMPLETE","TAKEN")) accent else muted,true))
+            if(!highlight || state!="UNCONFIRMED") {
+                val affirmative=state in listOf("COMPLETE","TAKEN")
+                val waiting=state=="UNCONFIRMED" && !due.isAfter(now)
+                tile.addView(routineStatusTag(display,if(affirmative) accent else if(waiting) warningInk else muted,
+                    if(affirmative) soft else if(waiting) warningFill else canvas))
+            }
             val rule=Accountability.read(data,t.id)
             val supporter=rule?.let { Accountability.recipient(data,it) }
             if(rule!=null && supporter!=null && state=="UNCONFIRMED") {
@@ -537,7 +561,7 @@ class MainActivity : Activity() {
             compactGroup("Later today",future,false)
         } else expandedRoutineRows.clear()
         if(tasks.isNotEmpty() && pending.isEmpty()) {
-            val done=card()
+            val done=card(fill=soft)
             done.addView(text("You checked in on everything today",18f,ink,true))
             done.addView(text("You made time to check in today. If anything changes, you can update your answers.",15f,muted))
         }
@@ -606,15 +630,34 @@ class MainActivity : Activity() {
         }
         if(enabled) {
             status.addView(button(if(paused) "Resume focus" else "Pause for 30 minutes",false) {
-                if(persist { if(paused) FocusMode.resume(it) else FocusMode.pause(it,ZonedDateTime.now()) }) render()
+                if(persist { if(paused) FocusMode.resume(it) else FocusMode.pause(it,ZonedDateTime.now()) }) {
+                    if(!paused) AttentionReminders.cancel(this)
+                    render()
+                }
             })
         }
         status.addView(button(if(enabled) "Turn off focus" else "Turn on focus",!enabled) {
-            if(persist { FocusMode.setEnabled(it,!enabled) }) render()
+            if(persist { FocusMode.setEnabled(it,!enabled) }) {
+                if(enabled) AttentionReminders.cancel(this)
+                render()
+            }
+        })
+        val attention=card()
+        attention.addView(text("Extra follow-up reminders",18f,ink,true))
+        attention.addView(text("If a chosen task has follow-ups on, its 30-minute reminder can use a separate sound, vibration and banner while focus is active. Dismiss it or review your routine. Your phone's notification settings still apply.",14f,muted))
+        val attentionCheck=CheckBox(this).apply {
+            text="More noticeable follow-ups";isChecked=AttentionReminders.enabled(this@MainActivity);minHeight=dp(48);setTextColor(ink)
+        }
+        attention.addView(attentionCheck)
+        attentionCheck.setOnCheckedChangeListener { _,checked -> AttentionReminders.setEnabled(this,checked);render() }
+        if(AttentionReminders.enabled(this)) attention.addView(button("Follow-up sound and banner settings",false) {
+            AttentionReminders.channel(this)
+            openReminderSetting(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE,packageName).putExtra(Settings.EXTRA_CHANNEL_ID,AttentionReminders.CHANNEL))
         })
         val preview=card(fill=soft)
         preview.addView(text("Before you scroll",18f,ink,true))
-        preview.addView(text("Try out a little reminder before getting distracted. This is a preview; it doesn't look at or interrupt other apps yet.",14f,muted))
+        preview.addView(text("Try out a little reminder before getting distracted. This is a preview inside Anchor. No other apps are monitored.",14f,muted))
         preview.addView(button("Preview a reminder",false) { focusNudgePreview() })
         val choices=card()
         choices.addView(text("Which tasks matter to you?",18f,ink,true))
@@ -1569,6 +1612,7 @@ class MainActivity : Activity() {
         dialog.show()
     }
     private fun finishReminder(t:DailyTask) {
+        AttentionReminders.cancelForTask(this,t.id)
         getSystemService(NotificationManager::class.java).cancel(t.id,1)
         try { Reminders.schedule(this,t) } catch (_: Exception) { Toast.makeText(this,"Response saved; reminder rescheduling failed.",Toast.LENGTH_LONG).show() }
     }
@@ -1723,28 +1767,32 @@ class MainActivity : Activity() {
         }
         val previous=if(task!=null && day!=null) CheckInRecords.forOccurrence(data,task.key(day)) else null
         section("Check-in",if(task==null) "Take a moment. How's today going?" else task.title+" • "+localTime(task.hour,task.minute))
-        supportShortcuts()
+        // Keep urgent support directly available without a second row above the mood choices.
+        checkInSupportShortcuts()
         val panel=card()
         panel.addView(text("How are you feeling right now?",20f,ink,true))
         var mood:Int?=previous?.optInt("mood")?.takeIf { it in 1..5 }
         val moods=listOf("Very low","Low","Okay","Good","Very good")
         val moodButtons=mutableListOf<Button>()
-        fun chooseMood(index:Int) {
+        fun chooseMood(index:Int,fromUser:Boolean=false) {
+            if(fromUser && mood!=index+1) moodButtons[index].performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
             mood=index+1
             moodButtons.forEachIndexed { i,item ->
                 val selected=i==index
                 item.isSelected=selected
                 item.setTextColor(if(selected) Color.WHITE else ink)
-                item.background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,18,109,112)),surface(if(selected) accent else Color.rgb(230,243,241),12),null)
+                item.setTypeface(Typeface.DEFAULT,if(selected) Typeface.BOLD else Typeface.NORMAL)
+                item.background=RippleDrawable(ColorStateList.valueOf(Color.argb(48,18,109,112)),surface(if(selected) accent else paper,12,if(selected) null else Color.rgb(177,205,201)),null)
                 item.contentDescription=if(selected) "${moods[i]}, selected" else moods[i]
-                val icon=AnchorIcon("mood",if(selected) Color.WHITE else accent,dp(28),i+1);icon.setBounds(0,0,dp(28),dp(28));item.setCompoundDrawables(null,icon,null,null)
+                val icon=AnchorIcon(if(selected) "mood-selected" else "mood",if(selected) Color.WHITE else accent,dp(28),i+1)
+                icon.setBounds(0,0,dp(28),dp(28));item.setCompoundDrawables(null,icon,null,null)
             }
         }
         (if(stackRows()) listOf(0..1,2..3,4..4) else listOf(0..2,3..4)).forEach { indices ->
             val row=LinearLayout(this)
             indices.forEach { i ->
-                val item=button(moods[i],false) { chooseMood(i) }.apply {
-                    setTextColor(ink);textSize=14f;minHeight=dp(76);compoundDrawablePadding=dp(4)
+                val item=button(moods[i],false) { chooseMood(i,true) }.apply {
+                    setTextColor(ink);textSize=14f;minHeight=dp(68);compoundDrawablePadding=dp(3)
                     val icon=AnchorIcon("mood",accent,dp(28),i+1);icon.setBounds(0,0,dp(28),dp(28));setCompoundDrawables(null,icon,null,null)
                 }
                 moodButtons.add(item)
@@ -1775,6 +1823,7 @@ class MainActivity : Activity() {
                 Toast.makeText(this,"Thanks for checking in.",Toast.LENGTH_SHORT).show();openTab("Today")
             }
         })
+        content.addView(button("Take a moment",false) { chooseGrounding() })
         if(task!=null && day!=null && previous==null) content.addView(button("Skip this check-in",false) {
             AlertDialog.Builder(this).setMessage("Skip this scheduled check-in? You can still record it later today.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Skip"){_,_->
@@ -2299,12 +2348,11 @@ class MainActivity : Activity() {
         }
         dialog.show()
     }
-    private fun supportShortcuts() {
+    private fun checkInSupportShortcuts() {
         val row=flexibleRow()
         row.addView(button("Reach out",false) { quickReachOut() },flexibleSlot())
-        row.addView(button("Take a moment",false) { chooseGrounding() },flexibleSlot(true,true))
+        row.addView(button("My safety plan",false) { openTab("My safety plan") },flexibleSlot(true,true))
         content.addView(row)
-        content.addView(button("My safety plan",false) { openTab("My safety plan") })
     }
     private fun chooseGrounding() {
         val cards=GroundingCard.entries
@@ -2822,6 +2870,32 @@ class MainActivity : Activity() {
             summary.addView(button("Start a check-in",false){openTab("Check-in")})
         }
         if(days.any { it.total>0 }) {
+            summary.addView(button(if(moodBreakdown) "Show mood timeline" else "Show feelings breakdown",false) {
+                moodBreakdown=!moodBreakdown;render()
+            })
+        }
+        if(days.any { it.total>0 } && moodBreakdown) {
+            val chart=card()
+            chart.addView(text("Feelings breakdown",20f,ink,true))
+            chart.addView(text("Each bar shows its share of recorded check-ins. Days without a record are not counted.",14f,muted))
+            val counts=MoodHistory.breakdown(days)
+            val total=counts.sum()
+            counts.forEachIndexed { index,count ->
+                val label=MoodHistory.labels[index]
+                chart.addView(text("$label • $count "+if(count==1) "check-in" else "check-ins",15f,ink,true).apply {
+                    setPadding(0,dp(6),0,dp(2))
+                })
+                val track=LinearLayout(this).apply {
+                    background=surface(Color.rgb(208,228,224),8)
+                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                }
+                if(count>0)track.addView(View(this).apply { background=surface(accent,8) },
+                    LinearLayout.LayoutParams(0,-1,count.toFloat()))
+                if(count<total)track.addView(View(this),LinearLayout.LayoutParams(0,-1,(total-count).toFloat()))
+                chart.addView(track,LinearLayout.LayoutParams(-1,dp(12)).apply { topMargin=dp(2);bottomMargin=dp(6) })
+            }
+        }
+        if(days.any { it.total>0 } && !moodBreakdown) {
             val calendar=card()
             calendar.addView(text("Mood timeline",20f,ink,true))
             calendar.addView(text("A dot is one check-in. Numbers show repeated feelings on the same day. Blank spaces mean no record.",14f,muted))
