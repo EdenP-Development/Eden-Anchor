@@ -405,7 +405,10 @@ class CircleInviteActivity:Activity() {
                 friendRequests=emptyList();requestsLoaded=false
                 if(showError)status="Couldn't check friend requests right now. Try again."
             }
-            loadValuesThenRender()
+            // Friend requests and older one-time invitations are separate relay lists.
+            // Refresh both in sequence so a registered profile cannot hide accepted invites.
+            if(pending.isNotEmpty())refreshPendingInvitations()
+            else loadValuesThenRender()
         }
     }
     private fun enterInvitation() {
