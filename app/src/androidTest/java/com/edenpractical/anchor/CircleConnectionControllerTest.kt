@@ -89,4 +89,47 @@ class CircleConnectionControllerTest {
         assertTrue(store.pairs(now).isEmpty())
         assertFalse(store.applyPair(CirclePair(id(2),4,false),now))
     }
+
+    @Test fun newPhoneAcceptsFriendCodeAndStoresOnlyVerifiedConnection()=withStore { store->
+        var calls=0
+        val code="7K3MP82VND"
+        val ctl=CircleConnectionController(store,CirclePairingClient(CirclePairTransport { route,c,body->
+            calls++;assertEquals(CirclePairRoute.ACCEPT_CODE_NEW,route);assertNull(c)
+            assertEquals(code,body.getString("friendCode"))
+            reply(201,"linked",JSONObject().put("token",id(1)).put("generation",1)
+                .put("expiresAt",now+86_400_000L).put("pairId",id(2)).put("revision",2))
+        },{now}),{now})
+        assertEquals(CirclePairOutcome.DENIED,ctl.acceptCode(code,false).outcome)
+        assertEquals(0,calls)
+        val connected=ctl.acceptCode(code,true)
+        assertEquals(CirclePairOutcome.ACTIVE,connected.outcome)
+        assertNull(connected.credential)
+        assertEquals(listOf(CirclePair(id(2),2,false)),store.pairs(now))
+    }
+    @Test fun existingPhoneAcceptsCodeOnlyAfterAuthoritativePairStatus()=withStore { store->
+        assertTrue(store.install(credential(),now))
+        val code="7K3MP82VND"
+        val routes=mutableListOf<CirclePairRoute>()
+        val ctl=CircleConnectionController(store,CirclePairingClient(CirclePairTransport { route,_,_->
+            routes.add(route)
+            when(route){
+                CirclePairRoute.ACCEPT_CODE->active(false)
+                CirclePairRoute.PAIR_STATUS->{assertTrue(store.pairs(now).isEmpty());active(true)}
+                else->error("Unexpected route")
+            }
+        },{now}),{now})
+        assertEquals(CirclePairOutcome.ACTIVE,ctl.acceptCode(code,true).outcome)
+        assertEquals(listOf(CirclePairRoute.ACCEPT_CODE,CirclePairRoute.PAIR_STATUS),routes)
+        assertEquals(listOf(CirclePair(id(2),2,false)),store.pairs(now))
+    }
+    @Test fun resetDuringCodeAcceptanceCannotRecreateLocalConnection()=withStore { store->
+        val ctl=CircleConnectionController(store,CirclePairingClient(CirclePairTransport { _,_,_->
+            store.forgetLocal()
+            reply(201,"linked",JSONObject().put("token",id(1)).put("generation",1)
+                .put("expiresAt",now+86_400_000L).put("pairId",id(2)).put("revision",2))
+        },{now}),{now})
+        assertEquals(CirclePairOutcome.UNCONFIRMED,ctl.acceptCode("7K3MP82VND",true).outcome)
+        assertNull(store.credentialForRequest(now))
+        assertTrue(store.pairs(now).isEmpty())
+    }
 }
