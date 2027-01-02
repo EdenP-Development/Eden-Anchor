@@ -48,6 +48,7 @@ internal class CircleConnectionController(private val store:CircleLocalStore,
         } catch(_:Exception) { unknown() }
     }
     fun profile()=withCredential { c->client.profile(c) }
+    fun setProfileName(name:String)=withCredential { c->client.setProfileName(c,name) }
     fun requestFriend(code:String,consent:Boolean)=withCredential { c->client.requestFriend(c,code,consent) }
     fun profileRequests()=withCredential { c->
         val result=client.profileRequests(c)
