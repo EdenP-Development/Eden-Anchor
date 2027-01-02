@@ -18,6 +18,13 @@ import java.util.concurrent.Executors
  * No fake connection or guessed origin in the ordinary app.
  */
 class CircleInviteActivity:Activity() {
+    companion object {
+        private const val PROFILE_START="anchor.internal.profileStart"
+        internal fun openForNewProfile(activity:Activity) {
+            val token=CircleProfileLaunch.issue()
+            activity.startActivity(Intent(activity,CircleInviteActivity::class.java).putExtra(PROFILE_START,token))
+        }
+    }
     private val worker=Executors.newSingleThreadExecutor()
     private var controller:CircleConnectionController?=null
     private var codec:CircleInviteLinkCodec?=null
@@ -63,6 +70,10 @@ class CircleInviteActivity:Activity() {
             controller=CircleConnectionController(store,CirclePairingClient(transport))
             signalClient=CircleSignalClient(store,transport)
         }
+        // This exported Activity also receives links. Only a process-local one-use
+        // authorization from the profile creation screen can start registration.
+        val startProfile=intent.action!=Intent.ACTION_VIEW&&CircleProfileLaunch.consume(intent.getStringExtra(PROFILE_START))
+        intent.removeExtra(PROFILE_START)
         if(intent.action==Intent.ACTION_VIEW){
             incoming=intent.dataString?.let { codec?.decode(it) }
             setup=intent.dataString?.let { codec?.decodeSetup(it) }
@@ -71,7 +82,7 @@ class CircleInviteActivity:Activity() {
         }
         if(controller==null){unavailable=true;render();return}
         if(incoming!=null||setup!=null){render();return}
-        reload()
+        if(startProfile)requestMyCode() else reload()
     }
     override fun onResume(){
         super.onResume();ScreenPrivacy.apply(this)
@@ -269,19 +280,20 @@ class CircleInviteActivity:Activity() {
         if(count>0||profileCode!=null)action("Enter friend code or link",false){enterInvitation()}
         action("Back to My circle",false){finish()}
     }
+    private fun requestMyCode(){
+        runOperation({ it.startProfile(true) }) { result->
+            if(result?.outcome==CirclePairOutcome.PROFILE){
+                profileCode=result.profileCode;status="Your friend code is ready.";refreshFriends()
+            } else {
+                status="Your notebook is ready. Couldn't get your friend code right now. Try again later."
+                loadValuesThenRender()
+            }
+        }
+    }
     private fun showFriends() {
         val code=profileCode
         if(code==null){
-            action("Get my friend code"){
-                runOperation({ it.startProfile(true) }) { result->
-                    if(result?.outcome==CirclePairOutcome.PROFILE){
-                        profileCode=result.profileCode;status="Your friend code is ready.";refreshFriends()
-                    } else {
-                        status="Couldn't get your friend code right now. Try again later."
-                        loadValuesThenRender()
-                    }
-                }
-            }
+            action("Get my friend code"){requestMyCode()}
             return
         }
         panel.addView(label("Your friend code",16f,muted))
@@ -495,5 +507,20 @@ class CircleInviteActivity:Activity() {
                 if(!disposed&&!isFinishing){busy=false;done(result)}
             }
         }
+    }
+}
+
+/** An exported deep-link Activity must never trust an incoming Intent flag alone. */
+internal object CircleProfileLaunch {
+    private data class Pending(val token:String,val expires:Long)
+    private val pending=java.util.concurrent.atomic.AtomicReference<Pending?>()
+    internal fun issue(now:Long=android.os.SystemClock.elapsedRealtime()):String {
+        val token=java.util.UUID.randomUUID().toString()
+        pending.set(Pending(token,now+60_000L))
+        return token
+    }
+    internal fun consume(token:String?,now:Long=android.os.SystemClock.elapsedRealtime()):Boolean {
+        val value=pending.get()?:return false
+        return token!=null&&token==value.token&&now<value.expires&&now>=value.expires-60_000L&&pending.compareAndSet(value,null)
     }
 }
