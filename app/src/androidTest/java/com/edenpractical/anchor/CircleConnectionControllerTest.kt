@@ -132,4 +132,79 @@ class CircleConnectionControllerTest {
         assertNull(store.credentialForRequest(now))
         assertTrue(store.pairs(now).isEmpty())
     }
+    @Test fun profileStartIsConsentGatedAndRetryDoesNotRegisterAgain()=withStore { store->
+        val routes=mutableListOf<CirclePairRoute>()
+        var profileCalls=0
+        val ctl=CircleConnectionController(store,CirclePairingClient(CirclePairTransport { route,c,body->
+            routes.add(route)
+            when(route){
+                CirclePairRoute.START->{assertNull(c);assertTrue(body.getBoolean("consent"));enrollment()}
+                CirclePairRoute.PROFILE_CODE->{
+                    assertEquals(id(1),c!!.token);assertEquals(0,body.length());profileCalls++
+                    if(profileCalls==1)reply(503,"unavailable") else reply(200,"profile",JSONObject().put("profileCode","P-7K3MP82VND"))
+                }
+                else->error("Unexpected route")
+            }
+        },{now}),{now})
+        assertEquals(CirclePairOutcome.DENIED,ctl.startProfile(false).outcome)
+        assertTrue(routes.isEmpty())
+        assertEquals(CirclePairOutcome.UNCONFIRMED,ctl.startProfile(true).outcome)
+        assertTrue(ctl.isEnrolled())
+        val profile=ctl.startProfile(true)
+        assertEquals("P-7K3MP82VND",profile.profileCode)
+        assertNull(profile.credential)
+        assertEquals(listOf(CirclePairRoute.START,CirclePairRoute.PROFILE_CODE,CirclePairRoute.PROFILE_CODE),routes)
+        assertTrue(store.pairs(now).isEmpty())
+    }
+    @Test fun profileRequestNeedsAcceptanceAndAuthoritativePairState()=withStore { store->
+        assertTrue(store.install(credential(),now))
+        val routes=mutableListOf<CirclePairRoute>()
+        var accepted=false
+        val ctl=CircleConnectionController(store,CirclePairingClient(CirclePairTransport { route,_,body->
+            routes.add(route)
+            when(route){
+                CirclePairRoute.PROFILE_REQUEST->reply(200,"requested",JSONObject().put("requestId",id(2)))
+                CirclePairRoute.PROFILE_REQUESTS->{
+                    val item=JSONObject().put("requestId",id(2)).put("profileCode","P-7K3MP82VND")
+                        .put("direction","incoming").put("state",if(accepted)"active" else "pending")
+                    if(accepted)item.put("pairId",id(2)).put("revision",2)
+                    reply(200,"requests",JSONObject().put("requests",org.json.JSONArray().put(item)))
+                }
+                CirclePairRoute.PROFILE_RESPOND->{assertTrue(body.getBoolean("accept"));accepted=true;active(false)}
+                CirclePairRoute.PAIR_STATUS->active(true)
+                else->error("Unexpected route")
+            }
+        },{now}),{now})
+        assertEquals(CirclePairOutcome.DENIED,ctl.requestFriend("P-7K3MP82VND",false).outcome)
+        assertEquals(CirclePairOutcome.REQUESTED,ctl.requestFriend("P-7K3MP82VND",true).outcome)
+        assertEquals("pending",ctl.profileRequests().requests.single().state)
+        assertTrue(store.pairs(now).isEmpty())
+        assertEquals(CirclePairOutcome.ACTIVE,ctl.respondFriend(id(2),true).outcome)
+        assertEquals(listOf(CirclePair(id(2),2,false)),store.pairs(now))
+        assertEquals("active",ctl.profileRequests().requests.single().state)
+        assertEquals(listOf(CirclePairRoute.PROFILE_REQUEST,CirclePairRoute.PROFILE_REQUESTS,
+            CirclePairRoute.PROFILE_RESPOND,CirclePairRoute.PAIR_STATUS,CirclePairRoute.PROFILE_REQUESTS,CirclePairRoute.PAIR_STATUS),routes)
+    }
+    @Test fun resetDuringProfileSetupDoesNotInstallOrExposeCode()=withStore { store->
+        val ctl=CircleConnectionController(store,CirclePairingClient(CirclePairTransport { route,_,_->
+            assertEquals(CirclePairRoute.START,route);store.forgetLocal();enrollment()
+        },{now}),{now})
+        val result=ctl.startProfile(true)
+        assertEquals(CirclePairOutcome.UNCONFIRMED,result.outcome)
+        assertNull(result.profileCode);assertNull(store.credentialForRequest(now))
+    }
+    @Test fun profileCreationLaunchCannotBeForgedOrReused() {
+        val now=1000L
+        val token=CircleProfileLaunch.issue(now)
+        assertFalse(CircleProfileLaunch.consume(null,now))
+        assertFalse(CircleProfileLaunch.consume("external-intent",now))
+        assertFalse(CircleProfileLaunch.consume(token,now-1))
+        assertTrue(CircleProfileLaunch.consume(token,now))
+        assertFalse(CircleProfileLaunch.consume(token,now))
+        val expired=CircleProfileLaunch.issue(now)
+        assertFalse(CircleProfileLaunch.consume(expired,now+60_000L))
+        val current=CircleProfileLaunch.issue(now+60_001L)
+        assertFalse(CircleProfileLaunch.consume(expired,now+60_001L))
+        assertTrue(CircleProfileLaunch.consume(current,now+60_001L))
+    }
 }

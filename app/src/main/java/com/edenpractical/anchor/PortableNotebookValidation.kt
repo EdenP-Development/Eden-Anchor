@@ -79,7 +79,8 @@ internal object PortableNotebookValidation {
         prompts.keys().asSequence().forEach { id ->
             require(id.isNotBlank() && id.length<=80) { "Invalid writing idea ID" }
             val o=row(prompts.opt(id))
-            keys(o,setOf("kind","title","prompt"),setOf("notebookId"))
+            keys(o,setOf("kind","title","prompt"),setOf("notebookId","reference"))
+            bool(o,"reference",true)
             val kind=enumValue<NotebookKind>(string(o,"kind",30,true))
             string(o,"title",JournalEntries.MAX_TITLE,true)
             string(o,"prompt",2000,true)
@@ -102,13 +103,17 @@ internal object PortableNotebookValidation {
         drafts.keys().asSequence().forEach { id ->
             require(id.matches(Regex("[a-zA-Z0-9_-]{1,48}"))) { "Invalid starter suggestion ID" }
             val o=row(drafts.opt(id))
-            keys(o,setOf("kind","title"),setOf("dose","directions","hour","minute"))
+            keys(o,setOf("kind","title"),setOf("dose","directions","hour","minute","days"))
             val kind=enumValue<TaskKind>(string(o,"kind",30,true))
             string(o,"title",120,true)
             val dose=string(o,"dose",80,optional=true)
             val directions=string(o,"directions",500,optional=true)
             require(kind==TaskKind.MEDICATION || (dose.isBlank() && directions.isBlank())) { "Invalid starter suggestion" }
             require(o.has("hour")==o.has("minute")) { "Incomplete suggested time" }
+            if(o.has("days")) {
+                require(o.has("hour") && kind!=TaskKind.MEDICATION) { "Invalid suggested weekdays" }
+                PrivateStore.readDays(o)
+            }
             if(o.has("hour")) {
                 val hour=o.opt("hour")
                 val minute=o.opt("minute")

@@ -6,15 +6,17 @@ import java.io.InputStream
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import java.time.DayOfWeek
+import org.json.JSONArray
 
 enum class StarterSection { NAME, PLAN, PEOPLE, ANCHORS, TASKS, RESOURCES, JOURNAL }
-data class StarterTask(val id:String,val kind:TaskKind,val title:String,val dose:String="",val directions:String="",val hour:Int?=null,val minute:Int?=null)
+data class StarterTask(val id:String,val kind:TaskKind,val title:String,val dose:String="",val directions:String="",val hour:Int?=null,val minute:Int?=null,val days:Set<DayOfWeek> = DailyTask.ALL_DAYS)
 data class StarterPerson(val id:String,val name:String,val relationship:String,val situations:Set<SupportSituation> = emptySet(),val strengths:String="",val boundaries:String="",val availability:String="")
 data class StarterAnchor(val id:String,val kind:AnchorKind,val title:String,val body:String)
 data class StarterProfile(val name:String,val plan:Map<SafetyField,String>,val people:List<StarterPerson>,
     val anchors:List<StarterAnchor>,val tasks:List<StarterTask>,val resources:List<SavedResource> = emptyList(),val prompts:List<StarterPrompt> = emptyList(),val notebooks:List<CustomNotebook> = emptyList())
 
-data class StarterPrompt(val id:String,val kind:NotebookKind,val title:String,val prompt:String,val notebookId:String="")
+data class StarterPrompt(val id:String,val kind:NotebookKind,val title:String,val prompt:String,val notebookId:String="",val reference:Boolean=false)
 object StarterPrompts {
     private const val KEY="starterPrompts"
     const val LIMIT=40
@@ -22,18 +24,25 @@ object StarterPrompts {
         val rows=data.optJSONObject(KEY)?:return emptyList()
         return rows.keys().asSequence().take(LIMIT).mapNotNull { id ->
             runCatching { val o=rows.getJSONObject(id)
-                StarterPrompt(id,NotebookKind.valueOf(o.getString("kind")),o.getString("title"),o.getString("prompt"),o.optString("notebookId"))
+                StarterPrompt(id,NotebookKind.valueOf(o.getString("kind")),o.getString("title"),o.getString("prompt"),o.optString("notebookId"),if(o.has("reference"))o.get("reference") as Boolean else false)
             }.getOrNull()
         }.toList()
     }
     fun add(data:JSONObject,p:StarterPrompt) {
         val rows=data.optJSONObject(KEY)?:JSONObject().also { data.put(KEY,it) }
         if(rows.has(p.id)||rows.length()>=LIMIT||read(data).any { it.title.equals(p.title,true) })return
-        rows.put(p.id,JSONObject().put("kind",p.kind.name).put("title",p.title).put("prompt",p.prompt).put("notebookId",p.notebookId))
+        rows.put(p.id,JSONObject().put("kind",p.kind.name).put("title",p.title).put("prompt",p.prompt).put("notebookId",p.notebookId).apply { if(p.reference)put("reference",true) })
     }
     fun update(data:JSONObject,p:StarterPrompt) {
         val rows=data.optJSONObject(KEY)?:return
-        if(rows.has(p.id)) rows.put(p.id,JSONObject().put("kind",p.kind.name).put("title",p.title).put("prompt",p.prompt).put("notebookId",p.notebookId))
+        if(rows.has(p.id)) rows.put(p.id,JSONObject().put("kind",p.kind.name).put("title",p.title).put("prompt",p.prompt).put("notebookId",p.notebookId).apply { if(p.reference)put("reference",true) })
+    }
+    fun searchReferences(pages:List<StarterPrompt>,notebooks:List<CustomNotebook>,query:String):List<StarterPrompt> {
+        val words=query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        val names=notebooks.associate { it.id to it.name }
+        return pages.filter { p ->
+            p.reference&&words.all { word->listOf(p.title,p.prompt,names[p.notebookId]?:p.kind.label).any { it.contains(word,true) } }
+        }
     }
     fun remove(data:JSONObject,id:String) { data.optJSONObject(KEY)?.remove(id) }
 }
@@ -46,16 +55,19 @@ object StarterDrafts {
         return rows.keys().asSequence().take(LIMIT).mapNotNull { id ->
             runCatching {
                 val o=rows.getJSONObject(id)
-                StarterTask(id,TaskKind.valueOf(o.getString("kind")),o.getString("title"),o.optString("dose"),o.optString("directions"),if(o.has("hour")) o.getInt("hour") else null,if(o.has("minute")) o.getInt("minute") else null)
+                StarterTask(id,TaskKind.valueOf(o.getString("kind")),o.getString("title"),o.optString("dose"),o.optString("directions"),if(o.has("hour")) o.getInt("hour") else null,if(o.has("minute")) o.getInt("minute") else null,PrivateStore.readDays(o))
             }.getOrNull()
         }.toList()
     }
+    private fun overlaps(kind:TaskKind,title:String,days:Set<DayOfWeek>,draft:StarterTask)=
+        kind==draft.kind && title.equals(draft.title,true) && days.any { it in draft.days }
     fun add(data:JSONObject,draft:StarterTask) {
-        if(PrivateStore.tasks(data).any { it.kind==draft.kind && it.title.equals(draft.title,true) })return
+        require(draft.days.isNotEmpty() && (draft.days==DailyTask.ALL_DAYS || (draft.hour!=null && draft.minute!=null && draft.kind!=TaskKind.MEDICATION)))
+        if(PrivateStore.tasks(data).any { overlaps(it.kind,it.title,it.days,draft) })return
         val rows=data.optJSONObject(KEY)?:JSONObject().also { data.put(KEY,it) }
-        if(rows.has(draft.id)||rows.length()>=LIMIT||read(data).any { it.kind==draft.kind && it.title.equals(draft.title,true) })return
+        if(rows.has(draft.id)||rows.length()>=LIMIT||read(data).any { overlaps(it.kind,it.title,it.days,draft) })return
         rows.put(draft.id,JSONObject().put("kind",draft.kind.name).put("title",draft.title)
-            .put("dose",draft.dose).put("directions",draft.directions).apply { if(draft.hour!=null && draft.minute!=null) { put("hour",draft.hour);put("minute",draft.minute) } })
+            .put("dose",draft.dose).put("directions",draft.directions).apply { if(draft.hour!=null && draft.minute!=null) { put("hour",draft.hour);put("minute",draft.minute) };if(draft.days!=DailyTask.ALL_DAYS)put("days",JSONArray(draft.days.sortedBy { it.value }.map { it.name })) })
     }
     fun eligibleRoutines(data:JSONObject):List<StarterTask> {
         val existing=PrivateStore.tasks(data)
@@ -63,7 +75,7 @@ object StarterDrafts {
             d.kind in listOf(TaskKind.ROUTINE,TaskKind.CHECK_IN) && d.hour!=null && d.minute!=null &&
                 d.hour in 0..23 && d.minute in 0..59 && d.title.isNotBlank() && d.title.length<=120 &&
                 d.dose.isBlank() && d.directions.isBlank() &&
-                existing.none { it.kind==d.kind && it.title.equals(d.title,true) }
+                d.days.isNotEmpty() && existing.none { overlaps(it.kind,it.title,it.days,d) }
         }.sortedWith(compareBy({it.hour},{it.minute},{it.title}))
     }
     /** Caller has explicitly confirmed these routine times. Never activates medication, sharing or follow-ups. */
@@ -71,8 +83,8 @@ object StarterDrafts {
         val existing=PrivateStore.tasks(data)
         val additions=mutableListOf<DailyTask>()
         eligibleRoutines(data).filter { it.id in selected }.forEach { d ->
-            if((existing+additions).none { it.kind==d.kind && it.title.equals(d.title,true) }) {
-                additions.add(DailyTask(java.util.UUID.randomUUID().toString(),d.title,d.hour!!,d.minute!!,d.kind,false))
+            if((existing+additions).none { overlaps(it.kind,it.title,it.days,d) }) {
+                additions.add(DailyTask(java.util.UUID.randomUUID().toString(),d.title,d.hour!!,d.minute!!,d.kind,false,d.days))
                 remove(data,d.id)
             }
         }
@@ -144,12 +156,13 @@ object StarterProfiles {
             StarterAnchor(id(o),AnchorKind.valueOf(str(o,"kind",40,true)),str(o,"title",PersonalAnchors.MAX_TITLE,true),str(o,"body",PersonalAnchors.MAX_BODY,true))
         }
         val tasks=rows(root,"tasks",StarterDrafts.LIMIT).map { o ->
-            keys(o,setOf("id","kind","title","dose","directions","hour","minute"))
+            keys(o,setOf("id","kind","title","dose","directions","hour","minute","days"))
             require(o.has("hour")==o.has("minute"))
             val hour=if(o.has("hour")) o.get("hour") as? Int ?: error("Invalid hour") else null
             val minute=if(o.has("minute")) o.get("minute") as? Int ?: error("Invalid minute") else null
-            val task=StarterTask(id(o),TaskKind.valueOf(str(o,"kind",30,true)),str(o,"title",120,true),str(o,"dose",80),str(o,"directions",500),hour,minute)
+            val task=StarterTask(id(o),TaskKind.valueOf(str(o,"kind",30,true)),str(o,"title",120,true),str(o,"dose",80),str(o,"directions",500),hour,minute,PrivateStore.readDays(o))
             require(hour==null || (task.kind!=TaskKind.MEDICATION && hour in 0..23 && minute!=null && minute in 0..59))
+            require(!o.has("days") || (hour!=null && task.kind!=TaskKind.MEDICATION))
             require(task.kind==TaskKind.MEDICATION || (task.dose.isBlank()&&task.directions.isBlank()))
             task
         }
@@ -163,11 +176,12 @@ object StarterProfiles {
         }
         require(notebooks.map { it.id }.distinct().size==notebooks.size && notebooks.map { it.name.lowercase(java.util.Locale.ROOT) }.distinct().size==notebooks.size)
         val prompts=rows(root,"prompts",StarterPrompts.LIMIT).map { o ->
-            keys(o,setOf("id","kind","title","prompt","notebookId"))
+            keys(o,setOf("id","kind","title","prompt","notebookId","reference"))
             val notebookId=str(o,"notebookId",48).takeIf { it.isNotBlank() }?.let { "starter-"+it }.orEmpty()
             val kind=NotebookKind.valueOf(str(o,"kind",30,true))
             require(notebookId.isBlank() || (kind==NotebookKind.OTHER && notebooks.any { it.id==notebookId }))
-            StarterPrompt(id(o),kind,str(o,"title",JournalEntries.MAX_TITLE,true),str(o,"prompt",2000,true),notebookId)
+            val reference=if(o.has("reference"))o.get("reference") as? Boolean ?: error("Invalid reference flag") else false
+            StarterPrompt(id(o),kind,str(o,"title",JournalEntries.MAX_TITLE,true),str(o,"prompt",2000,true),notebookId,reference)
         }
         require(resources.map { it.id }.distinct().size==resources.size && prompts.map { it.id }.distinct().size==prompts.size)
         require(people.map { it.id }.toSet().size==people.size && anchors.map { it.id }.toSet().size==anchors.size && tasks.map { it.id }.toSet().size==tasks.size)

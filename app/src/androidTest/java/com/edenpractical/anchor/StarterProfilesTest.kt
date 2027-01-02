@@ -88,6 +88,34 @@ class StarterProfilesTest {
         assertTrue(StarterDrafts.activateRoutines(data,setOf("timed")).isEmpty())
         assertFalse(data.has("accountability"))
     }
+    @Test fun weekdayStarterRoutinesKeepTheirDaysAndDoNotDuplicate() {
+        val root=JSONObject(fixture)
+        val tasks=root.getJSONArray("tasks")
+        val item=tasks.getJSONObject(1)
+        val days=org.json.JSONArray(listOf("WEDNESDAY","THURSDAY"))
+        item.put("hour",14).put("minute",0).put("days",days)
+        val other=JSONObject(item.toString()).put("id","offday").put("hour",9)
+            .put("days",org.json.JSONArray(listOf("SUNDAY","MONDAY")))
+        tasks.put(other)
+        val parsed=StarterProfiles.parse(root.toString())
+        val data=JSONObject()
+        StarterProfiles.apply(data,parsed,setOf(StarterSection.TASKS))
+        assertEquals(2,StarterDrafts.eligibleRoutines(data).size)
+        assertTrue(PrivateStore.tasks(data).isEmpty())
+        val added=StarterDrafts.activateRoutines(data,setOf("routine","offday"))
+        assertEquals(2,added.size)
+        assertEquals(setOf(java.time.DayOfWeek.WEDNESDAY,java.time.DayOfWeek.THURSDAY),added.first { it.hour==14 }.days)
+        assertEquals(setOf(java.time.DayOfWeek.SUNDAY,java.time.DayOfWeek.MONDAY),added.first { it.hour==9 }.days)
+        assertTrue(added.none { it.followUps })
+        StarterProfiles.apply(data,parsed,setOf(StarterSection.TASKS))
+        assertTrue(StarterDrafts.eligibleRoutines(data).isEmpty())
+        item.put("days",org.json.JSONArray())
+        assertThrows(Exception::class.java) { StarterProfiles.parse(root.toString()) }
+        item.put("days",org.json.JSONArray(listOf("MONDAY","MONDAY")))
+        assertThrows(Exception::class.java) { StarterProfiles.parse(root.toString()) }
+        item.put("days",days);item.remove("hour");item.remove("minute")
+        assertThrows(Exception::class.java) { StarterProfiles.parse(root.toString()) }
+    }
     @Test fun importedTasksRemainUnscheduledAndVisibleInSetup() {
         val i=InstrumentationRegistry.getInstrumentation()
         val ctx=i.targetContext;val store=PrivateStore(ctx);val before=store.read()
@@ -129,5 +157,27 @@ class StarterProfilesTest {
                 i.waitForIdleSync()
             } finally { i.runOnMainSync { activity.finish() } }
         } finally { store.write(before) }
+    }
+    @Test fun referencePagesAreImportedWithoutDatedJournalHistoryAndRemainEditable() {
+        val raw="""{"schema":"eden-anchor-starter-v1","notebooks":[{"id":"example","name":"Example reference book"}],"prompts":[{"id":"reference","kind":"OTHER","title":"Example reference","prompt":"Keep this draft available.","notebookId":"example","reference":true},{"id":"writing","kind":"DAILY","title":"Example question","prompt":"What happened?"}]}"""
+        val profile=StarterProfiles.parse(raw)
+        assertTrue(profile.prompts.first().reference)
+        assertFalse(profile.prompts.last().reference)
+        val d=JSONObject()
+        StarterProfiles.apply(d,profile,setOf(StarterSection.JOURNAL))
+        assertEquals(2,StarterPrompts.read(d).size)
+        assertTrue(JournalEntries.read(d).isEmpty())
+        val ref=StarterPrompts.read(d).first { it.reference }
+        assertEquals("starter-example",ref.notebookId)
+        assertEquals(listOf(ref),StarterPrompts.searchReferences(StarterPrompts.read(d),CustomNotebooks.read(d),"draft example"))
+        assertTrue(StarterPrompts.searchReferences(StarterPrompts.read(d),CustomNotebooks.read(d),"question").isEmpty())
+        StarterPrompts.update(d,ref.copy(prompt="My edited reference"))
+        StarterProfiles.apply(d,profile,setOf(StarterSection.JOURNAL))
+        assertEquals("My edited reference",StarterPrompts.read(d).first { it.reference }.prompt)
+        CustomNotebooks.remove(d,ref.notebookId)
+        assertEquals("",StarterPrompts.read(d).first { it.reference }.notebookId)
+        PortableNotebookValidation.validate(d)
+        val invalid=JSONObject(raw).apply {getJSONArray("prompts").getJSONObject(0).put("reference","true")}
+        assertThrows(Exception::class.java){StarterProfiles.parse(invalid.toString())}
     }
 }

@@ -38,6 +38,7 @@ export class CircleDeviceRegistry {
       issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
       generation INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0,
       CHECK(generation>=1), CHECK(revoked IN (0,1)))`);
+      db.run(`CREATE TABLE IF NOT EXISTS circle_self_start (device_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL)`);
       db.run(`CREATE TABLE IF NOT EXISTS circle_enrollment (id TEXT PRIMARY KEY, code_hash TEXT UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','used','cancelled')))`);
     });
   }
@@ -71,6 +72,22 @@ export class CircleDeviceRegistry {
       const install=this.#insertInstall(prepared,now);
       return {result:"linked",pairId:result.pairId,revision:result.revision,token:install.token,
         generation:install.generation,expiresAt:install.expiresAt};
+    });
+  }
+  // Explicit self-service pilot only. The public adapter must gate this method.
+  // Bound daily allocations and reserve at least half of the existing capacity
+  // for invite recipients. A new install is not connected to anyone.
+  async startSelfService({consent,now}){
+    if(consent!==true||!time(now))return {result:"denied"};
+    const prepared=await this.#prepareInstall();
+    return this.db.transaction(()=>{
+      this.db.run("DELETE FROM circle_self_start WHERE created_at<=?",now-DAY);
+      const allocations=Number(this.db.get("SELECT COUNT(*) n FROM circle_self_start").n);
+      const active=Number(this.db.get("SELECT COUNT(*) n FROM circle_devices WHERE revoked=0 AND expires_at>?",now).n);
+      if(allocations>=4||active>=8)return {result:"limited"};
+      const install=this.#insertInstall(prepared,now);
+      this.db.run("INSERT INTO circle_self_start(device_id,created_at) VALUES (?,?)",install.deviceId,now);
+      return {result:"enrolled",...install};
     });
   }
   // Trusted operator only; no endpoint or automatic grant mint.
