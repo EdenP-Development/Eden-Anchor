@@ -101,4 +101,20 @@ class CircleInviteLinkTest {
         assertEquals(listOf(CirclePairRoute.ACCEPT_LINK,CirclePairRoute.PAIR_STATUS),routes)
         assertEquals(1,store.pairs(now).size)
     }
+
+    @Test fun friendCodeParsingAcceptsReadableFormatAndTrustedSharedText() {
+        val code="7K3MP82VND"
+        assertEquals(code,CircleFriendCode.parse("7k3mp-82vnd"))
+        assertEquals("7K3MP-82VND",CircleFriendCode.display(code))
+        assertNull(CircleFriendCode.parse("7K3MP 82VND"))
+        assertNull(CircleFriendCode.parse("7K3MI82VND"))
+        assertEquals(code,codec.decodeEnteredFriendCode("Friend code: 7K3MP-82VND"))
+        val link=codec.encode(CircleInviteLink(id(7),id(8)))
+        val message="I'd like to connect with you on Eden Anchor. "+link+"\nFriend code: 7K3MP-82VND"
+        assertEquals(id(7),codec.decodeEnteredInvite(message)!!.inviteId)
+        assertEquals(code,codec.decodeEnteredFriendCode(message))
+        assertEquals(code,codec.decodeEnteredFriendCode(message.replace(link,"https://example.invalid/circle/invite")))
+        assertNull(codec.decodeEnteredFriendCode(message.replace("example.invalid","other.invalid")))
+        assertNull(codec.decodeEnteredFriendCode("123456"))
+    }
 }
