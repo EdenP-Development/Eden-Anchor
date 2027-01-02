@@ -26,6 +26,16 @@ internal object CircleFriendCode {
         return value.take(5)+"-"+value.drop(5)
     }
 }
+/** Distinct, readable first-owner grant; never interpreted as a friend invitation. */
+internal object CircleSetupCode {
+    private const val PREFIX="START-"
+    fun valid(value:String)=value.startsWith(PREFIX)&&CircleFriendCode.valid(value.removePrefix(PREFIX))
+    fun parse(value:String):String? {
+        val clean=value.trim().uppercase(java.util.Locale.ROOT)
+        if(!clean.startsWith(PREFIX))return null
+        return CircleFriendCode.parse(clean.removePrefix(PREFIX))?.let { PREFIX+it }
+    }
+}
 internal class CircleInviteLinkCodec(origin:String) {
     private val base=URI(origin).also {
         require(it.scheme=="https"&&it.host!=null&&it.port==-1&&it.rawUserInfo==null&&
@@ -77,6 +87,7 @@ internal class CircleInviteLinkCodec(origin:String) {
     fun decodeEnteredSetup(value:String):CircleSetupLink? {
         val entered=enteredLink(value)?:return null
         if(id.matches(entered))return CircleSetupLink(entered)
+        CircleSetupCode.parse(entered)?.let { return CircleSetupLink(it) }
         return decodeSetup(entered)
     }
     fun decodeEnteredFriendCode(value:String):String? {
