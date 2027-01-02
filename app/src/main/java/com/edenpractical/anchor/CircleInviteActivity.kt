@@ -22,8 +22,10 @@ class CircleInviteActivity:Activity() {
     private var controller:CircleConnectionController?=null
     private var codec:CircleInviteLinkCodec?=null
     private var incoming:CircleInviteLink?=null
+    private var incomingCode:String?=null
     private var setup:CircleSetupLink?=null
     private var lastLink:CircleInviteLink?=null
+    private var lastFriendCode:String?=null
     private var busy=false
     private var disposed=false
     private var status=""
@@ -70,7 +72,7 @@ class CircleInviteActivity:Activity() {
     }
     override fun onResume(){
         super.onResume();ScreenPrivacy.apply(this)
-        if(!busy&&incoming==null&&setup==null&&pending.isNotEmpty())refreshPendingInvitations()
+        if(!busy&&incoming==null&&incomingCode==null&&setup==null&&pending.isNotEmpty())refreshPendingInvitations()
     }
     override fun onDestroy() {disposed=true;worker.shutdownNow();super.onDestroy()}
     private fun background(color:Int,outline:Boolean=false)=GradientDrawable().apply {setColor(color);cornerRadius=dp(12).toFloat();if(outline)setStroke(dp(1),Color.rgb(177,205,201))}
@@ -120,15 +122,19 @@ class CircleInviteActivity:Activity() {
             return
         }
         val link=incoming
-        if(link!=null){
+        val friendCode=incomingCode
+        if(link!=null||friendCode!=null){
             panel.addView(label("Someone wants to connect",28f,ink,true))
             panel.addView(label("Accept if you know who sent this invitation. You'll be able to send each other little notes. Your journals, routines and check-ins stay private.",16f,muted))
             if(status.isNotBlank())panel.addView(label(status,16f,teal,true))
             action(if(busy)"Connecting…" else "Accept invitation",true,!busy){
-                runOperation({ it.acceptLink(link.inviteId,link.secret,true) }) { result->
+                runOperation({ ctl->
+                    if(link!=null)ctl.acceptLink(link.inviteId,link.secret,true)
+                    else ctl.acceptCode(requireNotNull(friendCode),true)
+                }) { result->
                     if(result?.outcome==CirclePairOutcome.ACTIVE){
-                        incoming=null;setIntent(Intent(this,CircleInviteActivity::class.java));status="You're connected.";loadValuesThenRender()
-                    }else {status="Couldn't confirm the connection. Try again or ask for a new link.";render()}
+                        incoming=null;incomingCode=null;setIntent(Intent(this,CircleInviteActivity::class.java));status="You're connected.";loadValuesThenRender()
+                    }else {status="Couldn't confirm the connection. Try again or ask for a new invitation.";render()}
                 }
             }
             action("Not now",false,!busy){finish()}
@@ -138,7 +144,7 @@ class CircleInviteActivity:Activity() {
         if(count==0)panel.addView(label(if(enrolled)"Invite someone you trust, or accept an invitation they send you." else "Connect with someone by opening their invitation.",16f,muted))
         if(status.isNotBlank())panel.addView(label(status,16f,teal,true))
         if(busy){panel.addView(label("Give me a moment…",16f,muted));return}
-        if(count==0)action("Enter invitation",!enrolled){enterInvitation()}
+        if(count==0)action("Enter friend code or link",!enrolled){enterInvitation()}
         if(count>0){
             val person=CirclePersonPicker.selected(connectedPairs,selectedPairId)
             if(count>1||person==null){
@@ -213,12 +219,12 @@ class CircleInviteActivity:Activity() {
         }
         if(enrolled){
             action("Invite someone"){
-                runOperation({ it.createLink(true) }) { result->
-                    val i=result?.inviteId;val s=result?.secret
-                    if(result?.outcome==CirclePairOutcome.OPEN&&i!=null&&s!=null){
-                        val linkToShare=CircleInviteLink(i,s);lastLink=linkToShare
-                        status="Invitation ready. Send it to the person you want to connect with."
-                        share(linkToShare);loadValuesThenRender()
+                runOperation({ it.createRequest(true) }) { result->
+                    val i=result?.inviteId;val secret=result?.secret;val code=result?.friendCode
+                    if(result?.outcome==CirclePairOutcome.OPEN&&i!=null&&secret!=null&&code!=null){
+                        lastLink=CircleInviteLink(i,secret);lastFriendCode=code
+                        status="Invitation ready."
+                        loadValuesThenRender()
                     } else {status="Couldn't make an invitation right now. Try again later.";render()}
                 }
             }
@@ -226,6 +232,14 @@ class CircleInviteActivity:Activity() {
                 panel.addView(label("Sent invitations",20f,ink,true))
                 pending.forEachIndexed { index,item->
                     panel.addView(label(if(pending.size==1)"Invitation" else "Invitation "+(index+1),16f,muted))
+                    lastLink?.takeIf { it.inviteId==item.inviteId&&item.expiresAt>System.currentTimeMillis() }?.let { saved->
+                        lastFriendCode?.let { code->
+                            panel.addView(label("Friend code",15f,muted))
+                            panel.addView(label(CircleFriendCode.display(code),28f,teal,true))
+                            panel.addView(label("Use this code or share the link. Expires 15 minutes after creation.",14f,muted))
+                        }
+                        action("Share invitation"){share(saved,lastFriendCode)}
+                    }
                     action("Check invitation",false){
                         runOperation({ it.checkInvitation(item.inviteId) }) { result->
                             status=when(result?.outcome){
@@ -236,9 +250,6 @@ class CircleInviteActivity:Activity() {
                             };loadValuesThenRender()
                         }
                     }
-                    lastLink?.takeIf { it.inviteId==item.inviteId&&item.expiresAt>System.currentTimeMillis() }?.let { saved->
-                        action("Share again",false){share(saved)}
-                    }
                     action("Cancel invitation",false){
                         runOperation({ it.cancelInvitation(item.inviteId) }) { result->
                             status=if(result?.outcome==CirclePairOutcome.CANCELLED)"Invitation cancelled." else "Couldn't confirm cancellation. Check again."
@@ -248,12 +259,12 @@ class CircleInviteActivity:Activity() {
                 }
             }
         } else panel.addView(label("Starting a new private circle? Enter your one-time setup link or code here, too.",14f,muted))
-        if(count>0)action("Enter invitation",false){enterInvitation()}
+        if(count>0)action("Enter friend code or link",false){enterInvitation()}
         action("Back to My circle",false){finish()}
     }
     private fun enterInvitation() {
         val field=android.widget.EditText(this).apply {
-            hint="Paste a link or invitation code"
+            hint="Friend code or invitation link"
             maxLines=4
             inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             isSaveEnabled=false
@@ -264,18 +275,19 @@ class CircleInviteActivity:Activity() {
             orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(8),dp(24),0);addView(field)
         }
         val dialog=AlertDialog.Builder(this).setTitle("Enter an invitation")
-            .setMessage("Paste the full link or code someone sent you. Nothing happens until you accept.")
+            .setMessage("Enter the friend code or paste the invitation link. You'll confirm before connecting.")
             .setView(holder).setNegativeButton("Cancel",null).setPositiveButton("Continue",null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val value=field.text.toString()
                 val invite=codec?.decodeEnteredInvite(value)
                 val activation=codec?.decodeEnteredSetup(value)
-                if(invite==null&&activation==null){
+                val code=if(invite==null&&activation==null)codec?.decodeEnteredFriendCode(value) else null
+                if(invite==null&&activation==null&&code==null){
                     field.error="That isn't a complete Anchor invitation.";return@setOnClickListener
                 }
                 field.text.clear();dialog.dismiss()
-                incoming=invite;setup=activation;status=""
+                incoming=invite;incomingCode=code;setup=activation;status=""
                 setIntent(Intent(this,CircleInviteActivity::class.java))
                 render()
             }
@@ -345,16 +357,21 @@ class CircleInviteActivity:Activity() {
             loadValuesThenRender()
         }
     }
-    private fun share(link:CircleInviteLink) {
-        try {codec?.let { startActivity(it.shareIntent(link)) }}catch(_:Exception){status="Couldn't open sharing. Try again."}
+    private fun share(link:CircleInviteLink,friendCode:String?) {
+        try {codec?.let { startActivity(it.shareIntent(link,friendCode)) }}catch(_:Exception){status="Couldn't open sharing. Try again.";render()}
     }
     private fun reload() { loadValuesThenRender(refreshPendingAfterLoad=true) }
     private fun loadValuesThenRender(refreshPendingAfterLoad:Boolean=false) {
         runOperation({ val t=System.currentTimeMillis();val s=circleStore?:error("Unavailable")
             CircleViewState(it.isEnrolled(),s.pairs(t),it.pendingInvites(),s.inbox(t),s.labels(t)) }) { snap->
-            if(snap!=null){enrolled=snap.enrolled;connectedPairs=snap.pairs;count=connectedPairs.size;pending=snap.pending;inbox=snap.inbox;names=snap.names}
+            if(snap!=null){
+                enrolled=snap.enrolled;connectedPairs=snap.pairs;count=connectedPairs.size;pending=snap.pending;inbox=snap.inbox;names=snap.names
+                if(lastLink?.let { link->pending.none { it.inviteId==link.inviteId&&it.expiresAt>System.currentTimeMillis() } }==true){
+                    lastLink=null;lastFriendCode=null
+                }
+            }
             else status="Couldn't open your connections. Try again later."
-            if(snap!=null&&refreshPendingAfterLoad&&incoming==null&&setup==null&&pending.isNotEmpty()){
+            if(snap!=null&&refreshPendingAfterLoad&&incoming==null&&incomingCode==null&&setup==null&&pending.isNotEmpty()){
                 refreshPendingInvitations()
             }else render()
         }
