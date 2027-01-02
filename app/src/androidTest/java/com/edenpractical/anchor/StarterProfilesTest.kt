@@ -130,4 +130,26 @@ class StarterProfilesTest {
             } finally { i.runOnMainSync { activity.finish() } }
         } finally { store.write(before) }
     }
+    @Test fun referencePagesAreImportedWithoutDatedJournalHistoryAndRemainEditable() {
+        val raw="""{"schema":"eden-anchor-starter-v1","notebooks":[{"id":"example","name":"Example reference book"}],"prompts":[{"id":"reference","kind":"OTHER","title":"Example reference","prompt":"Keep this draft available.","notebookId":"example","reference":true},{"id":"writing","kind":"DAILY","title":"Example question","prompt":"What happened?"}]}"""
+        val profile=StarterProfiles.parse(raw)
+        assertTrue(profile.prompts.first().reference)
+        assertFalse(profile.prompts.last().reference)
+        val d=JSONObject()
+        StarterProfiles.apply(d,profile,setOf(StarterSection.JOURNAL))
+        assertEquals(2,StarterPrompts.read(d).size)
+        assertTrue(JournalEntries.read(d).isEmpty())
+        val ref=StarterPrompts.read(d).first { it.reference }
+        assertEquals("starter-example",ref.notebookId)
+        assertEquals(listOf(ref),StarterPrompts.searchReferences(StarterPrompts.read(d),CustomNotebooks.read(d),"draft example"))
+        assertTrue(StarterPrompts.searchReferences(StarterPrompts.read(d),CustomNotebooks.read(d),"question").isEmpty())
+        StarterPrompts.update(d,ref.copy(prompt="My edited reference"))
+        StarterProfiles.apply(d,profile,setOf(StarterSection.JOURNAL))
+        assertEquals("My edited reference",StarterPrompts.read(d).first { it.reference }.prompt)
+        CustomNotebooks.remove(d,ref.notebookId)
+        assertEquals("",StarterPrompts.read(d).first { it.reference }.notebookId)
+        PortableNotebookValidation.validate(d)
+        val invalid=JSONObject(raw).apply {getJSONArray("prompts").getJSONObject(0).put("reference","true")}
+        assertThrows(Exception::class.java){StarterProfiles.parse(invalid.toString())}
+    }
 }
