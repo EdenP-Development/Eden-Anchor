@@ -3,6 +3,14 @@
 // comparison only; actual authorization always requires current install credential.
 const ID=/^[a-f0-9]{64}$/;
 const CODE=/^[a-f0-9]{8}$/;
+// 50 random bits, readable as two 5-character groups. A friend code is a
+// one-use invitation credential, not the legacy comparison code.
+const FRIEND_ALPHABET="0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export const isFriendCode=x=>typeof x==="string"&&/^[0-9A-HJKMNP-TV-Z]{10}$/.test(x);
+function randomFriendCode(){
+  const b=crypto.getRandomValues(new Uint8Array(10));
+  try{return Array.from(b,v=>FRIEND_ALPHABET[v&31]).join("");}finally{b.fill(0);}
+}
 const WINDOW=15*60000, DAY=86400000, WEB_WINDOW=5*60000;
 const validId=x=>typeof x==="string"&&ID.test(x);
 const validTime=x=>Number.isSafeInteger(x)&&x>=0&&x<=Number.MAX_SAFE_INTEGER-2*DAY;
@@ -20,6 +28,8 @@ export class CirclePairing {
       created INTEGER NOT NULL, expires INTEGER NOT NULL, code TEXT,
       creator_yes INTEGER NOT NULL DEFAULT 0, joining_yes INTEGER NOT NULL DEFAULT 0,
       state TEXT NOT NULL CHECK(state IN ('open','joined','active','cancelled')))`));
+    this.db.transaction(()=>this.db.run(`CREATE TABLE IF NOT EXISTS circle_friend_codes (
+      code_hash TEXT PRIMARY KEY, invite_id TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL)`));
     this.db.transaction(()=>this.db.run(`CREATE TABLE IF NOT EXISTS circle_web_pending (
       proof_hash TEXT PRIMARY KEY, invite_id TEXT NOT NULL,
       created INTEGER NOT NULL, expires INTEGER NOT NULL,
@@ -30,17 +40,21 @@ export class CirclePairing {
     return (await this.registry.withCredential(token,now,p=>fn(p.deviceId)))??denied();
   }
   #open(row,now){return !!row&&now>=row.created&&now<row.expires;}
-  async create({token,now,consent,link=false}) {
-    if(consent!==true||!validTime(now))return denied();
+  async create({token,now,consent,link=false,friendCode=false}) {
+    if(consent!==true||!validTime(now)||(friendCode===true&&link!==true))return denied();
     const id=randomHex(32),secret=randomHex(32),hash=await digest(secret);
+    const short=friendCode===true?randomFriendCode():null;
+    const shortHash=short===null?null:await digest(short);
     return this.#auth(token,now,actor=>{
+      this.db.run("DELETE FROM circle_friend_codes WHERE expires<=?",now);
       this.db.run("DELETE FROM circle_invites WHERE created < ?",now-2*DAY);
       const active=Number(this.db.get("SELECT COUNT(*) AS n FROM circle_invites WHERE creator=? AND expires>? AND state IN ('open','joined')",actor,now).n);
       const daily=Number(this.db.get("SELECT COUNT(*) AS n FROM circle_invites WHERE creator=? AND created>?",actor,now-DAY).n);
-      if(active>=3||daily>=12)return {result:"limited"};
+      if(active>=3||daily>=12||shortHash!==null&&this.db.get("SELECT 1 FROM circle_friend_codes WHERE code_hash=?",shortHash))return {result:"limited"};
       this.db.run("INSERT INTO circle_invites(id,secret_hash,creator,created,expires,creator_yes,state) VALUES (?,?,?,?,?,?,'open')",id,hash,actor,now,now+WINDOW,Number(link===true));
-      // High-entropy secret returned once to the inviter; suitable for a QR later.
-      return {result:"open",inviteId:id,secret,expiresAt:now+WINDOW};
+      if(shortHash!==null)this.db.run("INSERT INTO circle_friend_codes(code_hash,invite_id,expires) VALUES (?,?,?)",shortHash,id,now+WINDOW);
+      // Both credentials refer to the same one-use invitation; no raw code is stored.
+      return {result:"open",inviteId:id,secret,expiresAt:now+WINDOW,...(short===null?{}:{friendCode:short})};
     });
   }
   async join({token,secret,now,consent}) {
@@ -66,12 +80,26 @@ export class CirclePairing {
     return this.#open(row,now)&&row.state==="open"&&row.creator_yes===1&&
       this.registry.isActiveDeviceInTransaction(row.creator,now)?row:null;
   }
+  async acceptCode({token,friendCode,now,consent,newInstall=false}){
+    if(consent!==true||!isFriendCode(friendCode)||!validTime(now))return denied();
+    const hash=await digest(friendCode);
+    const activate=actor=>{
+      const row=this.db.get("SELECT i.* FROM circle_friend_codes c JOIN circle_invites i ON i.id=c.invite_id WHERE c.code_hash=? AND c.expires>?",hash,now);
+      if(!this.#open(row,now)||row.state!=="open"||row.creator_yes!==1||
+        !this.registry.isActiveDeviceInTransaction(row.creator,now))return denied();
+      return this.#activateApproved(row,actor,now);
+    };
+    return newInstall===true?this.registry.issueFromApprovedInvite(now,activate):this.#auth(token,now,activate);
+  }
   #activateLink(inviteId,hash,actor,now){
-    const row=this.#validLink(inviteId,hash,now);
+    return this.#activateApproved(this.#validLink(inviteId,hash,now),actor,now);
+  }
+  #activateApproved(row,actor,now){
     if(!row||row.creator===actor)return denied();
     const activated=this.ledger.activateConfirmedInTransaction({pairId:row.id,inviter:row.creator,invitee:actor,now});
     if(activated!=="active")return {result:"unavailable"};
     this.db.run("UPDATE circle_invites SET joining=?,state='active',joining_yes=1,secret_hash=NULL,code=NULL WHERE id=?",actor,row.id);
+    this.db.run("DELETE FROM circle_friend_codes WHERE invite_id=?",row.id);
     return {result:"active",pairId:row.id,revision:2};
   }
   // Synthetic-only browser enrollment foundation. No HTTP route is registered.
@@ -163,6 +191,7 @@ export class CirclePairing {
       const row=this.db.get("SELECT * FROM circle_invites WHERE id=?",inviteId);
       if(!row||![row.creator,row.joining].includes(actor)||!["open","joined"].includes(row.state))return denied();
       this.db.run("UPDATE circle_invites SET state='cancelled',secret_hash=NULL,code=NULL WHERE id=?",row.id);
+      this.db.run("DELETE FROM circle_friend_codes WHERE invite_id=?",row.id);
       return {result:"cancelled"};
     });
   }
